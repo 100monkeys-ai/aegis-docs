@@ -369,5 +369,35 @@ states:
       - { condition: on_failure, target: FAILED }
 ```
 
-Any trusted source can start it: a person in Zaru, an MCP call, another workflow, a schedule, or a signed webhook (see [Configuring Webhooks](/docs/deployment/configuring-webhooks)).
+Any trusted source can start it: a person in Zaru, an MCP call, another workflow, a schedule, or a signed webhook. For a webhook, register a source in your workspace that names the workflow and maps the payload to its input. For example, a published image's tag becomes `image_tag`, and only `sha-*` tags count. The run then acts as the person who registered the source, so its approval step waits for them (see [Configuring Webhooks](/docs/deployment/configuring-webhooks)).
+
+A deploy of a new image is a new version of the state. `host_state_apply` takes an optional `vars`, a JSON object such as `{"image_tag": "{{input.image_tag}}"}`, sets it on the state as its next version, then applies that version. So the registered state is always what was last applied, and each deploy leaves a version.
+
+A state can also read the host's own facts as `((facts.PATH))`, with an optional default: `((facts.interfaces.wg0|127.0.0.1))` is the host's `wg0` address, or loopback where there is none. The edge fills these in before it applies anything, and refuses the whole state if a fact it needs is missing and has no default.
+
+Host states, workflows and webhook sources belong to the active workspace. In Zaru, switch to a team's workspace to manage the team's.
+
+## Recipe 10: keep Cloudflare configuration as a provider state
+
+A `ProviderState` is the same kind of resource for objects at a provider. Its first provider is Cloudflare, reached through Cloudflare's own MCP server with the Cloudflare token in your Vault:
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: ProviderState
+metadata:
+  name: api-dns
+spec:
+  provider: cloudflare
+  account_id: 0123456789abcdef0123456789abcdef
+  resources:
+    - { id: api, kind: dns_record, zone: example.com, type: CNAME, name: api.example.com, content: lb.example.com, proxied: true }
+    - { id: ready, kind: lb_monitor, description: "api readiness", type: https, path: /health/ready, expected_codes: "200" }
+    - { id: pool, kind: lb_pool, name: api-origins, monitor: ready, origins: [ { name: a, address: 192.0.2.10, enabled: true } ] }
+    - { id: lb, kind: load_balancer, zone: example.com, name: www.example.com, default_pools: [pool], fallback_pool: pool, proxied: true }
+```
+
+- **Kinds:** `dns_record`, `lb_monitor`, `lb_pool` and `load_balancer`. A resource refers to another resource of the same state by its `id`, as the pool refers to its monitor here.
+- **Plan and apply:** the built-in workflow `provider-apply` plans, applies after your approval, then plans again. Each resource is read and compared, and only its difference is written. Only the fields you declare are compared.
+- **The code is AEGIS's own:** each resource becomes one generated Cloudflare call. Its declared values are data, never code, and no model writes it.
+
 
