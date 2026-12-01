@@ -7,7 +7,11 @@ description: gRPC complement to the REST control plane — ToolWorkflowService, 
 
 The SEAL Gateway exposes a gRPC surface alongside its REST control plane. gRPC is a lower-latency, schema-typed alternative for compiled-language clients and for the orchestrator's hot paths (workflow invocation, CLI execution).
 
-The gRPC service definitions live in [`aegis-proto/proto/seal_gateway.proto`](https://github.com/100monkeys-ai/aegis-proto/blob/main/proto/seal_gateway.proto).
+The gRPC service definitions live in [`aegis-proto/proto/seal_gateway.proto`](https://github.com/100monkeys-ai/aegis-proto/blob/main/proto/seal_gateway.proto). Rust consumers depend on the `aegis-orchestrator-proto` crate from a sibling checkout of that repository. They do not vendor it as a git submodule.
+
+### A person's own MCP server
+
+`InvokeToolRequest.server_url` (field 8) and `BoundServer.server_url` (field 3) carry the remote server's `https` endpoint. Empty means a server the gateway already registers. `credential_headers` (field 9 on the request, field 4 on `BoundServer`) is a repeated `Header` (`name` = 1, `value` = 2): the headers the orchestrator substituted for this call. The message does not carry the raw token or the secret JSON. The gateway sends those headers and keeps nothing after the call. See [Your own MCP server](/docs/zaru/mcp-servers).
 
 ---
 
