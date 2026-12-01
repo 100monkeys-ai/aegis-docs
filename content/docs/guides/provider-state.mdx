@@ -1,0 +1,58 @@
+---
+title: Managing Provider State
+description: Register a Cloudflare ProviderState and converge it with the built-in provider-apply workflow.
+---
+
+# Managing Provider State
+
+This page registers a [ProviderState](/docs/concepts/provider-state) and applies it. The HTTP routes that store the manifest are [Configuration API](/docs/reference/configuration-api). Plan and apply are not those routes. They are actions in the built-in workflow `provider-apply`.
+
+Put the Cloudflare token in your Vault first. The run uses the binding its contexts chose for Cloudflare. The token is not written into the manifest.
+
+## Register
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: ProviderState
+metadata:
+  name: api-dns
+spec:
+  provider: cloudflare
+  account_id: 0123456789abcdef0123456789abcdef
+  resources:
+    - { id: api, kind: dns_record, zone: example.com, type: CNAME, name: api.example.com, content: lb.example.com, proxied: true }
+    - { id: ready, kind: lb_monitor, description: "api readiness", type: https, path: /health/ready, expected_codes: "200" }
+    - { id: pool, kind: lb_pool, name: api-origins, monitor: ready, origins: [ { name: a, address: 192.0.2.10, enabled: true } ] }
+    - { id: lb, kind: load_balancer, zone: example.com, name: www.example.com, default_pools: [pool], fallback_pool: pool, proxied: true }
+```
+
+- **Kinds** are `dns_record`, `lb_monitor`, `lb_pool`, and `load_balancer`.
+- **References.** A resource refers to another resource of the same state by its `id`. Here the pool's `monitor` is `ready`, and the load balancer's pools are `pool`.
+- **Compared fields.** Only the fields you declare are compared. A property you leave out is not overwritten to empty.
+
+Register it with `POST /v1/provider-states` and `{"manifest_yaml": "<the yaml>"}`. The answer is the active version: name, version, status `active`, provider, how many resources, and the manifest. Registering `api-dns` again, or `PUT /v1/provider-states/api-dns` with the same name inside the manifest, stores the next version. The put is refused when `metadata.name` does not match the path.
+
+`POST /v1/provider-states/validate` checks the yaml and stores nothing. The answer is `{ "valid": true, "problems": [] }`, or `valid: false` and the problems.
+
+`spec.resources` must name at least one resource. A DNS type outside `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `NS`, `SRV`, and `CAA` is refused. `account_id`, when set, is 32 hex characters.
+
+## Apply with `provider-apply`
+
+`provider-apply` takes one input, `name`, the registered state.
+
+1. **PLAN.** `provider_state_plan` reads each object and compares it with what you declared. A refusal ends on `PLAN_REFUSED`.
+2. **APPLY.** `provider_state_apply` writes only the difference, after your approval. It stops at the first object that fails. A refusal, a declined approval, or a failed object ends on `APPLY_FAILED`.
+3. **VERIFY.** `provider_state_plan` reads again. A converged state reports no change. A refusal ends on `VERIFY_FAILED`.
+4. **COMPLETE.** The run records `planned_changes`, `applied_changes`, and `remaining_changes`.
+
+Run it with input `{"name": "api-dns"}`. A plan changes nothing and does not wait. The apply waits for the run's person, unless they have set "always allow".
+
+Each resource is one Cloudflare call, in the order you listed them. Declared values are sent as data. The call is generated for that resource. You do not write it, and a model does not write it.
+
+The result of a plan or an apply counts `changed` and `failed`, and lists each resource as `ok`, `changed`, or `failed` with a short diff. `failed` above zero fails the action, so the workflow takes `on_failure`.
+
+## What can start it
+
+The same sources that start any workflow: a person in Zaru, an MCP call, another workflow, a schedule, or a signed webhook. See [Configuring Webhooks](/docs/deployment/configuring-webhooks). The run acts as the person who started it, or as the person who registered the webhook source, and the approval step waits for them.
+
+The state and the Cloudflare binding belong to the active workspace. Switch to a team's workspace to manage the team's provider states.
