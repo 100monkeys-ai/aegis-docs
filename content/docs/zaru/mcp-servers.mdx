@@ -1,0 +1,65 @@
+---
+title: Your own MCP server
+description: Register any remote HTTP MCP server from the Vault. The configuration stays in Postgres, the credential stays in the secret store, and the SEAL gateway calls it for that account alone.
+---
+
+# Your own MCP server
+
+From **The Vault**, on **Connections**, **Add an MCP server** opens `/vault/connections/mcp-servers`. You give the server a name, a label, and an `https` address. The platform stores the address and the label with the connection. The credential is written to the secret store and is never shown again, never returned by a route, and never given to an agent or a model.
+
+This is not an entry in the node's `spec.mcp_servers` list. That list starts a process on the node. A server you add here is a remote HTTP endpoint the [SEAL gateway](/docs/concepts/seal-gateway) dials for one call and then forgets.
+
+## Who the server belongs to
+
+A server has one of three scopes.
+
+**Personal.** The connection belongs to the account that created it. Another account does not list it, does not receive its tools, and does not call it. Two accounts may use the same name. A call uses only the connection the acting account holds.
+
+**Team.** An administrator of that team stores one connection for the team. A member whose [profile](/docs/zaru/profiles) names it can use it. Someone who does not administer that team cannot create it. Another tenant cannot list it or call it.
+
+**Tenant.** An administrator of the tenant stores one connection for the tenant, with the same limits.
+
+A member who administers neither the team nor the tenant does not see the team and tenant fields on the form.
+
+Deleting the connection removes the server for that owner.
+
+## The address and the name
+
+The address must be `https` on port 443, with a host, and with no user or password in it. The platform refuses an address that is not public. A refusal's sentence is shown under the form, and the credential field is cleared. The name, the label, and the address stay so you can correct them.
+
+The name is 1 to 40 lowercase letters, digits, and hyphens. Its tools are called `<name>.<tool>`. A name already used by a tool family on the platform, including the operator's own remote servers, is refused.
+
+Before the connection is stored, the platform lists the server's tools with the credential you gave. A server that cannot be listed, or that lists no tools, is not stored.
+
+The Connections page shows each of your servers by its label, as `<host> · <n> tools`. **Check reach** lists the tools again and records that reach. The reach is the host and the count, not the credential.
+
+## The credential
+
+A personal server with no template takes a single token. An empty token is refused. A server that needs no credential cannot be added.
+
+A templated credential is for a server that wants the secret in a header or a query parameter of your choosing. The form then takes two JSON documents:
+
+- The **template** is stored with the connection. It is not a secret. It has an `apply` list. Each entry names a header or a query parameter and a value pattern. A `{{placeholder}}` in the pattern is a key of the secret JSON. No other substitution is performed.
+- The **secret** is a JSON object. It is the value in the secret store. The form does not send it as a token, and the answer never includes it.
+
+```json
+{
+  "apply": [
+    { "header": "Authorization", "value": "Bearer {{token}}" }
+  ]
+}
+```
+
+```json
+{ "token": "the value the server gave you" }
+```
+
+On a call, the orchestrator fills the template and hands the gateway the resulting headers for that call only. The gateway does not read the secret store, does not read the template, and does not keep the URL or the headers after the call returns.
+
+## What a call does
+
+A profile that does not name the server does not receive its tools. A call with no connection of yours for that name does not leave the platform.
+
+Every tool of a server you added waits for your answer the first time, including a tool the server describes as read-only. You can allow it once, always allow it on that connection, decline it, or always deny it. Always allow and always deny belong to you and to that connection. Another account's choice does not apply to you, including when the secret is the team's or the tenant's. You can revoke a standing choice later in the Vault.
+
+The approval card names the tool and the connection. The record of the call names `<server>.<tool>`. It does not record the URL or the headers.
