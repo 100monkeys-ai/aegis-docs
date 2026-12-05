@@ -1,0 +1,159 @@
+---
+title: Hubs and Spokes
+description: Reach hosts that run no edge daemon over SSH from a hub edge, apply host state to them, bootstrap new daemons, and release new daemon executables without a daemon ever replacing itself.
+---
+
+# Hubs and Spokes
+
+A **hub** is an enrolled edge daemon that reaches other hosts over SSH. A **spoke** is a host a hub reaches. A spoke runs no edge daemon of its own, or it runs one that a hub replaces.
+
+With a hub you can:
+
+- apply a [HostState](/docs/concepts/host-state) to hosts that run no daemon;
+- bootstrap a daemon on a new host without logging in to it;
+- release a new daemon executable to hosts that already run one. A daemon never replaces itself; a different edge always does it.
+
+Everything here is under `/v1/edge` in the [Edge REST API](/docs/reference/edge-rest-api#hubs-and-spokes). Spokes belong to your tenant, like your edges.
+
+## Make the first hub
+
+A hub is an edge whose configuration declares the `ssh-hub` capability. The first hub takes one manual step. On an edge host that is already enrolled (see [Edge Host Setup](/docs/zaru/edge-host-setup)), run as root:
+
+```bash
+sudo /usr/local/bin/aegis edge install-host --ssh-hub < /dev/null
+```
+
+The command:
+
+- declares `ssh_hub: true` under `spec.cluster.edge.capabilities` in the daemon's configuration;
+- makes `host-admin` the configuration's one security context, allowing `host.*`, `cmd.run` and `ssh.*`;
+- writes the root unit `aegis-edge.service`, enables it, and restarts it when anything changed.
+
+An enrolled host ignores standard input, so `< /dev/null` is enough. The command prints one JSON line with the node id and what it changed. The restarted daemon advertises `ssh-hub` among its tools.
+
+Every later hub can be bootstrapped from an existing one (see [Bootstrap a daemon on a spoke](#bootstrap-a-daemon-on-a-spoke)).
+
+## Register a spoke
+
+A spoke is reached with an SSH key. Store the private key first, in your tenant's host-state store, the same store a HostState's secrets use:
+
+```http
+PUT /v1/host-state-secrets/ssh/appliance-1
+{ "fields": { "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n…" } }
+```
+
+Then register the spoke with `POST /v1/edge/spokes`:
+
+```json
+{
+  "name": "appliance-1",
+  "hub": "<hub node id>",
+  "address": "10.121.0.9",
+  "port": 22,
+  "user": "aegis",
+  "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…",
+  "ssh_key": "ssh/appliance-1#private_key",
+  "tags": ["appliance"],
+  "labels": { "site": "lab" }
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | 1 to 128 letters, digits, `-`, `_` or `.`; unique in your tenant |
+| `hub` | yes | The node id of one of your edges that declares `ssh-hub` |
+| `address` | yes | Host name or IP address, as the hub dials it |
+| `port` | no | SSH port; `22` when left out |
+| `user` | yes | The SSH user. Any user other than `root` runs commands under `sudo -n` |
+| `host_key` | yes | The host's public key line (`ssh-ed25519 AAAA…`, or a `known_hosts` line). It is pinned at registration |
+| `ssh_key` | yes | `path#field` of the private key in your tenant's `host-states/` store. A name, never the key |
+| `tags`, `labels` | no | What HostState selectors match on |
+| `daemon` | no | The node id of the edge daemon this host already runs, so that a different hub can replace it |
+
+The answer is the spoke, with its `id`. Unknown fields are refused. A registration is also refused when:
+
+- the host key is missing;
+- `ssh_key` holds a key rather than a `path#field` name;
+- the hub is not one of your edges, or does not declare `ssh-hub`;
+- `daemon` is the hub itself.
+
+`GET /v1/edge/spokes` lists your spokes, `GET /v1/edge/spokes/{id}` reads one, and `DELETE /v1/edge/spokes/{id}` removes one.
+
+## Apply host state to spokes
+
+A HostState's `target` names spokes the same way it names edges. Use `{ Node: <spoke id> }` for one spoke, or a selector that matches the spoke's `tags` and `labels`:
+
+```yaml
+spec:
+  target: { Selector: { tags: [ { Has: appliance } ] } }
+```
+
+Plan and apply work as they do for edges (see [Managing host state](/docs/guides/host-state)): one host at a time, stopping at the first host that fails. An edge in the target runs `host.apply` itself. Each spoke is reached through its hub, which:
+
+1. opens one SSH session to the spoke;
+2. checks that the spoke's architecture matches the executable it is about to ship;
+3. ships its own executable to a private temporary directory on the spoke;
+4. runs the same resource implementations as `host.apply` there;
+5. removes the directory, whatever happened before.
+
+## Bootstrap a daemon on a spoke
+
+`POST /v1/edge/spokes/{id}/bootstrap` installs a daemon on the spoke and enrolls it in your tenant:
+
+```json
+{
+  "release": {
+    "url": "https://example.com/aegis-x86_64-linux",
+    "sha256": "<64 hex digits>"
+  },
+  "ssh_hub": false
+}
+```
+
+- **The release.** The hub downloads it from the `https` URL and refuses it unless its SHA-256 matches. It then ships the executable to the spoke and checks the SHA-256 again there.
+- **Enrollment.** The spoke runs `aegis edge install-host`, with an enrollment token issued for this request alone on standard input. The token never appears in a process list, and it is masked as `[secret enrollment_token]` in the answer.
+- **The record.** The spoke is recorded as running the daemon it enrolled; its `daemon` field is that node id.
+- **A new hub.** With `"ssh_hub": true` the new daemon comes up as a hub: its configuration declares `ssh-hub`, and its `host-admin` context allows `ssh.*`.
+
+The call needs a bearer token. The answer is the host's result: `ok`, and a `report` that includes `install` (the node id and what changed) and `ssh_session`.
+
+## Release a new daemon
+
+`POST /v1/edge/daemon-releases` installs a release as the edge daemon of every host a target names:
+
+```json
+{
+  "target": { "Selector": { "tags": [ { "Has": "appliance" } ] } },
+  "release": {
+    "url": "https://example.com/aegis-x86_64-linux",
+    "sha256": "<64 hex digits>"
+  }
+}
+```
+
+**A daemon never replaces itself.** Each host is reached as a spoke of a hub that is not that host:
+
+- A daemon host is found through the spoke entry whose `daemon` it is. A host with no such entry is refused, with a sentence telling you to register it as a spoke of another hub.
+- A spoke whose `daemon` is its own hub is refused.
+
+So the first hub needs a second hub for its own release.
+
+Hosts are released one at a time, and the run stops at the first host that fails. A host named by `{ Node: <id> }` is released even while its daemon is down. The answer lists each host's result in the order they ran, with `failed_hosts`.
+
+## Security
+
+- **Pinned host keys.** A hub is sent the spoke's pinned host key with every command. If the spoke presents a different key, or a certificate, the hub refuses before it authenticates, and nothing runs. A spoke with no pinned key is refused.
+- **Keys stay in memory.** The orchestrator reads the private key from your tenant's store for that run alone, and sends it inside the sealed command. The hub decodes it in memory, never writes it to disk or logs it, and drops it with the session. The key is scrubbed from everything that comes back.
+- **Tenant isolation.** A spoke's hub must be one of your edges, and a hub reaches only your tenant's spokes. Another tenant's spokes are never listed, read, removed or targeted.
+- **Edge security context.** Every hub command runs under the hub's `host-admin` context. A daemon that does not declare `ssh-hub` refuses `ssh.*` tools.
+- **The `ssh_session` record.** Every result carries `ssh_session`:
+  - the hub, the spoke and its address, the user, and the host key presented;
+  - each command run, with its exit status.
+
+  Standard input is never recorded, because the state may carry secrets. The orchestrator keeps the result in the run's sealed record.
+
+## What's next
+
+- [Managing host state](/docs/guides/host-state) — register, plan and apply a HostState.
+- [Delivering host state](/docs/guides/host-state-workflows) — the same through a workflow.
+- [Edge Fleet Operations](/docs/guides/edge-fleet-operations) — tools across many enrolled edges.
