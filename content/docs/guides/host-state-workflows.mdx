@@ -14,9 +14,10 @@ A workflow reaches hosts through `Action` states, which run with no model in the
 | `host_state_plan` | `name` | Plans a registered `HostState` |
 | `host_state_apply` | `name`; optional `vars` | Applies it, one edge at a time; waits for the run's person to approve |
 | `edge_fleet_invoke` | `target`, `tool`; optional `args`, `security_context`, `mode` | Runs one edge tool over a target; waits for approval |
+| `edge_daemon_release` | `target`, `url`, `sha256` | Replaces the edge daemon of each host the target names, each through a hub that is not itself ([Hubs and Spokes](/docs/guides/hubs-and-spokes#release-a-new-daemon)); waits for approval |
 | `http_check` | `url` (https); optional `expect_status`, `attempts`, `interval_secs` | A health gate between stages |
 
-A refusal, a failed host, or an unhealthy check fails the state, so its `on_failure` transition takes it. `host_state_plan` changes nothing and does not wait. `host_state_apply` and `edge_fleet_invoke` wait for the run's person to approve, unless that person has set "always allow" for the tool.
+A refusal, a failed host, or an unhealthy check fails the state, so its `on_failure` transition takes it. `host_state_plan` changes nothing and does not wait. `host_state_apply`, `edge_fleet_invoke` and `edge_daemon_release` wait for the run's person to approve, unless that person has set "always allow" for the tool (`aegis.host_state.apply`, `aegis.edge.fleet.invoke` and `aegis.edge.daemon.release`).
 
 `edge_fleet_invoke` is how a workflow runs a one-shot `host.apply`, or any other edge tool, without registering a `HostState`. The target, the tool, and the arguments are on the action.
 

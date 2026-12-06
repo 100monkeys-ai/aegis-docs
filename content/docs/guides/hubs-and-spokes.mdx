@@ -1,6 +1,6 @@
 ---
 title: Hubs and Spokes
-description: Reach hosts that run no edge daemon over SSH from a hub edge, apply host state to them, bootstrap new daemons, and release new daemon executables without a daemon ever replacing itself.
+description: Reach hosts over SSH from a hub edge, apply host state to them, bootstrap new daemons, release new daemon executables without a daemon ever replacing itself, and let a ring of hubs heal itself when one goes down.
 ---
 
 # Hubs and Spokes
@@ -11,9 +11,10 @@ With a hub you can:
 
 - apply a [HostState](/docs/concepts/host-state) to hosts that run no daemon;
 - bootstrap a daemon on a new host without logging in to it;
-- release a new daemon executable to hosts that already run one. A daemon never replaces itself; a different edge always does it.
+- release a new daemon executable to hosts that already run one. A daemon never replaces itself; a different edge always does it;
+- declare a ring of hubs that reach each other, and keep every host reachable while a hub is down.
 
-Everything here is under `/v1/edge` in the [Edge REST API](/docs/reference/edge-rest-api#hubs-and-spokes). Spokes belong to your tenant, like your edges.
+Everything here is under `/v1/edge` in the [Edge REST API](/docs/reference/edge-rest-api#hubs-and-spokes). The same operations are MCP tools for Zaru, agents and workflows (see [From Zaru, agents and workflows](#from-zaru-agents-and-workflows)). Spokes and rings belong to your tenant, like your edges.
 
 ## Make the first hub
 
@@ -68,14 +69,17 @@ Then register the spoke with `POST /v1/edge/spokes`:
 | `host_key` | yes | The host's public key line (`ssh-ed25519 AAAA…`, or a `known_hosts` line). It is pinned at registration |
 | `ssh_key` | yes | `path#field` of the private key in your tenant's `host-states/` store. A name, never the key |
 | `tags`, `labels` | no | What HostState selectors match on |
-| `daemon` | no | The node id of the edge daemon this host already runs, so that a different hub can replace it |
+| `daemon` | no | The node id of the edge daemon this host already runs, so that a different hub can replace it. A host can be a spoke of several hubs: register one entry per hub, each naming the same `daemon` |
 
 The answer is the spoke, with its `id`. Unknown fields are refused. A registration is also refused when:
 
 - the host key is missing;
 - `ssh_key` holds a key rather than a `path#field` name;
 - the hub is not one of your edges, or does not declare `ssh-hub`;
-- `daemon` is the hub itself.
+- `daemon` is the hub itself;
+- `daemon` is not one of your edges;
+- the same hub already reaches that `daemon` through another spoke entry;
+- another entry for the same `daemon` pins a different host key. A host has one host key.
 
 `GET /v1/edge/spokes` lists your spokes, `GET /v1/edge/spokes/{id}` reads one, and `DELETE /v1/edge/spokes/{id}` removes one.
 
@@ -114,8 +118,11 @@ Plan and apply work as they do for edges (see [Managing host state](/docs/guides
 - **Enrollment.** The spoke runs `aegis edge install-host`, with an enrollment token issued for this request alone on standard input. The token never appears in a process list, and it is masked as `[secret enrollment_token]` in the answer.
 - **The record.** The spoke is recorded as running the daemon it enrolled; its `daemon` field is that node id.
 - **A new hub.** With `"ssh_hub": true` the new daemon comes up as a hub: its configuration declares `ssh-hub`, and its `host-admin` context allows `ssh.*`.
+- **A host that already runs a daemon.** When the spoke names a `daemon`, the bootstrap goes through the hub that reaches that host now (see [Which hub reaches a host](#which-hub-reaches-a-host)), not necessarily the entry you named.
 
-The call needs a bearer token. The answer is the host's result: `ok`, and a `report` that includes `install` (the node id and what changed) and `ssh_session`.
+Over REST the call needs a bearer token, and the enrollment token is issued on it. The answer is the host's result: `ok`, and a `report` that includes `install` (the node id and what changed) and `ssh_session`.
+
+Through MCP there is no bearer token; see [Bootstrap through MCP](#bootstrap-through-mcp).
 
 ## Release a new daemon
 
@@ -133,12 +140,154 @@ The call needs a bearer token. The answer is the host's result: `ok`, and a `rep
 
 **A daemon never replaces itself.** Each host is reached as a spoke of a hub that is not that host:
 
-- A daemon host is found through the spoke entry whose `daemon` it is. A host with no such entry is refused, with a sentence telling you to register it as a spoke of another hub.
+- A daemon host is reached through one of the spoke entries whose `daemon` it is: the one whose hub reaches it now (see [Which hub reaches a host](#which-hub-reaches-a-host)). A host with no such entry is refused, with a sentence telling you to register it as a spoke of another hub.
 - A spoke whose `daemon` is its own hub is refused.
 
 So the first hub needs a second hub for its own release.
 
-Hosts are released one at a time, and the run stops at the first host that fails. A host named by `{ Node: <id> }` is released even while its daemon is down. The answer lists each host's result in the order they ran, with `failed_hosts`.
+Hosts are released one at a time, and the run stops at the first host that fails. Each host is released once, however many entries reach it.
+
+- **A host named alone.** `{ Node: <id> }` releases the host even while its daemon is down. The id may be the daemon's node id or a spoke id.
+- **A host in a group, selector or `All`.** Only connected daemons are replaced. A host whose daemon is down is not run; it is listed in `skipped` with the reason. Name it alone to release it while it is down.
+
+The answer has:
+
+| Field | Meaning |
+| --- | --- |
+| `hosts` | Each host's result in the order they ran: `node_id` (the spoke entry used), `ok`, `report` (with `ssh_session`, which names the hub that ran it), `error` |
+| `failed_hosts` | How many hosts failed |
+| `skipped` | Present when the target named hosts that were not run: pairs of `[node id, reason]` |
+
+### Which hub reaches a host
+
+A host that runs a daemon may be a spoke of several hubs. For a release or a bootstrap, the orchestrator picks one entry, never one whose hub is the daemon itself:
+
+1. If the host is a member of a [hub ring](#hub-rings), the entry of the hub the ring assigned it, while that hub is connected.
+2. If that hub is down and the ring has not yet re-homed the host, the entry of its nearest connected predecessor in the ring.
+3. Otherwise, the first entry, by name, whose hub is connected.
+4. With no hub connected, the entry of the hub the ring assigned, or else the first entry; the run then fails naming that hub.
+
+## From Zaru, agents and workflows
+
+The same operations are AEGIS MCP tools. Each acts in the caller's tenant.
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `aegis.edge.spoke.register` | the [registration fields](#register-a-spoke) | `{ "spoke": … }` |
+| `aegis.edge.spoke.list` | none | `{ "spokes": [ … ] }` |
+| `aegis.edge.spoke.get` | `spoke_id` | `{ "spoke": … }` |
+| `aegis.edge.spoke.delete` | `spoke_id` | `{ "deleted": "<id>" }`. The host itself is not touched |
+| `aegis.edge.spoke.bootstrap` | `spoke_id`, `release` (`url`, `sha256`); optional `ssh_hub` | The host's result, with `enrollment_attestation` |
+| `aegis.edge.daemon.release` | `target`, `release` (`url`, `sha256`) | `hosts`, `failed_hosts`, `skipped` |
+
+A spoke is answered with its key as a path (`ssh_key`), never the key. A refusal is answered as `{ "tool": "<name>", "error": "<sentence>" }`.
+
+`aegis.edge.spoke.bootstrap` and `aegis.edge.daemon.release` change hosts, so each waits for the caller's approval before it runs. The other four only manage records.
+
+In a workflow, the `Action` state `edge_daemon_release` takes `target`, `url` and `sha256`, and replaces daemons as `aegis.edge.daemon.release` does. It waits for the run's person to approve, unless that person has set "always allow" for `aegis.edge.daemon.release`. A failed host fails the state. See [Delivering host state](/docs/guides/host-state-workflows).
+
+### Bootstrap through MCP
+
+A bootstrap needs an enrollment token, which the relay coordinator issues. An MCP call holds no person's bearer token, so the orchestrator vouches for the call instead, with a **SEAL attestation**. The attestation:
+
+- names the principal, the SEAL session (`via: seal_session` and the execution as `reference`), and the tenant;
+- is valid only for issuing an enrollment token, for at most 60 seconds, and only once (a single-use nonce);
+- is signed with the orchestrator's own SEAL key, and travels in the gRPC metadata.
+
+The token is issued in your tenant only, and only for a spoke of your own tenant; a spoke you cannot read gets none. The approval gate is unchanged. No service secret, Keycloak role or person's credential is involved.
+
+**What you see.** The answer is the host's result, as over REST, plus `enrollment_attestation`: the `principal`, `via`, `reference`, `tenant` and `nonce` the token was issued on. The token itself never appears.
+
+**Refusals.** When no token can be issued, the call fails with one sentence that starts `no enrollment token could be issued for this call:`. When the relay refused, it goes on with the gRPC code and the relay's reason, for example:
+
+```text
+no enrollment token could be issued for this call: relay IssueEnrollmentToken failed (Unauthenticated): refused: the SEAL attestation has expired
+```
+
+An orchestrator that has not joined the cluster has no SEAL key to attest with, and says so: `this node cannot attest the call to the relay: it has no SEAL signing key (it has not joined the cluster)`.
+
+The relay refuses by default. Its reasons:
+
+| Reason | When |
+| --- | --- |
+| `the request carries neither a bearer token nor a SEAL attestation` | Nothing vouches for the request |
+| `the SEAL attestation does not open: envelope signature does not verify` | It was not signed by the key the sealing node published |
+| `the SEAL attestation does not open: envelope nonce already used` | It is a replay |
+| `the SEAL attestation was sealed by an edge daemon, not the orchestrator` | Only orchestrator nodes may attest |
+| `the SEAL attestation is for <method>, not <method>` | It was made for another call |
+| `the SEAL attestation has expired` | Its expiry has passed |
+| `the SEAL attestation lives longer than 60 seconds` | Its expiry is too far off |
+| `the SEAL attestation is for tenant <a>, the request names <b>` | The tenants differ |
+| `the SEAL attestation is for <principal>, the request issues to <other>` | The principals differ |
+
+A wrong method, tenant or principal is answered `PermissionDenied`. The relay being unable to verify for now is answered `Unavailable`, and a sealing node's registered key it cannot read `Internal`. Every other reason is answered `Unauthenticated`.
+
+## Hub rings
+
+A **hub ring** is an ordered list of your hubs in which each member is reached by the member before it, and the first by the last. When a hub goes down, the hosts it reached are reached by another member until it comes back.
+
+### Provision trust first
+
+A ring heals only through access you have already set up; healing never pins a host key, adds a key, or widens a security context. Before you declare a ring:
+
+1. Make every member a hub (it declares `ssh-hub`).
+2. Authorize every hub's SSH public key on every member, for example with a [HostState](/docs/concepts/host-state).
+3. Register every member as a spoke of every other member's hub: one entry per (hub, member), each with `daemon` set to the member, the member's pinned host key, and the hub's key path. A ring of four members needs twelve entries.
+
+### Declare a ring
+
+`POST /v1/edge/rings`:
+
+```json
+{
+  "name": "platform",
+  "members": ["<node id 1>", "<node id 2>", "<node id 3>", "<node id 4>"],
+  "grace_seconds": 120,
+  "hold_seconds": 600
+}
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | 1 to 128 letters, digits, `-`, `_` or `.`; unique in your tenant |
+| `members` | yes | 2 to 64 node ids, each once, in ring order |
+| `grace_seconds` | no | How long a member must be down before the hosts it reaches move; at least 10; `120` when left out |
+| `hold_seconds` | no | How long a member must be back before they return; longer than the grace; `600` when left out |
+
+The declaration is refused with every problem listed when:
+
+- a member is not one of your edges, or does not declare `ssh-hub`;
+- a member is not a spoke of some other member's hub; the sentence names both and asks you to register the entry first;
+- a member's entries pin different host keys.
+
+A member belongs to one ring at most; a second ring naming it is refused with `409`, as is a name already used.
+
+### How it heals
+
+- **The effective hub.** A member is reached by its nearest live predecessor in the declared order, never by itself. Live means its daemon's connection is up.
+- **Grace and hold.** A member counts as down only after it has been disconnected for the grace, and counts as back only after it has been connected for the hold. A member that flaps moves nothing.
+- **What survives.** Every live member stays reachable while at least one other member is live. With four members, any one or two may be down.
+- **When it runs.** Every orchestrator checks the rings every 10 seconds. A change is recorded once, whichever orchestrator sees it first.
+
+Releases and bootstraps of a ring member go through the hub that reaches it now.
+
+`GET /v1/edge/rings/{id}` shows, for each member: `node_id`, `live` (its connection when last seen), `settled` (whether the ring counts it live), `declared_hub`, `hub` (the hub that reaches it now, or `null` when no other member is live) and `hub_since`. `GET /v1/edge/rings` lists your rings, and `DELETE /v1/edge/rings/{id}` removes one; its moves are kept.
+
+### The moves
+
+Every change of a member's hub is a **move**. `GET /v1/edge/rings/{id}/moves` lists them, oldest first:
+
+| Field | Meaning |
+| --- | --- |
+| `ring_id`, `ring` | The ring's id and name |
+| `member` | The member whose hub changed |
+| `from`, `to` | The old and new hub; `to` is `null` when no other member is live |
+| `reason` | `rehome` (its hub was down past the grace), `restore` (its declared hub was back past the hold), or `isolated` (no other member is live) |
+| `at` | When |
+| `spoke_id` | The spoke entry the new hub reaches it through |
+| `prev_digest`, `digest` | The move's place in the ring's chain |
+
+Each move's `digest` is the SHA-256 of the previous move's digest and the move's own fields, so a changed or removed move breaks the chain. Each move is also written to the platform's audit log.
 
 ## Security
 
@@ -157,3 +306,4 @@ Hosts are released one at a time, and the run stops at the first host that fails
 - [Managing host state](/docs/guides/host-state) — register, plan and apply a HostState.
 - [Delivering host state](/docs/guides/host-state-workflows) — the same through a workflow.
 - [Edge Fleet Operations](/docs/guides/edge-fleet-operations) — tools across many enrolled edges.
+- [Edge REST API](/docs/reference/edge-rest-api#hubs-and-spokes) — the routes on this page.

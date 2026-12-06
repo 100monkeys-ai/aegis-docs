@@ -584,3 +584,23 @@ Resolve an `EdgeTarget` to a node list **without** dispatching. Operationally cr
 Broadcast `Cancel { command_id }` to every in-flight per-node command in a fleet operation, addressed by `fleet_command_id`. Already-completed nodes are unaffected.
 
 For the full fleet model, see [fleet operations](/docs/concepts/fleet-operations); for the REST shape, see [edge REST API](/docs/reference/edge-rest-api).
+
+---
+
+## Hub-and-Spoke Tools
+
+Six tools manage spokes (hosts a hub edge reaches over SSH) and replace edge daemons through hubs. Each acts in the caller's tenant. The guide is [Hubs and Spokes](/docs/guides/hubs-and-spokes).
+
+| Tool | Arguments | Waits for approval |
+| --- | --- | --- |
+| `aegis.edge.spoke.register` | `name`, `hub`, `address`, `user`, `host_key`, `ssh_key`; optional `port`, `tags`, `labels`, `daemon` | no |
+| `aegis.edge.spoke.list` | none | no |
+| `aegis.edge.spoke.get` | `spoke_id` | no |
+| `aegis.edge.spoke.delete` | `spoke_id` | no |
+| `aegis.edge.spoke.bootstrap` | `spoke_id`, `release` (`url`, `sha256`); optional `ssh_hub` | yes |
+| `aegis.edge.daemon.release` | `target`, `release` (`url`, `sha256`) | yes |
+
+- `ssh_key` is the `path#field` of the private key in your host-state store, never the key.
+- `aegis.edge.spoke.bootstrap` obtains its enrollment token on the orchestrator's SEAL attestation of the call; its answer names that attestation in `enrollment_attestation`.
+- `aegis.edge.daemon.release` answers `hosts`, `failed_hosts` and, when hosts were not run, `skipped`.
+- A refusal is answered `{ "tool": "<name>", "error": "<sentence>" }`.
