@@ -253,6 +253,18 @@ test('in-site navigation', async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+test('MCP clients connect by signing in, and are managed on Connected clients', async ({ page }) => {
+  const problems = watch(page);
+  expect((await page.goto('/docs/zaru/mcp-client-setup'))?.status()).toBe(200);
+  await expect(page.locator('#nd-page h2#connect-by-signing-in')).toBeVisible();
+  await page.locator('#nd-page .prose a[href="/docs/zaru/connected-clients"]').first().click();
+  await expectDocsPage(page, 'zaru/connected-clients');
+  for (const id of ['workspace-and-profile', 'revoking-a-client', 'when-a-client-is-refused']) {
+    await expect(page.locator(`#nd-page h2#${id}`), `section #${id}`).toBeVisible();
+  }
+  expect(problems).toEqual([]);
+});
+
 test('a page that does not exist', async ({ page }) => {
   const missing = '/docs/browser-check-no-such-page';
   // The 404 of the document itself is the expected answer here, and Chromium
