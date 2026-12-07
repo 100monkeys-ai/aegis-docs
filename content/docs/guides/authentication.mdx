@@ -17,29 +17,41 @@ Before using the AEGIS CLI against a remote environment, you must authenticate. 
 Authenticate against an AEGIS environment:
 
 ```bash
-aegis auth login --env dev.100monkeys.ai
+aegis auth login --env myzaru.com
 ```
+
+`aegis auth login` signs you in as a person, on the `zaru-consumer` realm, where your own workspace and your teams' workspaces are. Platform operators sign in on the `aegis-system` realm instead:
+
+```bash
+aegis auth login --env myzaru.com --operator
+```
+
+A person's session and an operator's session on the same environment are stored as separate profiles (`myzaru.com` and `myzaru.com:operator`).
+
+The CLI requests only the standard scopes (`openid profile offline_access`), with PKCE. The permissions the orchestrator checks come with the `aegis-cli` client's default scopes, and your roles are read from the token, so nothing else needs to be requested.
 
 The CLI derives service endpoints from the hostname you provide:
 
-| Service          | Derived URL                      |
-| ---------------- | -------------------------------- |
-| Auth (Keycloak)  | `https://auth.dev.100monkeys.ai` |
-| Orchestrator API | `https://api.dev.100monkeys.ai`  |
+| Service          | Derived URL               |
+| ---------------- | ------------------------- |
+| Auth (Keycloak)  | `https://auth.myzaru.com` |
+| Orchestrator API | `https://api.myzaru.com`  |
+
+After you log in, the commands that manage your things (`agent`, `workflow`, `task`, `credential`, `secret`, `workspace`) call the environment's API, `https://api.<env>`. Use `--host` and `--port` to call a different API. The `daemon`, `node` and `status` commands always use the local daemon.
 
 The login flow prints a one-time code and a URL. Open the URL in your browser, enter the code, and complete authentication. The CLI polls until you finish.
 
 ```text
-» Authenticating with dev.100monkeys.ai...
+» Authenticating with myzaru.com (zaru-consumer)...
 
 ! First copy your one-time code: ABCD-1234
 
   Open this URL in your browser:
-  https://auth.dev.100monkeys.ai/realms/aegis-system/device?user_code=ABCD-1234
+  https://auth.myzaru.com/realms/zaru-consumer/device?user_code=ABCD-1234
 
   Waiting for authentication...
 
-✓ Authenticated. Profile: dev.100monkeys.ai (aegis:operator)
+✓ Authenticated. Profile: myzaru.com (default-roles-zaru-consumer)
 ```
 
 The default environment is `dev.100monkeys.ai`. To authenticate against a different environment:
@@ -59,9 +71,11 @@ aegis auth status
 ```
 
 ```text
-Profile:       dev.100monkeys.ai
-Environment:   dev.100monkeys.ai
-Roles:         aegis:operator
+Profile:       myzaru.com
+Environment:   myzaru.com
+Realm:         zaru-consumer
+Workspace:     personal
+Roles:         default-roles-zaru-consumer
 Expires:       2026-04-03T08:00:00Z
 Scopes:        3
 ```
@@ -71,6 +85,20 @@ Structured output is also supported:
 ```bash
 aegis auth status --output json
 ```
+
+---
+
+## Workspaces
+
+A person's commands act in their own workspace (`personal`), or in a team's workspace that they belong to:
+
+```bash
+aegis workspace list
+aegis workspace use 100monkeys     # a team's slug, name or tenant id
+aegis workspace use personal
+```
+
+In a team workspace, every call names the team's tenant (`X-Tenant-Id`), and the orchestrator checks your membership on each one. If you leave a team, its workspace is refused with a reason; the CLI never switches you to another workspace. `AEGIS_WORKSPACE` (a team's tenant id, or `personal`) overrides the stored choice for one invocation.
 
 ---
 
@@ -133,6 +161,7 @@ Prints the current access key to stdout. Useful for passing to other tools.
 | ---------------- | ------------------------------------------------------------------------------------------------ |
 | `AEGIS_KEY`      | Bearer key used for all CLI commands. Bypasses stored profiles.                                  |
 | `AEGIS_ENV`      | Default environment hostname (e.g. `dev.100monkeys.ai`).                                         |
+| `AEGIS_WORKSPACE`| The workspace to act in for this invocation: a team's tenant id, or `personal`.                  |
 | `AEGIS_AUTH_KEY` | Encryption key for `~/.aegis/auth.json`. Falls back to system keyring, then a machine-local key. |
 
 ---
@@ -145,7 +174,7 @@ Session state is stored in `~/.aegis/auth.json`, encrypted with AES-256-GCM. The
 2. `AEGIS_AUTH_KEY` environment variable
 3. A machine-local key derived from the system hostname
 
-Access keys are short-lived (15 minutes). The CLI silently refreshes them using the stored refresh key (valid for 24 hours) on every invocation. When the refresh key expires, you will be prompted to run `aegis auth login` again.
+Access keys are short-lived (5 minutes). On every invocation, the CLI silently refreshes an expired access key with the stored refresh key, and stores the new refresh key Keycloak issues in place of the old one. Refresh, logout and revocation all go to the realm the session was signed in on. When the refresh key expires, you will be prompted to run `aegis auth login` again.
 
 ---
 

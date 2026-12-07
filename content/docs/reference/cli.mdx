@@ -16,11 +16,13 @@ These flags are parsed at the top level and can be combined with subcommands whe
 | Flag                  | Environment Variable | Default         | Description                                                             |
 | --------------------- | -------------------- | --------------- | ----------------------------------------------------------------------- |
 | `--config <path>`     | `AEGIS_CONFIG_PATH`  | auto-discovered | Path to the node configuration file.                                    |
-| `--host <host>`       | `AEGIS_HOST`         | `127.0.0.1`     | Host used for daemon HTTP API calls.                                    |
-| `--port <port>`       | `AEGIS_PORT`         | `8088`          | Port used for daemon HTTP API calls.                                    |
+| `--host <host>`       | `AEGIS_HOST`         | see below       | The API host commands call.                                             |
+| `--port <port>`       | `AEGIS_PORT`         | see below       | The API port commands call.                                             |
 | `--log-level <level>` | `AEGIS_LOG_LEVEL`    | `info`          | Log verbosity: `trace`, `debug`, `info`, `warn`, `error`.               |
 | `--output <format>`   | —                    | `text`          | Render supported command results as `text`, `table`, `json`, or `yaml`. |
 | `--daemon`            | —                    | `false`         | Run the process in daemon mode instead of executing a CLI subcommand.   |
+
+When no host is given, the management commands (`agent`, `workflow`, `task`, `credential`, `secret`, `workspace`) call the logged-in environment's API, `https://api.<env>` on port 443. With no session they call the local daemon at `127.0.0.1:8088`. The `daemon`, `node` and `status` commands always default to the local daemon. No management command requires a local daemon.
 
 ## Output Formats
 
@@ -36,6 +38,9 @@ Supported structured-output commands include agent, task, workflow, node, config
 | ------------------- | ------------------------------------------------------------------------------- |
 | `aegis daemon`      | Manage the background daemon process.                                           |
 | `aegis fuse-daemon` | Manage the host-side FUSE daemon for rootless volume mounts.                    |
+| `aegis auth`        | Log in and out, and show the session.                                           |
+| `aegis workspace`   | Choose the workspace you act in: your own or a team's.                          |
+| `aegis secret`      | Write, list and delete your secrets; each change waits for your approval.       |
 | `aegis task`        | Execute agents and inspect execution records.                                   |
 | `aegis node`        | Perform cluster node bootstrap and peer operations.                             |
 | `aegis config`      | Show, validate, or generate config files.                                       |
@@ -57,7 +62,7 @@ Manage authentication sessions and profiles.
 
 ### `aegis auth login`
 
-Authenticate with an AEGIS environment using the browser-based Device Authorization Grant.
+Authenticate with an AEGIS environment using the browser-based Device Authorization Grant (with PKCE). By default you sign in as a person, on the `zaru-consumer` realm. With `--operator` you sign in as a platform operator, on the `aegis-system` realm. The CLI requests only `openid profile offline_access`.
 
 ```bash
 aegis auth login [OPTIONS]
@@ -66,12 +71,13 @@ aegis auth login [OPTIONS]
 | Flag                | Default             | Description                                                        |
 | ------------------- | ------------------- | ------------------------------------------------------------------ |
 | `--env <hostname>`  | `dev.100monkeys.ai` | Environment hostname. Auth URL is derived as `https://auth.<env>`. |
+| `--operator`        | —                   | Sign in as a platform operator (`aegis-system`).                   |
 | `--non-interactive` | —                   | Exit non-zero if not already authenticated (for CI/CD).            |
 
 **Example:**
 
 ```bash
-aegis auth login --env prod.100monkeys.ai
+aegis auth login --env myzaru.com
 ```
 
 ---
@@ -112,6 +118,66 @@ Print the current access key to stdout. Useful for scripting:
 
 ```bash
 export AEGIS_KEY=$(aegis auth token)
+```
+
+---
+
+## `aegis workspace`
+
+Choose the workspace your commands act in: your own (`personal`), or a team's that you belong to. In a team workspace, every call sends the team's tenant as `X-Tenant-Id`, and the orchestrator checks your membership on each call. `AEGIS_WORKSPACE` overrides the stored choice for one invocation.
+
+### `aegis workspace list`
+
+List your workspaces. The selected one is marked `*`.
+
+```bash
+aegis workspace list [--output <text|json|yaml>]
+```
+
+### `aegis workspace use <name>`
+
+Act in a workspace from now on: `personal`, or a team's slug, name or tenant id. A name that is not one of your workspaces is refused, and the refusal lists the ones you have.
+
+```bash
+aegis workspace use 100monkeys
+```
+
+---
+
+## `aegis secret`
+
+Your secrets in the workspace you act in. These commands call the same tools as Zaru and the MCP server (`aegis.secret.write`, `aegis.secret.list`, `aegis.secret.delete`), so the same approval gate applies. A write or a delete waits for your answer in Zaru, under **Approvals**, then reports the outcome: written or deleted, failed, declined, or expired. If your answer changed nothing, the command exits non-zero.
+
+### `aegis secret write <path> --field <field>`
+
+The value is read from `--from-file` or from piped standard input. It is never taken from an argument, a terminal on standard input is refused (what you type there would be echoed), and the value is never printed.
+
+```bash
+aegis secret write github/deploy --field token < token.txt
+aegis secret write github/deploy --field token --from-file token.txt
+```
+
+| Flag                       | Default     | Description                                                   |
+| -------------------------- | ----------- | ------------------------------------------------------------- |
+| `--field <field>`          | —           | The field to write.                                           |
+| `--store <store>`          | `workspace` | `workspace` (`secrets/<path>`) or `host-state` (`host-states/<path>`). |
+| `--from-file <file>`       | —           | A file holding the value. One trailing newline is dropped.    |
+| `--wait-seconds <seconds>` | `900`       | How long to wait for your answer.                             |
+
+### `aegis secret list [path]`
+
+List the entries under a path, and the field names at it. Values are never shown.
+
+```bash
+aegis secret list github [--store <workspace|host-state>]
+```
+
+### `aegis secret delete <path>`
+
+Delete a secret, or with `--field`, one field of it. Waits for your answer, as a write does.
+
+```bash
+aegis secret delete github/deploy --field token
 ```
 
 ---
