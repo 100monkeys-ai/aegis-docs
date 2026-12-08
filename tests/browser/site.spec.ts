@@ -280,3 +280,18 @@ test('the Vault page for inference providers is named LLM Providers', async ({ p
     );
   }
 });
+
+// Cloudflare is connected by signing in from the Connections page, and the
+// pages say which permissions a provider state needs on Cloudflare's page.
+test('Cloudflare is connected from the Connections page', async ({ page }) => {
+  expect((await page.goto('/docs/zaru/vault'))?.status()).toBe(200);
+  const vault = await page.locator('#nd-page').innerText();
+  expect(vault).toContain('Connect Cloudflare');
+  expect(vault).toContain('Load Balancing');
+  expect((await page.goto('/docs/zaru/provider-states'))?.status()).toBe(200);
+  const states = await page.locator('#nd-page').innerText();
+  expect(states).toContain('Connect Cloudflare');
+  for (const kind of ['worker_route', 'worker_domain', 'worker_settings', 'pages_project', 'pages_domain']) {
+    expect(states, `the kind ${kind}`).toContain(kind);
+  }
+});
