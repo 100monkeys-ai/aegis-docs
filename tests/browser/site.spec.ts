@@ -307,3 +307,15 @@ test('Cloudflare is connected from the Connections page', async ({ page }) => {
     expect(states, `the kind ${kind}`).toContain(kind);
   }
 });
+
+// A provider's key is saved in the workspace that is active when it is
+// added, and read there: the pages say where a key is stored and read.
+test('an LLM provider key is stored and read in the workspace it was added in', async ({ page }) => {
+  expect((await page.goto('/docs/zaru/vault'))?.status()).toBe(200);
+  const vault = await page.locator('#nd-page').innerText();
+  expect(vault).toContain('is saved in the workspace that is active when you add it');
+  expect(vault).toContain('Zaru reads it in that workspace');
+  expect((await page.goto('/docs/reference/rest-api'))?.status()).toBe(200);
+  const rest = await page.locator('#nd-page').innerText();
+  expect(rest).toContain('in the workspace the request acts in');
+});
