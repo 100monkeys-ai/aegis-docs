@@ -276,7 +276,7 @@ test('the Vault page for inference providers is named LLM Providers', async ({ p
     const text = await page.locator('#nd-page').innerText();
     expect(text, `${slug} names the page`).toContain('LLM Providers');
     expect(text, `${slug} still names the page plain Providers`).not.toMatch(
-      /The Vault, Providers|The Vault's Providers|Providers \(\/vault\/providers\)/,
+      /The Vault, Providers|The Vault's Providers|(?<!LLM )Providers \(\/vault\/providers\)/,
     );
   }
 });
