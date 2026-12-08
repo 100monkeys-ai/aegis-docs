@@ -267,3 +267,16 @@ test('a page that does not exist', async ({ page }) => {
   await shoot(page, 'not-found');
   expect(problems.filter((p) => !p.includes('status of 404'))).toEqual([]);
 });
+
+// Zaru's Vault calls its inference providers page "LLM Providers", so it is
+// not read as State Providers: every page naming it says so.
+test('the Vault page for inference providers is named LLM Providers', async ({ page }) => {
+  for (const slug of ['zaru/vault', 'zaru/chat']) {
+    expect((await page.goto(`/docs/${slug}`))?.status()).toBe(200);
+    const text = await page.locator('#nd-page').innerText();
+    expect(text, `${slug} names the page`).toContain('LLM Providers');
+    expect(text, `${slug} still names the page plain Providers`).not.toMatch(
+      /The Vault, Providers|The Vault's Providers|Providers \(\/vault\/providers\)/,
+    );
+  }
+});
