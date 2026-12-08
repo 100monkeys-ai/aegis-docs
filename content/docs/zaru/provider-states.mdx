@@ -1,0 +1,63 @@
+---
+title: Provider States in the Vault
+description: Register the providers a ProviderState names, mapped onto the tools of your MCP servers, then list, plan and apply provider states from the Vault.
+---
+
+# Provider States in the Vault
+
+A [provider state](/docs/concepts/provider-state) lists objects that should exist at a provider: DNS records, load balancers, or any object an MCP server's tools can read and write. The Vault has two pages for them, after **MCP Servers** and **Profiles** in its navigation:
+
+- **State Providers** (`/vault/state-providers`) lists the providers a state can name.
+- **Provider States** (`/vault/provider-states`) lists the states themselves, and lets you plan and apply them.
+
+Both pages belong to the workspace you have open. Switch to a team's workspace to manage the team's providers and states.
+
+## State Providers
+
+Each provider names an MCP server and the kinds of object it manages. For each kind, the page shows how that kind reaches the server.
+
+A **Platform** provider is offered to every workspace. Cloudflare is one. Its kinds are `dns_record`, `lb_monitor`, `lb_pool` and `load_balancer`, all reached through Cloudflare's code tool. You cannot edit or remove a platform provider here, and a workspace provider cannot take its name.
+
+A **Workspace** provider is your workspace's own. You can add, edit and remove it.
+
+### Add a provider
+
+1. Click **Add a provider**.
+2. Give it a **Name**. This is what a state's `spec.provider` names. Use 1 to 63 lowercase letters, digits, `-` or `.`.
+3. Choose its **MCP server**. The list offers the [MCP servers](/docs/zaru/mcp-servers) the Vault lists for you. Once you choose one, the form lists the tools that server offers now.
+4. For each kind, enter the **Kind** (for example `label`), then choose how it is **Reached through**:
+   - **A tool per operation.** Enter the **Identity fields**, the fields that name one object at the provider (for example `repo, name`). Then choose a **Read tool** and a **Create tool**, and optionally an **Update tool** and a **Delete tool**, from the server's tools.
+   - **The server's code tool.** Choose the server's code tool and a built-in **Generator**. The platform writes the code for each object, so a model never writes it.
+5. Click **Add a kind** for each further kind, then **Save provider**.
+
+The server checks the provider before saving it. A refusal shows its reason under the form.
+
+**Edit** opens the same form. A provider's name cannot be changed, because states refer to it by name. **Remove** asks you to confirm first. If an active state still names the provider, it is not removed, and the message lists those states. Archive them first.
+
+### How a tool-per-operation kind is applied
+
+For each object, the platform first calls the read tool with the identity fields:
+
+- An empty answer means the object does not exist. The object is created with the create tool, which receives every field you declared.
+- An object that exists is compared with your declaration. Only the fields you declared are compared. If any differ, the update tool receives the declared fields. If the kind has no update tool, that object fails.
+- An object declared `state: absent` is deleted with the delete tool. If the kind has no delete tool, that object fails.
+- A read tool that answers with an error fails the object. It is never treated as "not there".
+
+## Provider States
+
+The list shows each active state with its provider, its number of objects and its version.
+
+**Check drift** plans that state and shows one line on the row:
+
+- `In step: every object matches the state.` when nothing would change.
+- `Drifted: 2 of 5 objects differ from the state.` when some objects differ.
+
+**New state** opens a manifest editor with an example. **Create** checks the manifest, lists any problems under it, and opens the new state's page when it is registered.
+
+### A state's page
+
+- **Plan** reads every object at the provider and compares it with the state. Nothing is written. The report gives the drift line, then each object as `ok`, `changed` or `failed`, with a short difference.
+- **Apply** asks you to confirm, then starts the built-in `provider-apply` workflow. That workflow plans, waits for your approval on **Approvals**, writes only the differences, then plans again to show that every object converged. The page links to Approvals and to the run. Nothing is written until you approve, unless you have chosen "always allow" for that step.
+- **Manifest** edits the state. **Save as version N** checks the manifest and stores the next version. Save before you plan or apply an edited manifest.
+
+Plans and applies call the provider's tools as you, with the credential your Vault holds for that server.
