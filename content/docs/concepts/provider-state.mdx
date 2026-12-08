@@ -1,15 +1,15 @@
 ---
 title: Provider State
-description: A ProviderState is a registered description of objects at a provider. The first provider is Cloudflare. A plan reads and compares. An apply writes only the difference.
+description: A ProviderState is a registered description of objects at a provider. A provider is a registration that maps kinds of object onto an MCP server's tools. A plan reads and compares. An apply writes only the difference.
 ---
 
 # Provider State
 
 A `ProviderState` is the same kind of resource as a [HostState](/docs/concepts/host-state), for objects at a provider rather than files and services on an edge. It is registered, versioned, and kept active or archived. People and workflows apply the same manifest.
 
-`spec.provider` names the provider. Planning and applying are tool calls through the SEAL gateway, made as the run's person with the Vault binding that run's contexts chose. Another provider is added by registering its server and mapping resource kinds onto its tools. The resource stays the same: a name, a version, and a list of objects. The provider name, the kinds, and the binding are what change.
+`spec.provider` names a provider registration. Planning and applying are tool calls through the SEAL gateway, made as the run's person with the Vault binding that run's contexts chose. The resource stays the same whatever the provider: a name, a version, and a list of objects. The provider name, the kinds, and the binding are what change.
 
-Cloudflare is the first provider, reached through Cloudflare's own MCP server with the Cloudflare token in your Vault. A manifest that names any other provider is refused. [Managing provider state](/docs/guides/provider-state) is the manifest and the `provider-apply` workflow. Registration routes are [Configuration API](/docs/reference/configuration-api).
+Cloudflare is a platform provider, reached through Cloudflare's own MCP server with the Cloudflare token in your Vault. A workspace adds its own providers on top of the platform's (see [Providers](#providers)). A manifest that names a provider the workspace does not have is refused, and so is a kind that provider does not map. [Managing provider state](/docs/guides/provider-state) is the manifest and the `provider-apply` workflow. The routes are [Configuration API](/docs/reference/configuration-api). In Zaru, both live in the Vault: [Provider States in the Vault](/docs/zaru/provider-states).
 
 ## What it declares
 
@@ -29,13 +29,44 @@ spec:
 
 The state belongs to the tenant of the caller. In Zaru, switch to the workspace whose Vault holds that provider's credential. For Cloudflare, that is the Cloudflare token.
 
+## Providers
+
+A provider is a registration with a name, the MCP server its tools are called on, an optional description, and its kinds. Each kind is mapped in one of two ways:
+
+- **`mode: tools`**, one tool per operation. `identity` names the fields that name one object at the provider. `read` and `create` are required. `update` and `delete` are optional. Tool names are given without the server's prefix.
+- **`mode: code`**, the server's code tool with a generator built into the platform. Each resource is turned into code that no model writes. The `cloudflare` generator generates `dns_record`, `lb_monitor`, `lb_pool` and `load_balancer`.
+
+```json
+{
+  "name": "gh-labels",
+  "server": "labels-3f2a91c0",
+  "description": "Repository labels",
+  "kinds": [
+    { "kind": "label", "mode": "tools", "identity": ["repo", "name"],
+      "read": "get_label", "create": "create_label", "update": "update_label", "delete": "delete_label" }
+  ]
+}
+```
+
+The server can be a platform server or one of the workspace's [own MCP servers](/docs/zaru/mcp-servers), named by its full name, `<name>-<scope id>`.
+
+A **platform** provider has no workspace. It is offered to every workspace, and a workspace can read it but not change it. Cloudflare's is one:
+
+| Kind | Mode | Tool | Generator |
+| --- | --- | --- | --- |
+| `dns_record`, `lb_monitor`, `lb_pool`, `load_balancer` | `code` | `execute` | `cloudflare` |
+
+A **workspace** provider belongs to the workspace that registered it. It cannot take a platform provider's name. It cannot be removed while an active state names it. Archive those states first.
+
+For a `tools` kind, each object is read by its identity fields. An empty answer means the object is absent, and it is created from the declared fields. An object that exists is compared on the declared fields only. If any differ, the update tool is called, and a kind with no update tool fails that object. `state: absent` deletes the object with the delete tool, and a kind with no delete tool fails that object. A read tool that answers with an error fails the object. That answer is never taken to mean the object is absent.
+
 ## How a plan differs from an apply
 
 Each resource is read and compared, and only its difference is written. Only the fields you declare are compared. A plan reads and compares. An apply writes the difference, after you approve it.
 
 There is no one-shot edge tool for this. `host.apply` converges a host. A provider state converges the objects it names, and the calls are that provider's, made as the run's person with the binding that run's contexts chose.
 
-Each resource becomes one generated call. Its declared values are data, never code, and no model writes the call. For Cloudflare, that call is `cloudflare.execute`.
+Each resource becomes the provider's calls: for a `code` kind, one generated call of the code tool, and for a `tools` kind, a read and then at most one write. Declared values are data, never code, and no model writes the call. For Cloudflare, that call is `cloudflare.execute`.
 
 ## Cloudflare's kinds
 
@@ -50,6 +81,6 @@ A resource refers to another resource of the same state by its `id`. A pool name
 
 ## Plan, apply, and approval
 
-Plan and apply are workflow actions, `provider_state_plan` and `provider_state_apply`. The built-in workflow `provider-apply` plans, applies after your approval, then plans again. A plan changes nothing and runs at once. An apply waits for the run's person, unless they have set "always allow" for it.
+Plan and apply are workflow actions, `provider_state_plan` and `provider_state_apply`, and the MCP tools `aegis.provider_state.plan` and `aegis.provider_state.apply`. The built-in workflow `provider-apply` plans, applies after your approval, then plans again. A plan changes nothing and runs at once. An apply waits for the run's person, unless they have set "always allow" for it.
 
 Registering the same name again stores the next version. The routes that read a state return the active version. Archiving drops it from the active list. It does not delete the objects already created at the provider.

@@ -1,6 +1,6 @@
 ---
 title: Configuration API
-description: HTTP reference for host states, host-state secrets, and provider states.
+description: HTTP reference for host states, host-state secrets, provider states, and provider registrations.
 ---
 
 # Configuration API
@@ -19,7 +19,9 @@ A refusal has this body:
 | --- | --- | --- |
 | 400 | `bad_request` | The manifest, the path, or the secret body is not valid, or a plan or apply has no connected edge. |
 | 401 | `unauthorized` | A host-state plan or apply was called without a bearer token. |
-| 404 | `not_found` | No active state of that name, or no secret at that path. |
+| 403 | `forbidden` | A workspace tried to remove a platform provider. |
+| 404 | `not_found` | No active state of that name, no secret at that path, or no provider of that name. |
+| 409 | `conflict` | A provider took a platform provider's name, or a provider that active states name was removed. |
 | 500 | `internal` | The store could not answer. Host state and provider state both need the orchestrator's database. |
 
 ## Host states
@@ -128,7 +130,7 @@ A provider state uses the same `manifest_yaml` body. The stored answer uses `pro
 | Field | Meaning |
 | --- | --- |
 | `name`, `version`, `status`, `description` | As for a host state |
-| `provider` | `spec.provider`. The provider implemented today is `cloudflare`. |
+| `provider` | `spec.provider`, the name of a provider registration |
 | `resources` | How many resources the spec lists |
 | `manifest_yaml` | The manifest as registered |
 | `created_by`, `created_at` | Who stored this version, and when |
@@ -158,3 +160,47 @@ Registers the next version. Refused when `metadata.name` is not `{name}`.
 Archives it. The answer is empty, `204`.
 
 Plan and apply are the workflow actions `provider_state_plan` and `provider_state_apply`. The built-in workflow that runs them is `provider-apply`. See [Managing provider state](/docs/guides/provider-state).
+
+## Provider registrations
+
+A provider registration is what a provider state's `spec.provider` names. See [Provider state](/docs/concepts/provider-state#providers). The body of a write is the registration itself:
+
+```json
+{
+  "name": "gh-labels",
+  "server": "labels-3f2a91c0",
+  "description": "Repository labels",
+  "kinds": [
+    { "kind": "label", "mode": "tools", "identity": ["repo", "name"], "read": "get_label", "create": "create_label" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | 1–63 lowercase letters, digits, `-` or `.` |
+| `server` | The MCP server its tools are called on: lowercase letters, digits, `-` or `_` |
+| `description` | Optional |
+| `kinds` | At least one. A `tools` kind has `identity`, `read`, `create`, and optional `update` and `delete`. A `code` kind has `tool` and `generator`. Tool names are given without the server's prefix. |
+
+An answer adds `scope` (`platform` or `workspace`), `created_by`, `created_at` and `updated_at`. A registration that is not valid is refused `400`, and the message lists its problems.
+
+### `GET /v1/provider-registrations`
+
+Lists the platform's registrations, then the workspace's own.
+
+### `POST /v1/provider-registrations`
+
+Stores the workspace's registration of `name`, replacing one of that name. Refused `409` when `name` is a platform provider's.
+
+### `GET /v1/provider-registrations/{name}`
+
+The workspace's registration of that name, else the platform's.
+
+### `PUT /v1/provider-registrations/{name}`
+
+Replaces the workspace's registration. Refused when the body's `name` is not `{name}`.
+
+### `DELETE /v1/provider-registrations/{name}`
+
+Removes the workspace's registration. The answer is empty, `204`. Refused `403` for a platform provider, and `409`, naming the states, when an active provider state names it.
