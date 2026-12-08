@@ -319,3 +319,17 @@ test('an LLM provider key is stored and read in the workspace it was added in', 
   const rest = await page.locator('#nd-page').innerText();
   expect(rest).toContain('in the workspace the request acts in');
 });
+
+// 2026-12-08: what the platform changed, said where a reader looks for it.
+test('the pages say what changed on 2026-12-08', async ({ page }) => {
+  expect((await page.goto('/docs/zaru/mcp-client-setup'))?.status()).toBe(200);
+  const setup = await page.locator('#nd-page').innerText();
+  expect(setup).toContain('client secret');
+  expect(setup).toContain('team workspace');
+  expect(setup).toContain('as a connection');
+  expect(setup).toContain('openid');
+  expect((await page.goto('/docs/zaru/provider-states'))?.status()).toBe(200);
+  expect(await page.locator('#nd-page').innerText()).toContain('A read the provider refuses');
+  expect((await page.goto('/docs/deployment/active-active-cluster'))?.status()).toBe(200);
+  expect(await page.locator('#nd-page').innerText()).toContain('host_edge');
+});
