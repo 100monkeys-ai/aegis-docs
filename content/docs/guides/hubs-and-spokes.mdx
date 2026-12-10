@@ -138,6 +138,31 @@ Through MCP there is no bearer token; see [Bootstrap through MCP](#bootstrap-thr
 }
 ```
 
+### The release your orchestrator runs
+
+Every AEGIS orchestrator serves its own executable as a daemon release, so a fleet can run the edge daemon built from the same commit as its orchestrator without publishing a release anywhere:
+
+```bash
+curl -s https://<your-orchestrator>/v1/edge/daemon-releases/self
+```
+
+```json
+{
+  "url": "https://<your-orchestrator>/v1/edge/daemon-releases/self/<sha256>",
+  "path": "/v1/edge/daemon-releases/self/<sha256>",
+  "sha256": "<64 hex digits>",
+  "size": 123456789,
+  "commit": "<the commit it was built from, or null for a local build>"
+}
+```
+
+Pass `url` and `sha256` as the `release`. Neither route needs a credential, and neither changes anything.
+
+- **The URL always means the same bytes.** `GET /v1/edge/daemon-releases/self/<sha256>` serves the executable only when `<sha256>` is its own SHA-256, and answers `404` with `release_not_served` otherwise. When the orchestrator is upgraded, the old URL stops answering rather than serving different bytes.
+- **Only the running build is served.** An orchestrator cannot serve an older or a newer daemon. To roll daemons back, or to run them at a different version from the orchestrator, serve that executable from another `https` URL.
+- **One architecture.** The executable is built for the orchestrator's own architecture (x86_64 Linux for the hosted platform). A hub refuses to install it on a host of another architecture.
+- **Behind several orchestrators.** While an upgrade is rolling, nodes behind one address may run different builds; a request reaching another build answers `404`, and the release is refused rather than mixed. Fetch the release again after the upgrade.
+
 **A daemon never replaces itself.** Each host is reached as a spoke of a hub that is not that host:
 
 - A daemon host is reached through one of the spoke entries whose `daemon` it is: the one whose hub reaches it now (see [Which hub reaches a host](#which-hub-reaches-a-host)). A host with no such entry is refused, with a sentence telling you to register it as a spoke of another hub.
