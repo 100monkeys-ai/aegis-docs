@@ -18,6 +18,7 @@ These flags are parsed at the top level and can be combined with subcommands whe
 | `--config <path>`     | `AEGIS_CONFIG_PATH`  | auto-discovered | Path to the node configuration file.                                    |
 | `--host <host>`       | `AEGIS_HOST`         | see below       | The API host commands call.                                             |
 | `--port <port>`       | `AEGIS_PORT`         | see below       | The API port commands call.                                             |
+| `--workspace <ws>`    | `AEGIS_WORKSPACE`    | stored choice   | The workspace for this command: `personal`, or a team's tenant id.      |
 | `--log-level <level>` | `AEGIS_LOG_LEVEL`    | `info`          | Log verbosity: `trace`, `debug`, `info`, `warn`, `error`.               |
 | `--output <format>`   | —                    | `text`          | Render supported command results as `text`, `table`, `json`, or `yaml`. |
 | `--daemon`            | —                    | `false`         | Run the process in daemon mode instead of executing a CLI subcommand.   |
@@ -124,7 +125,11 @@ export AEGIS_KEY=$(aegis auth token)
 
 ## `aegis workspace`
 
-Choose the workspace your commands act in: your own (`personal`), or a team's that you belong to. In a team workspace, every call sends the team's tenant as `X-Tenant-Id`, and the orchestrator checks your membership on each call. `AEGIS_WORKSPACE` overrides the stored choice for one invocation.
+Choose the workspace your commands act in: your own (`personal`), or a team's that you belong to. In a team workspace, every call sends the team's tenant as `X-Tenant-Id`, and the orchestrator checks your membership on each call. The global `--workspace` flag (or `AEGIS_WORKSPACE`) overrides the stored choice for one command: `personal`, or a team's tenant id as `aegis workspace list` shows it. Any other value is refused before a call is made.
+
+```bash
+aegis --workspace t-465fa94f-36a6-464b-b82d-88f2bc07b03e secret list --store host-state
+```
 
 ### `aegis workspace list`
 
