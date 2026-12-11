@@ -59,6 +59,19 @@ Then register the spoke with `POST /v1/edge/spokes`:
 }
 ```
 
+Or with the CLI, naming the workspace explicitly (a team's tenant id, or `personal`); the command never falls back to the workspace stored by `aegis workspace use`:
+
+```bash
+aegis --workspace t-<team id> edge spoke register \
+  --name appliance-1 --hub <hub node id> \
+  --address 10.121.0.9 --port 22 --user aegis \
+  --host-key "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA…" \
+  --ssh-key ssh/appliance-1#private_key --tag appliance
+aegis --workspace t-<team id> edge spoke list
+```
+
+`--daemon <node id>` names the edge daemon the host already runs, as a ring's entries do.
+
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `name` | yes | 1 to 128 letters, digits, `-`, `_` or `.`; unique in your tenant |
@@ -204,10 +217,13 @@ The same operations are AEGIS MCP tools. Each acts in the caller's tenant.
 | `aegis.edge.spoke.delete` | `spoke_id` | `{ "deleted": "<id>" }`. The host itself is not touched |
 | `aegis.edge.spoke.bootstrap` | `spoke_id`, `release` (`url`, `sha256`); optional `ssh_hub` | The host's result, with `enrollment_attestation` |
 | `aegis.edge.daemon.release` | `target`, `release` (`url`, `sha256`) | `hosts`, `failed_hosts`, `skipped` |
+| `aegis.edge.ring.declare` | the [ring fields](#declare-a-ring) | `{ "ring": … }` |
+| `aegis.edge.ring.list` | none | `{ "rings": [ … ] }` |
+| `aegis.edge.ring.get` | `ring_id` | `{ "ring": … }` |
 
 A spoke is answered with its key as a path (`ssh_key`), never the key. A refusal is answered as `{ "tool": "<name>", "error": "<sentence>" }`.
 
-`aegis.edge.spoke.bootstrap` and `aegis.edge.daemon.release` change hosts, so each waits for the caller's approval before it runs. The other four only manage records.
+`aegis.edge.spoke.bootstrap` and `aegis.edge.daemon.release` change hosts, so each waits for the caller's approval before it runs. The spoke and ring tools only manage records.
 
 In a workflow, the `Action` state `edge_daemon_release` takes `target`, `url` and `sha256`, and replaces daemons as `aegis.edge.daemon.release` does. It waits for the run's person to approve, unless that person has set "always allow" for `aegis.edge.daemon.release`. A failed host fails the state. See [Delivering host state](/docs/guides/host-state-workflows).
 
@@ -286,6 +302,16 @@ The declaration is refused with every problem listed when:
 - a member's entries pin different host keys.
 
 A member belongs to one ring at most; a second ring naming it is refused with `409`, as is a name already used.
+
+With the CLI, naming the workspace explicitly, members in ring order:
+
+```bash
+aegis --workspace t-<team id> edge ring declare --name platform \
+  --member <node id 1> --member <node id 2> --member <node id 3> --member <node id 4>
+aegis --workspace t-<team id> edge ring list
+```
+
+`--grace-seconds` and `--hold-seconds` are optional. `ring list` shows each member, whether it is live, the hub that reaches it now and its declared hub.
 
 ### How it heals
 
