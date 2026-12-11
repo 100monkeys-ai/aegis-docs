@@ -42,6 +42,20 @@ A tool the profile allows still meets the approval gate. `mail.send`, `mail.repl
 
 Tools of other families, such as `fs.*`, `cmd.run` or `web.*`, are not governed by a profile: the security context alone decides them.
 
+### Your Own MCP Servers
+
+A profile governs the tools of your own MCP servers one by one, as it governs every other family. A server's family is its name and a short id, for example `acme-1a2b3c4d`. For each server in the profile, choose one of three levels:
+
+| Level | Stored as | A tool the server lists later |
+| --- | --- | --- |
+| All tools | `acme-1a2b3c4d.*` | Allowed |
+| Selected tools | each chosen tool by name, for example `acme-1a2b3c4d.read` | Not allowed until you choose it |
+| No tools | nothing of that family | Not allowed |
+
+A tool you chose that the server no longer lists is kept in the profile, so it works again if the server brings it back. If the server cannot be listed when you edit the profile, only its "All tools" entry is offered, with the reason, and the tools you chose before are kept as they were.
+
+Profiles made before 11 December 2026 that list any tools and name one of your own servers were given that server's `<family>.*`, so each still allows what it allowed before.
+
 A run's profile is passed on to the agent states of a workflow and to child runs, as its connections are. A run started by another run never reaches past it: a choice of its own naming a connection the other run did not choose is refused "A run started by another run can only use connections that run chose; the connection chosen for '&lt;server&gt;' is not one of them."
 
 ### Standing Choices
@@ -110,7 +124,7 @@ A profile answers as:
 }
 ```
 
-The list answers `{count, profiles}`. `POST /v1/profiles/available-tools` with `{"bindings": [<ids>]}` answers `{count, tools}`, each tool with its `name`, `description`, `family` and `gated` (whether a call waits for approval); a remote tool server's family answers one `<family>.*` entry. `DELETE` answers `204`.
+The list answers `{count, profiles}`. `POST /v1/profiles/available-tools` with `{"bindings": [<ids>]}` answers `{count, tools}`, each tool with its `name`, `description`, `family` and `gated` (whether a call waits for approval); a remote tool server's family answers one `<family>.*` entry. One of your own servers answers each tool it lists and then its `<family>.*` entry; a server that could not be listed answers only `<family>.*`, with `unlisted` giving the reason. `DELETE` answers `204`.
 
 <Callout type="info">
   "Profile" here is this object. The deployment's named policies are security
