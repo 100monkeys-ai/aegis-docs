@@ -88,7 +88,7 @@ spec:
       ca_cert: "/etc/aegis/cluster-tls/ca.crt"
 ```
 
-`host_edge` is the node id of the edge daemon on the member's own host. A member refuses a host-state apply or fleet invoke that targets its own host, so a change never restarts the core that is making it; the workflow places that step on another member. On a standalone box it is left unset, and no host is refused.
+`host_edge` is the node id of the edge daemon on the member's own host. A member never applies its own host, so a change never restarts the core that is making it. When a host-state apply includes the member's own host, that host is applied by the live member with the lowest node id that is not on it. A fleet invoke that targets the member's own host is refused, and the workflow places that step on another member. On a standalone box it is left unset, and no host is refused.
 
 Each member's certificate must name the address in `vrack_address`. Members talk to each other only over mutual TLS on the private network. Nothing between members passes through the public edge.
 
