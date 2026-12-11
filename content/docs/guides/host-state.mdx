@@ -115,6 +115,34 @@ From Zaru or the MCP tools, an apply waits for your approval, unless you have se
 
 Each host has a deadline of 10 minutes, long enough for a package install or an image pull. The answer has the same shape as a plan, with `check: false`. A second apply of the same version changes nothing.
 
+### Applies in a cluster
+
+In a cluster, an apply may target the host the serving member runs on, for example `target: All`.
+
+- **Who applies each host.** The serving member applies every other host itself. Its own host is handed to another live member: the one with the lowest node id that is not on that host. No member ever applies its own host, so a change never restarts the core that is making it.
+- **When no other member is live**, the serving member's host is not applied. The answer reports it as failed, with the reason.
+
+Each host in the answer has:
+
+- `executor`: the member that applied it;
+- `applied_version`: the state's version now on that host, present only when the host applied.
+
+The answer also carries an `apply_id`.
+
+To retry an apply safely, send the same `Idempotency-Key` header with it:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: deploy-2026-12-11" \
+  https://api.example.com/v1/host-states/api-host/apply
+```
+
+A retry with the same key and the same version is the same apply, so it answers with the same `apply_id`:
+
+- hosts that already applied are not run again;
+- hosts that failed or were not reached are run.
+
+Without the header, every call is a new apply. A second apply of the same version still changes nothing on a host that already matches.
+
 ## Failure
 
 | What failed | What you see |
@@ -124,6 +152,8 @@ Each host has a deadline of 10 minutes, long enough for a package install or an 
 | No connected edge matches the target | Plan and apply are refused. No fleet run starts. |
 | One resource fails | That host stops, unless `continue_on_failure` is set. The resource is `failed` and carries a short diff. |
 | One edge fails | The apply stops. Later edges in the target are not changed by this run. |
+| No other member is live to apply the serving member's own host | That host is reported as not applied, with the reason. The other hosts are applied. |
+| The member applying a host stops mid-apply | That host is reported as failed after 15 minutes, and this apply does not run it again. Plan it to see where it stands, then retry with the same `Idempotency-Key`. |
 | A report would have echoed a secret | The text shows `[secret NAME]` instead. |
 
 Archiving is `DELETE /v1/host-states/api-host`. The active version is dropped from list and get. The host is left as the last apply left it.
