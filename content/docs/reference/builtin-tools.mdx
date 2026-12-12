@@ -589,7 +589,7 @@ For the full fleet model, see [fleet operations](/docs/concepts/fleet-operations
 
 ## Hub-and-Spoke Tools
 
-Nine tools manage spokes (hosts a hub edge reaches over SSH), replace edge daemons through hubs, and declare hub rings. Each acts in the caller's tenant. The guide is [Hubs and Spokes](/docs/guides/hubs-and-spokes).
+Ten tools manage spokes (hosts a hub edge reaches over SSH), replace edge daemons through hubs, and declare and remove hub rings. Each acts in the caller's tenant. The guide is [Hubs and Spokes](/docs/guides/hubs-and-spokes).
 
 | Tool | Arguments | Waits for approval |
 | --- | --- | --- |
@@ -602,10 +602,30 @@ Nine tools manage spokes (hosts a hub edge reaches over SSH), replace edge daemo
 | `aegis.edge.ring.declare` | `name`, `members` (node ids in ring order); optional `grace_seconds`, `hold_seconds` | no |
 | `aegis.edge.ring.list` | none | no |
 | `aegis.edge.ring.get` | `ring_id` | no |
+| `aegis.edge.ring.delete` | `ring_id` | no |
 
 - `ssh_key` is the `path#field` of the private key in your host-state store, never the key.
 - `aegis.edge.spoke.bootstrap` obtains its enrollment token on the orchestrator's SEAL attestation of the call; its answer names that attestation in `enrollment_attestation`.
 - `aegis.edge.daemon.release` answers `hosts`, `failed_hosts` and, when hosts were not run, `skipped`.
+- A refusal is answered `{ "tool": "<name>", "error": "<sentence>" }`.
+
+---
+
+## Edge Host and Group Tools
+
+Six tools issue enrollment tokens and manage your enrolled edges and edge groups: the actions of the `/v1/edge/enrollment-tokens`, `/v1/edge/hosts` and `/v1/edge/groups` routes, which take the same calls as SEAL envelopes. Each acts in the caller's tenant; another tenant's edge or group is not found.
+
+| Tool | Arguments | Answer |
+| --- | --- | --- |
+| `aegis.edge.enrollment.issue` | `issued_to` | `token`, `expires_at`, `controller_endpoint`, `qr_payload`, `command_hint` |
+| `aegis.edge.host.update` | `node_id`; optional `name`, `tags` (replaces), `add_tags`, `remove_tags` | `{ "host": … }` |
+| `aegis.edge.host.revoke` | `node_id` | `{ "revoked": "<node id>" }`. The host itself is not touched |
+| `aegis.edge.group.create` | `name`, `selector`; optional `pinned_members` | `{ "group": … }`, with the caller as `created_by` |
+| `aegis.edge.group.update` | `group_id`; optional `name`, `selector`, `pinned_members` | `{ "group": … }` |
+| `aegis.edge.group.delete` | `group_id` | `{ "deleted": "<group id>" }` |
+
+- `aegis.edge.enrollment.issue` obtains its token on the orchestrator's SEAL attestation of the call, as a bootstrap does. The token admits one enrollment and expires within minutes. When your profile makes the call wait for approval, the approved call's answer, token included, is kept with your approval request until you read it.
+- None waits for approval by default; your profile's per-tool picker can make any of them wait.
 - A refusal is answered `{ "tool": "<name>", "error": "<sentence>" }`.
 
 ---
