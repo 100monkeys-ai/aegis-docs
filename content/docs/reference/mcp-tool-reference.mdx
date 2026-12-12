@@ -2895,26 +2895,36 @@ System-tier tools for multi-host fleet operations against user-installed edge da
 
 ### `aegis.edge.fleet.invoke`
 
-Invoke any registered tool against an `EdgeTarget` with a `FleetDispatchPolicy`. Server-streamed: per-node `CommandProgress` chunks stream back tagged with `node_id`; the terminal payload is `FleetExecutionResult`.
+Invoke any registered tool against an `EdgeTarget` in the caller's tenant under a dispatch policy. The call waits for the run to end. Each edge is sent an inner envelope in which the orchestrator attests the caller (ADR-157 D12).
 
 **Inputs:**
 
-| Field                             | Type         | Description                                                                         |
-| --------------------------------- | ------------ | ----------------------------------------------------------------------------------- |
-| `target`                          | tagged-union | One of `{ Node: <id> }`, `{ Group: <id> }`, `{ Selector: {...} }`, `{ All: null }`. |
-| `tool`                            | string       | Registered tool name. Must declare `fleet_capable: true` for multi-target dispatch. |
-| `args`                            | object       | Tool-specific argument map.                                                         |
-| `policy.mode`                     | enum         | `{ Sequential: null }`, `{ Parallel: null }`, or `{ Rolling: { batch: N } }`.       |
-| `policy.max_concurrency`          | int?         | Optional cap on concurrent in-flight dispatches.                                    |
-| `policy.failure_policy`           | enum         | `{ FailFast: null }`, `{ ContinueOnError: null }`, or `{ StopAfter: N }`.           |
-| `policy.require_min_targets`      | int?         | Refuse upfront if fewer matches resolve.                                            |
-| `policy.per_target_deadline_secs` | int          | Propagated as `EdgeCommand.deadline`. Default 60.                                   |
+| Field                 | Type         | Description                                                                         |
+| --------------------- | ------------ | ----------------------------------------------------------------------------------- |
+| `target`              | tagged-union | One of `{ Node: <id> }`, `{ Group: <id> }`, `{ Selector: {...} }`, `"All"`.         |
+| `tool_name`           | string       | Registered tool name. Must declare `fleet_capable: true` for multi-target dispatch. |
+| `args`                | object       | Tool-specific argument map.                                                         |
+| `mode`                | string?      | `sequential` (default), `parallel` or `rolling`.                                    |
+| `batch`               | int?         | Hosts per batch when `mode` is `rolling`. Default 1.                                |
+| `max_concurrency`     | int?         | Optional cap on concurrent in-flight dispatches.                                    |
+| `failure_policy`      | string?      | `fail-fast` (default), `continue` or `stop-after`.                                  |
+| `stop_after`          | int?         | Failures that stop the run when `failure_policy` is `stop-after`. Default 1.        |
+| `require_min_targets` | int?         | The run is cancelled, reaching no host, if fewer hosts resolve.                     |
+| `deadline_secs`       | int?         | Each host's deadline, propagated as `EdgeCommand.deadline`. Default 60.             |
+| `fleet_command_id`    | string?      | The run's id (a UUID), named so the caller can cancel the run while the call waits. Refused when a run with that id is in flight. Default: a new id. |
 
-**Outputs (streamed):**
+**Output:**
 
-- `command_progress` events, one per chunk, tagged with `node_id` and `command_id`.
-- `command_result` events, one per terminal per-node outcome.
-- A terminal `fleet_result` payload with `fleet_command_id`, `targets_resolved`, `targets_skipped`, `per_node`, and `summary { ok, err, timed_out, cancelled, not_started }`.
+| Field              | Type     | Description                                                                  |
+| ------------------ | -------- | ---------------------------------------------------------------------------- |
+| `fleet_command_id` | string   | The run's id; `aegis.edge.fleet.cancel` takes it while the run is in flight. |
+| `resolved`         | string[] | The node ids the target resolved to.                                         |
+| `skipped`          | object[] | `{ node_id, reason }` for each resolved host that was not reached.           |
+| `hosts`            | object[] | `{ node_id, ok, exit_code, result?, stdout?, stderr?, error? }` for each host reached. |
+| `failed_hosts`     | int      | The hosts whose call failed.                                                 |
+| `cancelled`        | string?  | Why the run was cancelled, when it was.                                      |
+
+The REST route `POST /v1/edge/fleet/invoke` takes the same fields; with a plain body it streams the run as server-sent events, and with a SEAL envelope it answers as this tool does.
 
 ### `aegis.edge.fleet.list`
 
