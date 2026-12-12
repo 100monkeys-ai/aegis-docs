@@ -37,11 +37,11 @@ aegis edge group rm <group-id> --workspace <ws>
 
 # Fleet operations
 aegis edge fleet preview --target <expr> [--output json|yaml|table]
-aegis edge fleet run --target <expr> --tool <name> [--arg k=v]... \
-                     [--mode parallel|sequential|rolling=N]    \
+aegis edge fleet run --target <expr> --tool <name> [--args '<json>'] \
+                     [--mode sequential|parallel|rolling=N]    \
                      [--max-concurrency N] [--on-error fail-fast|continue|stop-after=N] \
-                     [--require-min N] [--deadline 60s]
-aegis edge fleet cancel <fleet-command-id>
+                     [--require-min N] [--deadline-secs 60] --workspace <ws>
+aegis edge fleet cancel <fleet-command-id> --workspace <ws>
 aegis edge fleet runs [--output json|yaml|table]
 aegis edge fleet keys rotate --target <expr> [...same flags as run]
 
@@ -246,41 +246,43 @@ aegis edge fleet preview --target <expr> [--output json|yaml|table]
 
 ### `aegis edge fleet run`
 
-Invoke a tool against a target with a fleet dispatch policy. Per-node results stream live.
+Invoke a tool against a target with a fleet dispatch policy. The CLI calls the `aegis.edge.fleet.invoke` tool over a SEAL session in the workspace named with `--workspace`, under your own security context. It prints the run's id to stderr before the call, so `aegis edge fleet cancel <id>` can stop the run from another terminal. When the run ends it prints each host's outcome with the host's output indented beneath, and exits non-zero when a host failed or the run was cancelled.
 
 ```bash
 aegis edge fleet run \
   --target <expr> \
-  --tool <name> [--arg key=value]... \
-  [--mode parallel|sequential|rolling=N] \
+  --tool <name> [--args '<json object>'] \
+  [--mode sequential|parallel|rolling=N] \
   [--max-concurrency N] \
   [--on-error fail-fast|continue|stop-after=N] \
   [--require-min N] \
-  [--deadline 60s]
+  [--deadline-secs 60] \
+  --workspace <ws>
 ```
 
 **Flags:**
 
-| Flag                    | Default                                                                 | Description                                      |
-| ----------------------- | ----------------------------------------------------------------------- | ------------------------------------------------ |
-| `--target <expr>`       | (required)                                                              | Target expression.                               |
-| `--tool <name>`         | (required)                                                              | Registered tool name.                            |
-| `--arg <k=v>`           | —                                                                       | Tool argument; may be repeated.                  |
-| `--mode <mode>`         | `parallel`                                                              | `parallel`, `sequential`, or `rolling=N`.        |
-| `--max-concurrency <N>` | resolved target count                                                   | Cap on concurrent in-flight dispatches.          |
-| `--on-error <policy>`   | tool-default (`fail-fast` for state-mutating, `continue` for read-only) | `fail-fast`, `continue`, or `stop-after=N`.      |
-| `--require-min <N>`     | none                                                                    | Refuse dispatch if fewer than N targets resolve. |
-| `--deadline <duration>` | `60s`                                                                   | Per-target deadline (e.g. `30s`, `2m`).          |
+| Flag                    | Default      | Description                                                                      |
+| ----------------------- | ------------ | -------------------------------------------------------------------------------- |
+| `--target <expr>`       | (required)   | Target expression.                                                               |
+| `--tool <name>`         | (required)   | Registered tool name.                                                            |
+| `--args <json>`         | `{}`         | The tool's arguments, as one JSON object.                                        |
+| `--mode <mode>`         | `sequential` | `sequential`, `parallel`, or `rolling=N` (N hosts per batch).                    |
+| `--max-concurrency <N>` | none         | Cap on concurrent in-flight dispatches.                                          |
+| `--on-error <policy>`   | `fail-fast`  | `fail-fast`, `continue`, or `stop-after=N` (stop after N failures).              |
+| `--require-min <N>`     | none         | The run is cancelled, reaching no host, if fewer than N targets resolve.         |
+| `--deadline-secs <N>`   | `60`         | Each host's deadline in seconds.                                                 |
+| `--workspace <ws>`      | (required)   | `personal`, or a team's tenant id `t-...`. The stored choice is never used.     |
 
 ### `aegis edge fleet cancel`
 
-Cancel an in-flight fleet operation by id.
+Cancel an in-flight fleet operation by id, through the `aegis.edge.fleet.cancel` tool over SEAL.
 
 ```bash
-aegis edge fleet cancel <fleet-command-id>
+aegis edge fleet cancel <fleet-command-id> --workspace <ws>
 ```
 
-The dispatcher broadcasts `Cancel` to every in-flight per-node command. Already-completed nodes are unaffected.
+The dispatcher broadcasts `Cancel` to every in-flight per-node command. Already-completed nodes are unaffected. A run that is not yours, or no longer in flight, is an error.
 
 ### `aegis edge fleet runs`
 
