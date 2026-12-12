@@ -116,17 +116,17 @@ Headers:
 Body: {"action": "push", ...}
 │
 ├── 1. Extract source_name from URL path ("github")
-├── 2. Resolve secret: AEGIS_WEBHOOK_SECRET_GITHUB env var
-├── 3. Compute HMAC-SHA256(secret, raw_body)
+├── 2. Find the workspaces that registered the source (/v1/webhook-sources)
+│     └── none → 401 secret_not_found, logged
+├── 3. Compute HMAC-SHA256(registration secret, raw_body)
 ├── 4. Constant-time compare via `subtle` crate
-│     ├── MATCH → proceed to routing pipeline
-│     └── MISMATCH → 401 Unauthorized, publish StimulusRejected { reason: HmacInvalid }
+│     ├── MATCH → accept once, then start the registration's workflow as its owner
+│     └── MISMATCH → 401 invalid_signature, logged
 ```
 
 ### Secret Resolution
 
-- **Phase 1 (current):** Secrets resolved from `AEGIS_WEBHOOK_SECRET_{SOURCE}` environment variables. Source name is uppercased and hyphens are replaced with underscores.
-- **Phase 2:** OpenBao-backed secret resolution with automatic key rotation. Secrets stored at `secret/webhooks/{source_name}/hmac_key`.
+Each source's secret is generated when a workspace registers the source, kept in that workspace's secret store, and shown once. `POST /v1/webhook-sources/{name}/rotate-secret` replaces it. See [Configuring Webhooks](/docs/deployment/configuring-webhooks).
 
 ---
 
