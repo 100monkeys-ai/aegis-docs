@@ -1143,20 +1143,20 @@ Three system-tier MCP tools cover edge fleet operations. They are gated by an op
 
 ### `aegis.edge.fleet.invoke`
 
-Invoke any registered tool against an `EdgeTarget` with a `FleetDispatchPolicy`. Per-node `CommandProgress` chunks stream back tagged with `node_id`; the terminal payload is `FleetExecutionResult { fleet_command_id, targets_resolved, targets_skipped, per_node, summary }`.
+Invoke any registered tool against an `EdgeTarget` in your workspace under a dispatch policy. The call waits for the run to end and answers `{ fleet_command_id, resolved, skipped: [{ node_id, reason }], hosts: [{ node_id, ok, exit_code, result?, error? }], failed_hosts, cancelled? }`.
 
-**Inputs (selected fields):**
+**Inputs:**
 
-| Field                             | Description                                                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `target`                          | Tagged-union over `Node`, `Group`, `Selector`, `All`.                                             |
-| `tool`                            | Tool name to invoke per node. Must declare `fleet_capable: true` to accept multi-target dispatch. |
-| `args`                            | Tool-specific argument map.                                                                       |
-| `policy.mode`                     | `Sequential` / `Parallel` / `Rolling { batch }`.                                                  |
-| `policy.failure_policy`           | `FailFast` / `ContinueOnError` / `StopAfter(N)`.                                                  |
-| `policy.max_concurrency`          | Optional cap.                                                                                     |
-| `policy.require_min_targets`      | Refuse upfront if fewer matches resolve.                                                          |
-| `policy.per_target_deadline_secs` | Per-call deadline propagated as `EdgeCommand.deadline`.                                           |
+| Field                 | Description                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------- |
+| `target`              | Tagged-union over `Node`, `Group`, `Selector`, `All`.                                             |
+| `tool_name`           | Tool name to invoke per node. Must declare `fleet_capable: true` to accept multi-target dispatch. |
+| `args`                | Tool-specific argument map.                                                                       |
+| `mode`                | `sequential` (default), `parallel` or `rolling` (with `batch`).                                   |
+| `failure_policy`      | `fail-fast` (default), `continue` or `stop-after` (with `stop_after`).                            |
+| `max_concurrency`     | Optional cap.                                                                                     |
+| `require_min_targets` | The run is cancelled, reaching no host, if fewer matches resolve.                                 |
+| `deadline_secs`       | Each host's deadline, propagated as `EdgeCommand.deadline`. Default 60.                           |
 
 ### `aegis.edge.fleet.list`
 

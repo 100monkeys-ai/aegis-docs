@@ -564,14 +564,15 @@ Three system-tier tools handle multi-host fleet operations against user-installe
 
 ### `aegis.edge.fleet.invoke`
 
-Invoke any registered tool against an `EdgeTarget` (`Node` / `Group` / `Selector` / `All`) with a `FleetDispatchPolicy`. Per-node `CommandProgress` chunks stream back tagged with `node_id`; the terminal payload is a `FleetExecutionResult` carrying `targets_resolved`, `targets_skipped`, `per_node`, and a summary.
+Invoke any registered tool (`tool_name`, with `args`) against an `EdgeTarget` (`Node` / `Group` / `Selector` / `All`) in the caller's tenant. The call waits for the run to end and answers `{ fleet_command_id, resolved, skipped: [{ node_id, reason }], hosts: [{ node_id, ok, exit_code, result?, error? }], failed_hosts, cancelled? }`. Each edge is sent an inner envelope in which the orchestrator attests the caller (ADR-157 D12).
 
-The dispatch policy controls fan-out:
+The dispatch policy controls fan-out, with the same fields and defaults as the REST route:
 
-- **Mode**: `Sequential`, `Parallel`, or `Rolling { batch }`.
-- **Failure policy**: `FailFast`, `ContinueOnError`, or `StopAfter(N)`.
-- **`require_min_targets`**: refuses upfront if fewer matches resolve.
-- **`per_target_deadline_secs`**: propagated to each daemon as `EdgeCommand.deadline`.
+- **`mode`**: `sequential` (default), `parallel`, or `rolling` with `batch`.
+- **`failure_policy`**: `fail-fast` (default), `continue`, or `stop-after` with `stop_after`.
+- **`max_concurrency`**: an optional cap.
+- **`require_min_targets`**: the run is cancelled, reaching no host, if fewer hosts resolve; the answer's `cancelled` says why.
+- **`deadline_secs`**: each host's deadline, propagated as `EdgeCommand.deadline`. Default 60.
 
 Tool descriptors carry a `fleet_capable: bool` flag — tools that are inherently single-target refuse multi-target dispatch even when the caller tries to fan them out.
 
