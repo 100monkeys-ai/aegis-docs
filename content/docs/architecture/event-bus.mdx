@@ -1,209 +1,119 @@
 ---
 title: Event Bus
-description: The AEGIS domain event bus — tokio::sync::broadcast, DomainEvent catalog, subscriber patterns, and Phase 1 constraints.
+description: The orchestrator's in-process domain event bus — what it carries, who publishes and subscribes, and how a cluster relays events between nodes.
 ---
 
 # Event Bus
 
-The AEGIS event bus is an in-process publish-subscribe channel that carries `DomainEvent` values between subsystems within the orchestrator. It is the integration mechanism between bounded contexts — subsystems publish events about state changes, and other subsystems react without direct coupling.
+The event bus is the orchestrator's in-process publish-subscribe channel for `DomainEvent` values. A subsystem publishes an event when its state changes; other subsystems subscribe and react without calling it directly. It lives in `orchestrator/core/src/infrastructure/event_bus.rs`.
 
 ---
 
 ## Implementation
 
-The event bus is built on `tokio::sync::broadcast`. Each published event is delivered to all active subscribers.
+The bus is a `tokio::sync::broadcast` channel. Every subscriber receives every event published after it subscribed.
+
+- **Capacity.** The daemon creates the bus with room for 100 events. A subscriber that falls more than 100 events behind gets `RecvError::Lagged(n)` and loses those `n` events; it does not block the publisher. Subscribers keep their loops short and hand slow work to background tasks.
+- **In memory.** Nothing on the bus survives a restart. The durable records are the tables the persisters below write, such as `execution_events`.
+- **Metrics.** Each publish increments the Prometheus counter `aegis_event_bus_published_total`, labelled with the event's category.
+
+Publishing goes through one typed method per category (`publish_execution_event`, `publish_workflow_event`, `publish_volume_event`, …); there is no untyped publish.
+
+---
+
+## What the Bus Carries
+
+Each event is a variant of `DomainEvent`, serialized with a `type` tag naming its category. These categories are published by the running orchestrator:
+
+| Category | `type` | Carries |
+| --- | --- | --- |
+| Agent lifecycle | `agent_lifecycle` | Agents deployed, updated, paused, resumed and deleted |
+| Execution | `execution` | An agent execution's lifecycle: start, iterations, refinements, validation, tool dispatch, console output, LLM calls, child executions, repository steps, completion, failure, cancellation and timeout |
+| Workflow | `workflow` | Workflow registration and scope changes, a workflow execution's states, human-input requests, iterations, sub-workflows, completion, failure and cancellation, and intent-execution pipelines |
+| Container run | `container_run` | CI/CD container steps in a workflow |
+| Volume | `volume` | Volumes created, attached, detached, deleted and expired, mount failures, quota events, and user-volume changes |
+| Storage | `storage` | Per-operation file events from the storage gateway (opened, read, written, listed, created, deleted) and its refusals (path traversal, policy violation, quota, unauthorized volume access) |
+| MCP | `mcp` | Tool invocations: requested, started, completed, failed, and policy violations |
+| Image management | `image_management` | Container image pulls |
+| IAM | `iam` | Identity federation events |
+| Secrets | `secrets` | Secret store access |
+| Credential | `credential` | Credential binding lifecycle |
+| Git repo | `git_repo` | Git repository binding lifecycle |
+| Canvas | `canvas` | Vibe-Code Canvas sessions |
+| Script | `script` | Saved scripts |
+| Tenant | `tenant` | Tenant lifecycle and audit |
+| Team | `team` | Team tenancy lifecycle and audit |
+| Cluster | `cluster` | Cluster topology and node lifecycle |
+| Rate limit | `rate_limit` | Rate limit enforcement |
+| Drift | `drift` | Cached external IDs found missing or stale at the point of use |
+| Goal | `goal` | A goal's evaluations (`GoalEvaluated`) and its closing (`GoalClosed`) |
+
+A webhook delivery publishes no event of its own. A delivery that starts its source's workflow shows up as that workflow execution's `workflow` events; see [Webhook Sources](/docs/architecture/stimulus-response).
+
+---
+
+## Subscribers
+
+Each subscriber runs in its own task inside the orchestrator:
+
+| Subscriber | Consumes | Purpose |
+| --- | --- | --- |
+| Execution event persister | `execution` | Writes agent execution events to `execution_events`, the trail `aegis.task.logs` reads |
+| Storage event persister | `storage` | Writes storage events to the storage audit trail |
+| Execution stream | Events of one execution | Feeds an execution's live event stream |
+| Agent activity stream | Events tied to one agent in one tenant, cluster-wide | Feeds an agent's correlated activity stream |
+| Canvas session stream | `canvas` for one session | Feeds the canvas session's server-sent events |
+| NFS deregistration | `volume` (deleted, expired) | Removes a volume from the NFS gateway's registry at once, so its path stops being reachable |
+| Git repo release | `execution`, `workflow` end events | Releases the repositories a run held when the run ends, however it ends |
+| Discovery index handler | `agent_lifecycle`, `workflow` | Keeps the Cortex discovery indexes of agents and workflows current |
+| Cluster event relay | relayed categories (below) | Streams this node's events to its peers |
+
+---
+
+## Clusters: the Event Relay
+
+Each orchestrator process has its own bus. On a node that has joined a production cluster, the cluster event relay carries four categories between nodes: `execution`, `workflow`, `canvas` and `volume`. These are the categories a subscriber on another node acts on, such as the event stream of an execution that runs elsewhere, or a volume deleted on one member and unexported on all.
+
+- Each relayed event carries its origin: the node, the process incarnation and a sequence number.
+- Delivery is first-in, first-out per origin and at most once. The relay watches each origin's sequence; a gap, or a stream that ends, is counted and logged, and cluster-wide subscribers re-read the durable trail.
+- A subscriber chooses its scope. `subscribe` sees only the events this process published, so a persister or indexer acts once per event. `subscribe_cluster_wide` and the per-execution, per-workflow and per-agent receivers also see the copies relayed from peers.
+
+---
+
+## Publishing and Subscribing
+
+Within the orchestrator, a service publishes through the injected `EventBus`:
 
 ```rust
-// Configuration (aegis-config.yaml)
-event_bus:
-  capacity: 1000     # ring buffer size; older events are dropped if full
+event_bus.publish_execution_event(ExecutionEvent::ExecutionCompleted {
+    execution_id,
+    agent_id,
+    final_output,
+    total_iterations,
+    completed_at: Utc::now(),
+});
 ```
 
-The channel has a ring‑buffer capacity of 1000 events. If subscribers are slow and the buffer fills, the oldest events are dropped. In Phase 1, this is acceptable because all subscribers are in-process and fast. Future persistent event streaming (e.g., Redpanda) will replace this for durability.
-
----
-
-## DomainEvent Enum
-
-All events on the bus are variants of the `DomainEvent` enum:
+and a subscriber reads from its own receiver:
 
 ```rust
-pub enum DomainEvent {
-    AgentLifecycle(AgentLifecycleEvent),
-    Execution(ExecutionEvent),
-    Policy(PolicyEvent),
-    Volume(VolumeEvent),
-    Storage(StorageEvent),
-    McpTool(MCPToolEvent),
-    Command(CommandExecutionEvent),
-    Seal(SealEvent),
-    Stimulus(StimulusEvent),
-    Swarm(SwarmEvent),
-    Workflow(WorkflowEvent),
-}
-```
-
----
-
-## Event Catalog
-
-### Agent Lifecycle Events
-
-| Event | Published By | When |
-|---|---|---|
-| `AgentDeployed` | `DeployAgentUseCase` | Manifest accepted and persisted |
-| `AgentUpdated` | `DeployAgentUseCase` | Manifest updated for an existing agent |
-| `AgentPaused` | `PauseAgentUseCase` | Agent status set to paused |
-| `AgentResumed` | `ResumeAgentUseCase` | Agent status set to deployed |
-| `AgentDeleted` | `DeleteAgentUseCase` | Agent archived |
-
-### Execution Events
-
-| Event | Published By | When |
-|---|---|---|
-| `ExecutionStarted` | `ExecutionSupervisor` | Container started |
-| `IterationStarted` | `ExecutionSupervisor` | Iteration `n` begins |
-| `IterationCompleted` | `ExecutionSupervisor` | Inner loop returns final response |
-| `IterationFailed` | `ExecutionSupervisor` | Inner loop exits with error |
-| `RefinementApplied` | `ExecutionSupervisor` | Error context injected, next iteration beginning |
-| `ExecutionCompleted` | `ExecutionSupervisor` | All validators passed |
-| `ExecutionFailed` | `ExecutionSupervisor` | Max iterations reached without success |
-| `ExecutionCancelled` | `CancelExecutionUseCase` | Execution explicitly cancelled |
-
-### Volume Events
-
-| Event | Published By | When |
-|---|---|---|
-| `VolumeCreated` | `VolumeManager` | Volume provisioned in SeaweedFS |
-| `VolumeAttached` | `VolumeManager` | NFS mount active in container |
-| `VolumeDetached` | `VolumeManager` | Container stopped, mount released |
-| `VolumeDeleted` | `VolumeManager` | Volume deleted from SeaweedFS |
-| `VolumeExpired` | TTL reaper task | Ephemeral volume TTL elapsed |
-| `VolumeQuotaExceeded` | `AegisFSAL` | Write rejected due to size limit |
-
-### Storage Events (per-operation)
-
-Published by `AegisFSAL` for every file operation:
-
-`FileOpened`, `FileRead`, `FileWritten`, `FileClosed`, `DirectoryListed`, `FileCreated`, `FileDeleted`, `PathTraversalBlocked`, `FilesystemPolicyViolation`, `QuotaExceeded`, `UnauthorizedVolumeAccess`
-
-Storage events support dual execution context: agent FSAL calls set `execution_id`; ContainerStep FUSE filesystem reads set `workflow_execution_id` instead. The two fields are mutually exclusive — exactly one is always set.
-
-### MCP Tool Events
-
-Published by the `SealMiddleware` and tool routing layer:
-
-`InvocationRequested`, `InvocationStarted`, `InvocationCompleted`, `InvocationFailed`, `ToolPolicyViolation`
-
-### Command Execution Events
-
-Published by the `BuiltinDispatcher`:
-
-`CommandExecutionStarted`, `CommandExecutionCompleted`, `CommandExecutionFailed`, `CommandPolicyViolation`
-
-### SEAL Events
-
-Defined on the event bus as `seal`-category events; no code path publishes them yet:
-
-`AttestationCompleted`, `SessionCreated`, `SessionRevoked`, `PolicyViolationBlocked`
-
-The SEAL gateway publishes its own tool-call events, `ToolCallAuthorized`, `InvocationRequested` and `RemoteToolInvoked` ([SEAL audit trail](/docs/gateway/seal-protocol#audit-trail)).
-
-### Goal Events
-
-Published by the goal service:
-
-| Event | Fields | When |
-|---|---|---|
-| `GoalEvaluated` | `goal_id`, `tenant_id`, `round`, `score`, `confidence`, `outcome`, `continue`, `evaluated_at` | An evaluation of a goal reached a verdict, including one that waits on an approval |
-| `GoalClosed` | `goal_id`, `tenant_id`, `state`, `closed_at` | A goal closed `met`, `cannot_be_met`, `exhausted`, `expired` or `superseded` |
-
-### Swarm Events
-
-Published by `StandardSwarmService`:
-
-`SwarmCreated`, `SwarmDissolved`, `ChildAgentSpawned`, `ChildAgentCompleted`, `SpawnRejected`, `MessageSent`, `BroadcastSent`, `LockAcquired`, `LockReleased`, `LockExpired`, `CascadeCancellationInitiated`, `ChildCancelled`
-
-### Stimulus Events
-
-Published to the `"stimulus"` topic by the Stimulus-Response routing pipeline. Consumed by the Cortex learning pipeline for pattern analysis.
-
-| Event | Fields | When |
-|---|---|---|
-| `StimulusReceived` | `stimulus_id`, `source`, `received_at` | Stimulus ingested via any endpoint |
-| `StimulusClassified` | `stimulus_id`, `workflow_id`, `confidence`, `routing_mode`, `classified_at` | Routing succeeds — `routing_mode` is `"Deterministic"` (Stage 1 direct route match) or `"LlmClassified"` (Stage 2 RouterAgent fallback) |
-| `StimulusRejected` | `stimulus_id`, `reason`, `rejected_at` | Routing fails (low confidence, no router, HMAC invalid, duplicate) |
-| `ClassificationFailed` | `stimulus_id`, `error`, `failed_at` | RouterAgent errors during classification |
-
----
-
-## Active Subscribers
-
-| Subscriber | Events Consumed | Purpose |
-|---|---|---|
-| `gRPC streaming handler` | All Execution, Swarm events | Push to connected SDK/UI clients in real-time |
-| `Audit logger` | All SEAL, Policy, Command events | Structured log entries with signatures |
-| `PostgreSQL event recorder` | All events | Persist to `domain_events` table for history |
-| `Metrics collector` | Execution, Iteration, Tool events | Prometheus counters/histograms |
-| `TTL reaper` | VolumeCreated | Register ephemeral volumes for auto-deletion |
-| `Cortex learning pipeline` | All Stimulus events | Pattern analysis for routing confidence tuning |
-
----
-
-## Publishing Events
-
-Within the domain layer, events are published via the injected `EventBus` handle:
-
-```rust
-impl ExecutionSupervisor {
-    async fn complete_execution(&mut self, output: String) -> Result<()> {
-        self.execution.status = ExecutionStatus::Completed;
-        self.execution_repo.save(&self.execution).await?;
-
-        self.event_bus.publish(DomainEvent::Execution(
-            ExecutionEvent::ExecutionCompleted {
-                execution_id: self.execution.id,
-                final_output: output,
-                total_iterations: self.execution.iterations.len() as u8,
-                completed_at: Utc::now(),
-            }
-        ))?;
-
-        Ok(())
-    }
-}
-```
-
----
-
-## Subscribing to Events
-
-Subscribers receive a cloned `Receiver<DomainEvent>` handle:
-
-```rust
-let mut rx = event_bus.subscribe();
+let mut events = event_bus.subscribe();
 
 tokio::spawn(async move {
-    while let Ok(event) = rx.recv().await {
-        match event {
-            DomainEvent::Execution(ExecutionEvent::ExecutionCompleted { execution_id, .. }) => {
-                // React to execution completion
-            }
-            DomainEvent::Seal(SealEvent::PolicyViolationBlocked { agent_id, tool_name, .. }) => {
-                // Log security violation
-            }
-            _ => {}
+    while let Ok(event) = events.recv().await {
+        if let DomainEvent::Volume(VolumeEvent::VolumeDeleted { volume_id, .. }) = event {
+            // react to the deletion
         }
     }
 });
 ```
 
+The field lists above are illustrative; the event types in `orchestrator/core/src/domain/events.rs` are the reference.
+
 ---
 
-## Phase 1 Constraints
+## See Also
 
-**In-memory only**: The event bus does not persist events. If the orchestrator restarts, all in-flight events are lost. The `PostgreSQL event recorder` subscriber durably writes all events to the `domain_events` table — use this table for historical event queries.
-
-**No cross-node delivery**: Each orchestrator node has its own event bus. In multi-node deployments (future), events are not automatically shared across nodes. Cross-node event streaming via a message broker (e.g., NATS, Redpanda) is planned for post-Phase 1.
-
-**Lagged receiver**: If a subscriber's receive loop is slow and the ring buffer fills (1000 events), the subscriber receives a `RecvError::Lagged(n)` indicating `n` events were dropped. Design subscribers to be fast — offload expensive processing to background tasks.
+- [Webhook Sources](/docs/architecture/stimulus-response) — how a signed delivery starts a workflow
+- [Workflow Engine](/docs/architecture/workflow-engine) — workflow execution
+- [Storage Gateway](/docs/architecture/storage-gateway) — the storage events' source

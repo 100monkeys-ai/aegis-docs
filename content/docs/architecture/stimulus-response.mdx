@@ -1,214 +1,116 @@
 ---
-title: Stimulus-Response Routing
-description: Architecture deep-dive into the two-stage hybrid routing pipeline for external event ingestion (BC-8).
+title: Webhook Sources
+description: How a signed delivery from an external system is verified and starts the workflow its registered webhook source names.
 ---
 
-BC-8 owns external event ingestion and intelligent routing. It implements a two-stage hybrid pipeline that balances speed (deterministic lookup) with flexibility (LLM classification). Every external event — whether a GitHub webhook, an HTTP API call, or a line of JSON on stdin — enters AEGIS through this context and exits as a routed `RoutingDecision` targeting a specific workflow.
+# Webhook Sources
+
+External systems start AEGIS workflows by sending signed HTTP deliveries to a **webhook source** that a workspace registered: GitHub, GitLab, Forgejo, a CI job, or any sender that can sign a payload. The source names the workflow a delivery starts, which deliveries it takes, and how a delivery's payload becomes the workflow's input. There is no routing table and no classifier: a delivery starts the workflow its source names, or nothing.
+
+For setting a source up, see [Configuring Webhooks](/docs/deployment/configuring-webhooks). For the HTTP contract, see the [REST API reference](/docs/reference/rest-api#post-v1webhookssource).
 
 ---
 
-## Two-Stage Hybrid Pipeline
+## The Source
 
-The routing pipeline processes each incoming `Stimulus` through up to two stages. Stage 1 is always attempted first; Stage 2 is a fallback for unmatched sources.
+A source is a row of the `webhook_sources` table, keyed by `(tenant_id, name)`:
+
+| Column | Holds |
+| --- | --- |
+| `tenant_id` | The workspace that registered the source |
+| `name` | 1–63 lowercase letters, digits or `-`, starting with a letter or digit; also the delivery URL, `POST /v1/webhooks/{name}` |
+| `spec` | `workflow`, `events`, `event_header`, `when` and `inputs` |
+| `owner` | The person who registered it; the source's runs act as them |
+
+A name is unique within a workspace. Two workspaces may register the same name; a delivery to that name is verified against each one's secret.
+
+The source's secret is not in the table. AEGIS generates it at registration (64 hex characters) and keeps it in the workspace's own secret store, under `webhooks/<name>` (a team's under `teams/<tenant>/`, a person's under `users/<tenant>/`). The registration answer shows it once; `rotate-secret` replaces it, and the old one stops verifying at once.
+
+The registration routes, `/v1/webhook-sources`, take a Keycloak bearer token and act on the active workspace.
+
+---
+
+## A Delivery, Step by Step
 
 ```text
-Stimulus arrives
+POST /v1/webhooks/{name}          (body at most 1 MiB)
 │
-├── Stage 1: Deterministic Routing (< 1ms)
-│     └── Lookup source_name in WorkflowRegistry.routes
-│           ├── MATCH → RoutingDecision { mode: Deterministic, confidence: 1.0 }
-│           └── NO MATCH → fall through to Stage 2
+├── stripe, git → their own handlers (Stripe billing, git-backed volume refresh)
 │
-└── Stage 2: LLM Classification (1-5s)
-      └── RouterAgent receives stimulus content + headers
-            ├── confidence ≥ threshold → RoutingDecision { mode: LlmClassified }
-            └── confidence < threshold → StimulusRejected { reason: LowConfidence }
+├── 1. Which workspaces registered {name}?
+│     └── none → 401 secret_not_found, logged (the name only)
+│
+├── 2. Verify the signature
+│     ├── X-Hub-Signature-256, else X-Aegis-Signature: sha256=<hex>
+│     ├── HMAC-SHA256(secret, raw body) for each candidate workspace,
+│     │   compared in constant time; the first match names the workspace
+│     └── no match → 401 invalid_signature (missing or malformed → 401 / 400)
+│
+├── 3. Accept once
+│     ├── X-GitHub-Delivery recorded for 30 days per (source, workspace)
+│     ├── seen before → 409 replayed_delivery
+│     ├── record unreachable → 503 delivery_store_unavailable
+│     └── no X-GitHub-Delivery → not checked
+│
+├── 4. Does the source take it?
+│     ├── event (from event_header) not in events, a when condition fails,
+│     │   or an input's pointer is missing from the payload
+│     └── → 200 {"ignored": "<why>"}, nothing starts
+│
+└── 5. Start the workflow
+      ├── as the source's owner, in the source's workspace
+      ├── started → 202 {"workflow", "workflow_execution_id"}
+      └── refused → 422 workflow_not_started
 ```
 
-### Stage 1 — Deterministic Routing
+### Verification
 
-Direct `source_name -> WorkflowId` lookup in the `WorkflowRegistry`. Zero LLM tokens consumed. Used for known webhook sources with pre-configured routes. Latency is sub-millisecond because the lookup is an in-memory `HashMap` read.
+The guard reads the raw body before any parsing and computes HMAC-SHA256 with the secret as text. It tries the secret of each workspace that registered the name and compares with the `subtle` crate's constant-time equality. Since the name alone does not say which workspace a delivery belongs to, the signature decides: the workspace whose secret verifies it owns the delivery. Nothing the sender puts in a header names a workspace.
 
-### Stage 2 — LLM Classification
+### Accepting once
 
-RouterAgent fallback for unmatched sources. The RouterAgent receives the stimulus content and headers, classifies it, and returns a `workflow_id` + `confidence` score. Results below the confidence threshold (default 0.7) are rejected with `422 Unprocessable Entity`.
+Replays are caught by the delivery id GitHub sends in `X-GitHub-Delivery`. The record is the orchestrator's nonce store in PostgreSQL (in memory when the orchestrator runs without a database), with a 30-day lifetime. A delivery that cannot be checked against it is refused rather than run twice, and the sender retries later.
 
-If no `router_agent_id` is configured on the `WorkflowRegistry`, unmatched stimuli are rejected immediately with `RejectionReason::NoRouterConfigured`.
+### Filtering and input
 
----
+The source's `spec` decides what a verified delivery asks for:
 
-## Domain Model
+- **`events`**: the value of the `event_header` header (default `X-GitHub-Event`) must be in the list. An empty list takes every event.
+- **`when`**: each entry is a JSON pointer into the payload and the string it must equal. A value ending in `*` must only begin the same way, so `sha-*` takes `sha-0180a38` and not `latest`. Every condition must hold.
+- **`inputs`**: the workflow's input. A string starting with `/` is replaced by the payload's value at that pointer; objects and lists are built member by member; any other value is kept as written. A pointer the payload lacks makes the delivery ignored, naming the pointer.
 
-```rust
-/// Aggregate Root — manages deterministic routes and optional LLM fallback.
-struct WorkflowRegistry {
-    routes: HashMap<String, WorkflowId>,    // source_name → workflow
-    router_agent_id: Option<AgentId>,       // LLM fallback agent
-    confidence_threshold: f64,              // default: 0.7
-}
+Headers never reach the input. For example, a source can start a run with its repository at the delivered commit:
 
-/// Immutable event envelope — created on ingestion, never mutated.
-struct Stimulus {
-    id: StimulusId,
-    source: StimulusSource,
-    content: Value,                         // raw JSON payload
-    idempotency_key: Option<String>,
-    headers: HashMap<String, String>,
-    received_at: DateTime<Utc>,
-}
-
-/// Discriminated source type.
-enum StimulusSource {
-    Webhook { source_name: String },
-    HttpApi,
-    Stdin,
-    TemporalSignal,
-}
-
-/// Output of the routing pipeline.
-struct RoutingDecision {
-    workflow_id: WorkflowId,
-    confidence: f64,                        // 1.0 for deterministic, 0.0–1.0 for LLM
-    mode: RoutingMode,
-}
-
-enum RoutingMode {
-    Deterministic,
-    LlmClassified,
-}
-
-/// Why a stimulus was not routed.
-enum RejectionReason {
-    LowConfidence,
-    NoRouterConfigured,
-    HmacInvalid,
-    IdempotentDuplicate,
+```json
+{
+  "inputs": {
+    "repositories": [{ "url": "/repository/clone_url", "ref": "/workflow_run/head_sha" }]
+  }
 }
 ```
 
----
+### The run
 
-## Ingestion Endpoints
+The workflow starts in the source's workspace as the person who registered the source, the same way a schedule runs as its owner, so a step that waits for an approval waits for them. The sender only asks for a run: every credential the run needs is the workflow's own, so a leaked sender secret can request a run but not perform one.
 
-All external events enter AEGIS through one of two ingestion endpoints:
-
-| Endpoint | Auth Mechanism | Use Case |
-|---|---|---|
-| `POST /v1/webhooks/{source}` | HMAC-SHA256 signature | Third-party webhooks (GitHub, Stripe, etc.) |
-| gRPC `AegisRuntime.IngestStimulus` | mTLS | Internal service-to-service, Temporal signals |
-
-Both endpoints converge into the same `IngestStimulusUseCase`, which performs idempotency checks, authentication verification, and two-stage routing before publishing the result to the event bus.
+From here the run is an ordinary workflow execution. Its progress is on the [event bus](/docs/architecture/event-bus) as `workflow` events and in the execution's log; the delivery itself is logged, not published as an event.
 
 ---
 
-## Webhook Authentication
+## Other Webhook Endpoints
 
-Webhook endpoints use HMAC-SHA256 signature verification to authenticate incoming requests.
+Two names under `/v1/webhooks/` are not sources:
 
-### Verification Flow
+- **`/v1/webhooks/stripe`** verifies Stripe's `Stripe-Signature` and updates subscription tiers. See [Stripe Billing Webhooks](/docs/deployment/configuring-webhooks#stripe-billing-webhooks).
+- **`/v1/webhooks/git`** refreshes a git-backed volume, verified by the volume's own secret in `X-Aegis-Webhook-Secret`. See [Git Repository Webhooks](/docs/deployment/configuring-webhooks#git-repository-webhooks).
 
-```text
-POST /v1/webhooks/github
-Headers:
-  X-Aegis-Signature: sha256=a1b2c3...
-  Content-Type: application/json
-Body: {"action": "push", ...}
-│
-├── 1. Extract source_name from URL path ("github")
-├── 2. Find the workspaces that registered the source (/v1/webhook-sources)
-│     └── none → 401 secret_not_found, logged
-├── 3. Compute HMAC-SHA256(registration secret, raw_body)
-├── 4. Constant-time compare via `subtle` crate
-│     ├── MATCH → accept once, then start the registration's workflow as its owner
-│     └── MISMATCH → 401 invalid_signature, logged
-```
-
-### Secret Resolution
-
-Each source's secret is generated when a workspace registers the source, kept in that workspace's secret store, and shown once. `POST /v1/webhook-sources/{name}/rotate-secret` replaces it. See [Configuring Webhooks](/docs/deployment/configuring-webhooks).
-
----
-
-## Idempotency
-
-Duplicate stimulus submissions are detected and rejected to prevent double-processing.
-
-### Scope and Key
-
-The idempotency scope is the `(source_name, idempotency_key)` tuple. For webhooks, the idempotency key is typically extracted from a provider-specific header (e.g., `X-GitHub-Delivery`). For API submissions, clients provide it explicitly via the `Idempotency-Key` header.
-
-### Implementation
-
-| Aspect | Detail |
-|---|---|
-| **Storage** | In-memory `DashMap<(String, String), StimulusId>` |
-| **TTL** | 24 hours — entries are evicted after this window |
-| **Duplicate response** | `409 Conflict` with the original `stimulus_id` in the response body |
-| **Phase 2** | Redis-backed store for multi-node consistency with configurable TTL |
-
----
-
-## Sensor Infrastructure
-
-The `SensorService` manages always-on sensor loops that continuously ingest stimuli from non-HTTP sources.
-
-```text
-SensorService
-│
-├── StdinSensor
-│     └── Reads newline-delimited JSON from stdin
-│     └── Each line is parsed as a Stimulus and routed through the pipeline
-│
-├── (Custom sensors implement the Sensor trait)
-│
-└── Lifecycle
-      ├── Started during orchestrator boot
-      ├── Each sensor runs in a dedicated tokio::spawn task
-      └── Graceful shutdown via CancellationToken propagation
-```
-
-### Sensor Trait
-
-Custom sensors implement the `Sensor` trait to integrate new event sources:
-
-```rust
-#[async_trait]
-trait Sensor: Send + Sync {
-    /// Human-readable name for logging and metrics.
-    fn name(&self) -> &str;
-
-    /// Run the sensor loop. Implementations should select! on the
-    /// cancellation token to support graceful shutdown.
-    async fn run(
-        &self,
-        tx: mpsc::Sender<Stimulus>,
-        cancel: CancellationToken,
-    ) -> Result<()>;
-}
-```
-
----
-
-## Domain Events
-
-The Stimulus-Response context publishes the following domain events to the EventBus under the `"stimulus"` topic:
-
-| Event | Trigger | Key Payload |
-|---|---|---|
-| `StimulusReceived` | Stimulus passes auth and idempotency checks | `stimulus_id`, `source`, `received_at` |
-| `StimulusClassified` | Routing pipeline produces a `RoutingDecision` | `stimulus_id`, `workflow_id`, `confidence`, `mode` |
-| `StimulusRejected` | Routing fails or auth fails | `stimulus_id`, `reason` |
-| `ClassificationFailed` | RouterAgent errors or times out | `stimulus_id`, `error` |
-
-These events are consumed by the **Cortex** context for pattern learning — over time, frequently classified stimuli can be promoted to deterministic routes, reducing LLM token usage and latency.
+Every route under `/v1/webhooks` is exempt from the bearer check because its handler verifies the sender itself; the orchestrator's tests refuse a route there whose handler does not.
 
 ---
 
 ## See Also
 
-- [Stimulus-Response Concepts](/docs/concepts/stimulus-response) — Conceptual overview
-- [Configuring Webhooks](/docs/deployment/configuring-webhooks) — Webhook setup guide
-- [Event Bus](/docs/architecture/event-bus) — Domain event system
-- [Workflow Engine](/docs/architecture/workflow-engine) — Workflow execution
-- [REST API Reference](/docs/reference/rest-api) — REST endpoint reference
-- [gRPC API Reference](/docs/reference/grpc-api) — gRPC endpoint reference
+- [Configuring Webhooks](/docs/deployment/configuring-webhooks) — registering a source, signing, testing
+- [REST API — `POST /v1/webhooks/{source}`](/docs/reference/rest-api#post-v1webhookssource) — responses and error codes
+- [Event Bus](/docs/architecture/event-bus) — what the running orchestrator publishes
+- [Workflow Engine](/docs/architecture/workflow-engine) — workflow execution

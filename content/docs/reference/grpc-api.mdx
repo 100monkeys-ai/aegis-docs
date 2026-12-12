@@ -351,33 +351,11 @@ message InvokeToolResponse {
 
 ## `IngestStimulus`
 
-Ingest an external stimulus and route it to a workflow via the two-stage hybrid pipeline.
-
 ```protobuf
 rpc IngestStimulus(IngestStimulusRequest) returns (IngestStimulusResponse);
-
-message IngestStimulusRequest {
-  string source_name                = 1; // Source identifier (e.g., "github", "stripe")
-  string content                    = 2; // Raw event payload
-  optional string idempotency_key   = 3; // Unique key for deduplication (24h TTL)
-  map<string, string> headers       = 4; // Forwarded HTTP headers
-}
-
-message IngestStimulusResponse {
-  string stimulus_id            = 1; // UUID of the ingested stimulus
-  string workflow_execution_id  = 2; // UUID of the workflow execution started
-}
 ```
 
-**Status Codes:**
-
-| gRPC Status         | Meaning                                                |
-| ------------------- | ------------------------------------------------------ |
-| `OK`                | Stimulus routed and workflow started.                  |
-| `ALREADY_EXISTS`    | Idempotent duplicate (returns original `stimulus_id`). |
-| `INVALID_ARGUMENT`  | Low confidence classification or no router configured. |
-| `INTERNAL`          | RouterAgent or workflow execution failure.             |
-| `PERMISSION_DENIED` | OIDC identity not authorized.                          |
+In this version the orchestrator answers every `IngestStimulus` call `UNAVAILABLE` ("Stimulus service is not configured"). External systems start workflows through a registered webhook source instead: see [Webhook Sources](/docs/architecture/stimulus-response) and [`POST /v1/webhooks/{source}`](/docs/reference/rest-api#post-v1webhookssource).
 
 ---
 
