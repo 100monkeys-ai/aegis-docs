@@ -24,6 +24,28 @@ A refusal has this body:
 | 409 | `conflict` | A provider took a platform provider's name, or a provider that active states name was removed. |
 | 500 | `internal` | The store could not answer. Host state and provider state both need the orchestrator's database. |
 
+## Sealed calls
+
+Each action route below also takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, as the [Edge REST API's sealed calls](/docs/reference/edge-rest-api#sealed-calls) do: the call runs through the tool's attestation, profile policy and approval, and answers `200` with the tool's result or `202` while it waits on a card.
+
+| Route | Tool | Argument the path fixes |
+| --- | --- | --- |
+| `POST /v1/host-states` | `aegis.host_state.create` | — |
+| `POST /v1/host-states/validate` | `aegis.host_state.validate` | — |
+| `PUT /v1/host-states/{name}` | `aegis.host_state.update` | `name` |
+| `DELETE /v1/host-states/{name}` | `aegis.host_state.archive` | `name` |
+| `POST /v1/host-states/{name}/plan` | `aegis.host_state.plan` | `name` |
+| `POST /v1/host-states/{name}/apply` | `aegis.host_state.apply` | `name` |
+| `POST /v1/provider-states` | `aegis.provider_state.create` | — |
+| `POST /v1/provider-states/validate` | `aegis.provider_state.validate` | — |
+| `PUT /v1/provider-states/{name}` | `aegis.provider_state.update` | `name` |
+| `DELETE /v1/provider-states/{name}` | `aegis.provider_state.archive` | `name` |
+| `POST /v1/provider-registrations` | `aegis.provider_state.provider.put` | — |
+| `PUT /v1/provider-registrations/{name}` | `aegis.provider_state.provider.put` | `registration.name` |
+| `DELETE /v1/provider-registrations/{name}` | `aegis.provider_state.provider.delete` | `name` |
+
+For now a plain body still takes the route's own path. The request still needs the bearer token.
+
 ## Host states
 
 A host state is stored as YAML. Every write body is:
