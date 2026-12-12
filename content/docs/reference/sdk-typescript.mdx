@@ -130,7 +130,7 @@ interface AegisClientOptions {
 | | `listStimuli()` | List all stimulus events |
 | | `getStimulus(stimulusId)` | Get a stimulus event by ID |
 | | `ingestStimulus(payload)` | Ingest a stimulus event |
-| | `sendWebhook(source, payload)` | Send a webhook stimulus |
+| | `sendWebhook(source, payload, secret)` | Deliver a signed webhook to a registered source |
 | **Volume Management** | | |
 | | `createVolume(payload)` | Create a new storage volume |
 | | `listVolumes()` | List all volumes |
@@ -776,14 +776,15 @@ Ingest an external stimulus event.
 
 **Returns:** `Promise<any>`
 
-### `sendWebhook(source, payload)`
+### `sendWebhook(source, payload, secret)`
 
-Send a webhook event from a named source.
+Deliver a webhook to a [registered webhook source](/docs/deployment/configuring-webhooks). The client serializes `payload` once, signs those exact bytes with HMAC-SHA256 keyed by `secret`, and sends them with `X-Aegis-Signature: sha256=<hex>`. An empty `secret` throws and sends nothing.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `source` | `string` | Webhook source identifier |
+| `source` | `string` | The registered source's name |
 | `payload` | `any` | Webhook event body |
+| `secret` | `string` | The source's secret, shown once when the source is registered |
 
 **Returns:** `Promise<any>`
 
