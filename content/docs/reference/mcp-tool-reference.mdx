@@ -2911,6 +2911,7 @@ Invoke any registered tool against an `EdgeTarget` in the caller's tenant under 
 | `stop_after`          | int?         | Failures that stop the run when `failure_policy` is `stop-after`. Default 1.        |
 | `require_min_targets` | int?         | The run is cancelled, reaching no host, if fewer hosts resolve.                     |
 | `deadline_secs`       | int?         | Each host's deadline, propagated as `EdgeCommand.deadline`. Default 60.             |
+| `fleet_command_id`    | string?      | The run's id (a UUID), named so the caller can cancel the run while the call waits. Refused when a run with that id is in flight. Default: a new id. |
 
 **Output:**
 
@@ -2919,7 +2920,7 @@ Invoke any registered tool against an `EdgeTarget` in the caller's tenant under 
 | `fleet_command_id` | string   | The run's id; `aegis.edge.fleet.cancel` takes it while the run is in flight. |
 | `resolved`         | string[] | The node ids the target resolved to.                                         |
 | `skipped`          | object[] | `{ node_id, reason }` for each resolved host that was not reached.           |
-| `hosts`            | object[] | `{ node_id, ok, exit_code, result?, error? }` for each host reached.         |
+| `hosts`            | object[] | `{ node_id, ok, exit_code, result?, stdout?, stderr?, error? }` for each host reached. |
 | `failed_hosts`     | int      | The hosts whose call failed.                                                 |
 | `cancelled`        | string?  | Why the run was cancelled, when it was.                                      |
 
