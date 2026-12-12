@@ -186,11 +186,11 @@ security_contexts:
     deny_list: []
 ```
 
-| Tool         | What it does                                                                                                                                                                             |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host.facts` | Reports the host: hostname, OS, kernel, architecture, CPUs, memory, addresses, and whether systemd, Podman and ufw are present                                                           |
+| Tool         | What it does                                                                                                                                                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host.facts` | Reports the host: hostname, OS, kernel, architecture, CPUs, memory, addresses, and whether systemd, Podman and ufw are present                                                                                                                                      |
 | `host.apply` | Applies a host state (files, directories, packages, services, users, groups, sysctls, firewall rules, guarded commands, Podman pods), or reports what it would change with `check: true`. A state you register and keep is [Host state](/docs/concepts/host-state). |
-| `cmd.run`    | Runs one command, limited by `command_allowlist`                                                                                                                                         |
+| `cmd.run`    | Runs one command, limited by `command_allowlist`                                                                                                                                                                                                                    |
 
 The daemon renews its own node security token every 20 minutes, so a host left running stays connected without any action from you.
 
@@ -267,15 +267,15 @@ When you no longer want a host bound, you have three equivalent paths:
 ```bash
 # On the host: revoke the daemon server-side, then delete local state
 # and disable the service.
-aegis edge logout
+aegis edge logout --workspace <ws>
 
 # Or, from any operator-side workstation, revoke the binding centrally:
-aegis edge keys revoke-remote <node-id>
+aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
 Or click **Revoke** on the host's detail page in **Vault → Edge Hosts**.
 
-`aegis edge logout` calls `DELETE /v1/edge/hosts/{node_id}` against the orchestrator first (using the operator profile you're logged in as), then stops + removes the OS service unit, then removes the entire `~/.aegis/edge` directory. Pass `--no-server` to skip the server hop, `--no-service` to leave the supervisor unit in place (for users who manage it themselves), or `--force` to proceed with local cleanup even when the server-side revoke fails for a reason other than 404.
+`aegis edge logout` first revokes the host on the orchestrator through the `aegis.edge.host.revoke` tool over a SEAL session, as the person you're logged in as, in the workspace you name with `--workspace` (`personal`, or a team's tenant id `t-...`). It then stops + removes the OS service unit, then removes the entire `~/.aegis/edge` directory. Without a login or a `--workspace`, the server hop is skipped with the reason. Pass `--no-server` to skip the server hop, `--no-service` to leave the supervisor unit in place (for users who manage it themselves), or `--force` to proceed with local cleanup even when the server-side revoke is refused for a reason other than the host being already gone. `aegis edge keys revoke-remote` runs the same tool.
 
 ## Managing the OS service
 

@@ -19,7 +19,7 @@ For step-by-step guides, see [edge host setup](/docs/zaru/edge-host-setup), [edg
 # Daemon-side (runs on the user's host)
 aegis edge enroll <token> [--config <path>] [--no-service]
 aegis edge status [--output json|yaml|table]
-aegis edge logout [--no-server] [--no-service] [--force]
+aegis edge logout --workspace <ws> [--no-server] [--no-service] [--force]
 aegis edge service install [--force] [--keep-existing] [--non-interactive]
 aegis edge service uninstall
 aegis edge service status
@@ -28,12 +28,12 @@ aegis edge service logs [--follow] [--lines N]
 
 # Operator-side (runs anywhere with a Zaru-issued user token)
 aegis edge ls [--tag T]... [--label K=V]... [--connected] [--output json|yaml|table]
-aegis edge tag add|rm <node-id> <tag>...
+aegis edge tag add|rm <node-id> <tag>... --workspace <ws>
 
 aegis edge group ls [--output json|yaml|table]
-aegis edge group create <name> --selector <expr>
-aegis edge group set-pinned <name> [--add <id>...] [--rm <id>...]
-aegis edge group rm <name>
+aegis edge group create <name> --selector <expr> --workspace <ws>
+aegis edge group set-pinned <group-id> --members <node-id>... --workspace <ws>
+aegis edge group rm <group-id> --workspace <ws>
 
 # Fleet operations
 aegis edge fleet preview --target <expr> [--output json|yaml|table]
@@ -48,8 +48,18 @@ aegis edge fleet keys rotate --target <expr> [...same flags as run]
 # Key & token rotation
 aegis edge keys rotate [--keep-old <duration>] [--force]
 aegis edge token refresh
-aegis edge keys revoke-remote <node-id>
+aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
+
+<Callout type="info" title="Changes run through SEAL">
+  Every operator command that changes a host or a group (`tag`, `group
+  create|set-pinned|rm`, `keys revoke-remote`, and the server-side revoke of
+  `logout`) calls its `aegis.edge.*` tool over a SEAL session in the workspace
+  you name with `--workspace` (`personal`, or a team's tenant id `t-...`), never
+  the stored workspace choice. The call is attested and checked against your
+  security context's policy like any other tool call; see [edge host and group
+  tools](/docs/reference/builtin-tools#edge-host-and-group-tools).
+</Callout>
 
 ---
 
@@ -113,19 +123,19 @@ capabilities:
 
 ### `aegis edge logout`
 
-Revoke server-side, stop + remove the OS service unit, then delete the entire `~/.aegis/edge` directory. The remote `EdgeDaemon` row is removed via `DELETE /v1/edge/hosts/{node_id}` using your operator profile.
+Revoke server-side, stop + remove the OS service unit, then delete the entire `~/.aegis/edge` directory. The host is revoked through the `aegis.edge.host.revoke` tool over a SEAL session, as the person you are logged in as, in the workspace you name with `--workspace`. Without a login or a `--workspace`, the server hop is skipped with the reason and only local state is cleared.
 
 ```bash
-aegis edge logout [--no-server] [--no-service] [--force]
+aegis edge logout --workspace <ws> [--no-server] [--no-service] [--force]
 ```
 
 **Flags:**
 
-| Flag           | Description                                                                                                   |
-| -------------- | ------------------------------------------------------------------------------------------------------------- |
-| `--no-server`  | Skip the server-side `DELETE` and only clear local state.                                                     |
-| `--no-service` | Leave the OS service unit in place. Useful when you manage the supervisor yourself.                           |
-| `--force`      | Proceed with local cleanup even when the server-side revoke fails for a reason other than 404 (already gone). |
+| Flag           | Description                                                                                                                 |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--no-server`  | Skip the server-side revoke and only clear local state.                                                                     |
+| `--no-service` | Leave the OS service unit in place. Useful when you manage the supervisor yourself.                                         |
+| `--force`      | Proceed with local cleanup even when the server-side revoke is refused for a reason other than the host being already gone. |
 
 ### `aegis edge service`
 
@@ -177,11 +187,11 @@ aegis edge ls [flags]
 Add or remove operator-managed tags on a host.
 
 ```bash
-aegis edge tag add <node-id> <tag>...
-aegis edge tag rm  <node-id> <tag>...
+aegis edge tag add <node-id> <tag>... --workspace <ws>
+aegis edge tag rm  <node-id> <tag>... --workspace <ws>
 ```
 
-Tags are server-side only and do not require the daemon to be online — they take effect on the next selector evaluation.
+Each change calls `aegis.edge.host.update` over SEAL and prints the host's tags after it. Tags are server-side only and do not require the daemon to be online — they take effect on the next selector evaluation.
 
 ### `aegis edge group`
 
@@ -189,12 +199,12 @@ Manage saved groups (named selectors).
 
 ```bash
 aegis edge group ls
-aegis edge group create <name> --selector <expr>
-aegis edge group set-pinned <name> [--add <id>...] [--rm <id>...]
-aegis edge group rm <name>
+aegis edge group create <name> --selector <expr> --workspace <ws>
+aegis edge group set-pinned <group-id> --members <node-id>... --workspace <ws>
+aegis edge group rm <group-id> --workspace <ws>
 ```
 
-The `<expr>` selector grammar matches `--target` (see below).
+The `<expr>` selector grammar matches `--target` (see below); `create` takes a selector expression, not `all` or a single host. `set-pinned` replaces the pinned members with the ones listed. Changes call `aegis.edge.group.create`, `aegis.edge.group.update` and `aegis.edge.group.delete` over SEAL; the group's creator is you, as the session attests. `ls` reads the REST listing.
 
 ---
 
@@ -320,10 +330,10 @@ aegis edge token refresh
 
 ### `aegis edge keys revoke-remote`
 
-Operator-side revocation. Marks the daemon `Revoked`, blacklists the active `NodeSecurityToken`, drops the stream.
+Operator-side revocation through the `aegis.edge.host.revoke` tool over SEAL. Marks the daemon `Revoked`, blacklists the active `NodeSecurityToken`, drops the stream.
 
 ```bash
-aegis edge keys revoke-remote <node-id>
+aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
 ---
