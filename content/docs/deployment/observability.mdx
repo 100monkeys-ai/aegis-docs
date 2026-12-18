@@ -66,6 +66,15 @@ Pre-configured Prometheus alert rules shipped with `aegis-deploy`:
 | `OpenBaoDown`              | Secrets manager unreachable for 5 min | warning  |
 | `HighPostgresConnections`  | >80 active connections                | warning  |
 
+**Database connection alerts on the production cluster ([aegis-platform-deployment](https://github.com/100monkeys-ai/aegis-platform-deployment)):**
+
+| Alert                         | Condition                                                                                                             | Severity |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------- |
+| `DatabaseConnectionsOrphaned` | A host holds more than 10 more PgBouncer connections than its containers do, for 15 min                               | warning  |
+| `DatabaseOrphanReaperFailed`  | The orphan reaper's last run on a member exited non-zero (`aegis_db_orphan_reaper_last_exit_code != 0`) | warning  |
+
+When a pod rolls, slirp4netns can keep holding the pod's database connections after the pod has let them go. PgBouncer counts each one against its client limit. The host state `db-orphan-reaper` runs a timer on every host that, every 15 minutes, closes the connections that are idle over an hour and that no container holds. `scripts/db-connection-guard.sh` carries its metrics into what Prometheus scrapes. `journalctl -u aegis-db-orphan-reaper` says why a run failed, and `aegis-db-orphan-reaper plan`, as root, prints what a run would close and closes nothing.
+
 ### Grafana Dashboards
 
 Three dashboards are auto-provisioned:

@@ -63,6 +63,10 @@ Rotate credentials regularly:
 | GHCR token | Regenerate GitHub PAT, update `.env` | Annually |
 | LLM API keys | Rotate via provider dashboard, update `.env` or OpenBao | Per provider policy |
 
+### Backups of `.env`
+
+The reference deployment copies `.env` to `.env.bak-<UTC stamp>` (mode 0600) before each change it makes to it: `make write-back-tag` on every core roll, and `make set-env-key`. Each copy holds every secret of its time. Only the newest `AEGIS_ENV_BACKUPS_KEEP` (default 5) are kept, and older ones are removed (`scripts/lib/env-backup.sh`). After you rotate a credential, the kept backups still hold the old value until five newer ones replace them. Remove them by hand if the old value was exposed.
+
 ### Avoiding Plaintext Secrets
 
 - Never commit `.env` files to version control
@@ -110,6 +114,16 @@ Only the Caddy edge proxy should be exposed publicly:
 | 80 | TCP | Public | HTTP redirect to HTTPS |
 | 443 | TCP | Public | HTTPS (Caddy) |
 | All others | TCP | Internal only | Inter-pod communication |
+
+**Give every host its own firewall as well, as defence in depth behind the provider's rules.** The orchestrator's ports (8088, 50051, 2049 and others) listen on every address of the host. Without a host firewall, a mistake in the cloud firewall exposes them all. The reference deployment ([aegis-platform-deployment](https://github.com/100monkeys-ai/aegis-platform-deployment)) does this with ufw: incoming is denied by default, and outgoing is allowed.
+- The cluster members get the policy from `scripts/cluster/node.sh`.
+- The GCE box gets it from the host state `host-states/vm-firewall.yaml`.
+- What is let in:
+  - 80/tcp and 443/tcp, for the edge;
+  - the mesh's WireGuard port, and the mesh and VPC subnets;
+  - SSH, only from the provider's tunnel range (on GCE, IAP's `35.235.240.0/20`).
+
+With rootless Podman, containers reach the host through rootlessport and slirp4netns as host-local connections over `lo`. ufw accepts those first, so the container subnets need no rule of their own. Open a second session before you enable a host firewall over SSH, and keep it open until the new session connects.
 
 ### Podman Network
 
