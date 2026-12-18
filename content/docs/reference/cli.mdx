@@ -23,7 +23,7 @@ These flags are parsed at the top level and can be combined with subcommands whe
 | `--output <format>`   | —                    | `text`          | Render supported command results as `text`, `table`, `json`, or `yaml`. |
 | `--daemon`            | —                    | `false`         | Run the process in daemon mode instead of executing a CLI subcommand.   |
 
-When no host is given, the management commands (`agent`, `workflow`, `task`, `credential`, `secret`, `workspace`) call the logged-in environment's API, `https://api.<env>` on port 443. With no session they call the local daemon at `127.0.0.1:8088`. The `daemon`, `node` and `status` commands always default to the local daemon. No management command requires a local daemon.
+When no host is given, the management commands (`agent`, `workflow`, `task`, `credential`, `secret`, `workspace`, `host-state`, `provider-state`) call the logged-in environment's API, `https://api.<env>` on port 443. With no session they call the local daemon at `127.0.0.1:8088`. The `daemon`, `node` and `status` commands always default to the local daemon. No management command requires a local daemon.
 
 ## Output Formats
 
@@ -35,26 +35,28 @@ Supported structured-output commands include agent, task, workflow, node, config
 
 ## Top-Level Commands
 
-| Command             | Purpose                                                                         |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `aegis daemon`      | Manage the background daemon process.                                           |
-| `aegis fuse-daemon` | Manage the host-side FUSE daemon for rootless volume mounts.                    |
-| `aegis auth`        | Log in and out, and show the session.                                           |
-| `aegis profile`     | Choose the profile your tool calls name.                                        |
-| `aegis workspace`   | Choose the workspace you act in: your own or a team's.                          |
-| `aegis secret`      | Write, list and delete your secrets; each change waits for your approval.       |
-| `aegis task`        | Execute agents and inspect execution records.                                   |
-| `aegis node`        | Perform cluster node bootstrap and peer operations.                             |
-| `aegis config`      | Show, validate, or generate config files.                                       |
-| `aegis agent`       | Deploy, inspect, remove, log, or generate agents.                               |
-| `aegis workflow`    | Validate, deploy, run, inspect, signal, cancel, remove, and generate workflows. |
-| `aegis update`      | Pull images, restart services, run migrations, and refresh built-ins.           |
-| `aegis init`        | Guided first-time setup wizard.                                                 |
-| `aegis down`        | Stop the local Docker Compose stack.                                            |
-| `aegis up`          | Start the local stack, running `aegis init` automatically if needed.            |
-| `aegis restart`     | Restart local Docker Compose services.                                          |
-| `aegis status`      | Report local stack health or cluster health.                                    |
-| `aegis uninstall`   | Tear down the local stack and remove its working directory.                     |
+| Command                | Purpose                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------- |
+| `aegis daemon`         | Manage the background daemon process.                                           |
+| `aegis fuse-daemon`    | Manage the host-side FUSE daemon for rootless volume mounts.                    |
+| `aegis auth`           | Log in and out, and show the session.                                           |
+| `aegis profile`        | Choose the profile your tool calls name.                                        |
+| `aegis workspace`      | Choose the workspace you act in: your own or a team's.                          |
+| `aegis secret`         | Write, list and delete your secrets; each change waits for your approval.       |
+| `aegis host-state`     | List, show, plan and apply the declared state of your edge hosts.               |
+| `aegis provider-state` | List, show, plan and apply declared objects at a provider.                      |
+| `aegis task`           | Execute agents and inspect execution records.                                   |
+| `aegis node`           | Perform cluster node bootstrap and peer operations.                             |
+| `aegis config`         | Show, validate, or generate config files.                                       |
+| `aegis agent`          | Deploy, inspect, remove, log, or generate agents.                               |
+| `aegis workflow`       | Validate, deploy, run, inspect, signal, cancel, remove, and generate workflows. |
+| `aegis update`         | Pull images, restart services, run migrations, and refresh built-ins.           |
+| `aegis init`           | Guided first-time setup wizard.                                                 |
+| `aegis down`           | Stop the local Docker Compose stack.                                            |
+| `aegis up`             | Start the local stack, running `aegis init` automatically if needed.            |
+| `aegis restart`        | Restart local Docker Compose services.                                          |
+| `aegis status`         | Report local stack health or cluster health.                                    |
+| `aegis uninstall`      | Tear down the local stack and remove its working directory.                     |
 
 ---
 
@@ -253,6 +255,38 @@ Delete a secret, or with `--field`, one field of it. Waits for your answer, as a
 ```bash
 aegis secret delete github/deploy --field token
 ```
+
+---
+
+## `aegis host-state` and `aegis provider-state`
+
+The states registered in the workspace you act in: a [HostState](/docs/guides/host-state) declares the state of a set of edge hosts, a [ProviderState](/docs/guides/provider-state) declares objects at a provider. The two groups have the same four subcommands. Each calls the tool of the same name over a SEAL session (`aegis.host_state.list`, `aegis.host_state.get`, `aegis.host_state.plan`, `aegis.host_state.apply`, and the `aegis.provider_state.*` tools), so the same profile and approval gate apply as in Zaru and over MCP. Registering, changing and archiving a state are not CLI commands; use the tools or the [Configuration API](/docs/reference/configuration-api).
+
+```bash
+aegis host-state list
+aegis host-state get api-host
+aegis host-state plan api-host
+aegis --workspace personal host-state apply api-host
+aegis --workspace t-465fa94f-36a6-464b-b82d-88f2bc07b03e provider-state apply api-dns --wait-seconds 600
+```
+
+| Subcommand     | What it does                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| `list`         | One line per active state: name, version, status (and provider), and how many resources.     |
+| `get <name>`   | That line for one state, then its manifest.                                                  |
+| `plan <name>`  | Reports what applying the state would change. Changes nothing.                               |
+| `apply <name>` | Converges to the state.                                                                      |
+
+| Flag                       | On              | Default | Description                                                |
+| -------------------------- | --------------- | ------- | ---------------------------------------------------------- |
+| `--wait-seconds <seconds>` | `plan`, `apply` | `3600`  | How long to wait for your answer and the run, in seconds.  |
+
+The global `--output` flag applies: `json` or `yaml` prints the tool's answer as it came. With `text`, a plan or an apply prints one line per host (`<node-id>: ok (<n> changed)`, `<node-id>: failed: <error>`, `<node-id>: skipped: <reason>`) or per resource (`<id>: ok`, `<id>: changed` or `<id>: failed`, then its diff indented). A `list` with no states prints `None in this workspace.`
+
+- **The workspace.** `list`, `get` and `plan` act in the selected workspace. `apply` acts only in a workspace named for this command with `--workspace` (or `AEGIS_WORKSPACE`), and never falls back to the one stored by `aegis workspace use`. Without one it is refused before any call is made.
+- **Approval.** When the orchestrator gates the call, the command prints `Waiting for your answer in Zaru, under Approvals (request <id>)...` and waits. A request you decline or that expires changes nothing, and the command exits non-zero. If `--wait-seconds` passes first, the command exits non-zero; the request still waits in Zaru and runs when you answer it there.
+- **Exit status.** A plan or an apply in which any host or resource failed exits non-zero, with `<n> of <m> hosts failed` or `<n> of <m> resources failed`.
+- **Session.** A device session or an API-key session runs these commands. See [Signing in with an API key](#signing-in-with-an-api-key).
 
 ---
 

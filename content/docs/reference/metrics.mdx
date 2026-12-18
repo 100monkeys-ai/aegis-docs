@@ -86,6 +86,7 @@ All metric names are prefixed with `aegis_`.
 | `aegis_nfs_path_traversal_blocked_total` | Counter | — | Blocked directory traversal attempts. |
 | `aegis_nfs_policy_violations_total` | Counter | — | Filesystem policy violations. |
 | `aegis_volumes_active` | Gauge | `storage_class` | Number of active volumes (`ephemeral`, `persistent`). |
+| `aegis_volume_leases_held` | Gauge | — | Volumes whose lease this host holds, so their writes may be written back. Set after each lease pass, every 10 seconds and whenever a mount of a volume starts or ends on this host. |
 
 ---
 
@@ -114,8 +115,9 @@ All metric names are prefixed with `aegis_`.
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `aegis_http_requests_total` | Counter | `method`, `path_template`, `status_code` | Total HTTP requests handled. |
-| `aegis_http_request_duration_seconds` | Histogram | `method`, `path_template` | HTTP request latency. |
-| `aegis_http_requests_in_flight` | Gauge | — | Number of HTTP requests currently being processed. |
+| `aegis_http_request_duration_seconds` | Histogram | `method`, `path_template`, `status_code` | HTTP request latency, until the response head is ready. A streamed body (SSE) is not counted. |
+
+`path_template` is the matched route template, such as `/v1/executions/{execution_id}`, never the request's path. Every request that matches no route shares the one value `unmatched`. `method` is the method's name for `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `CONNECT`, `OPTIONS`, `TRACE` and `PATCH`, and `OTHER` for any other method.
 
 ---
 

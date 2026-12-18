@@ -68,6 +68,17 @@ For Cloudflare, each of those calls is `cloudflare.execute`. For a `tools` kind,
 
 The result of a plan or an apply counts `changed` and `failed`, and lists each resource as `ok`, `changed`, or `failed` with a short diff. `failed` above zero fails the action, so the workflow takes `on_failure`.
 
+## From the CLI
+
+`aegis provider-state list`, `get`, `plan` and `apply` call the tools `aegis.provider_state.list`, `get`, `plan` and `apply` directly over a SEAL session, not the `provider-apply` workflow, so an apply from the CLI has no VERIFY step. Run `plan` again afterwards to see that nothing is left to change. An apply needs the workspace named for that command:
+
+```bash
+aegis provider-state plan api-dns
+aegis --workspace personal provider-state apply api-dns
+```
+
+A gated apply waits for your answer in Zaru, under Approvals, then prints each resource's status and diff. The command exits non-zero if any resource failed. See [CLI Reference](/docs/reference/cli#aegis-host-state-and-aegis-provider-state).
+
 ## What can start it
 
 The same sources that start any workflow: a person in Zaru, an MCP call, another workflow, a schedule, or a signed webhook. See [Configuring Webhooks](/docs/deployment/configuring-webhooks). The run acts as the person who started it, or as the person who registered the webhook source, and the approval step waits for them.
