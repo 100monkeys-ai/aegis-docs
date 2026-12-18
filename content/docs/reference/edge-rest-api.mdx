@@ -504,6 +504,35 @@ Lists the ring's moves, oldest first. Each has `ring_id`, `ring`, `member`, `fro
 
 ---
 
+## Sealed calls
+
+Each action route below also takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, in place of the route's own body. The envelope's payload is a `tools/call` of the route's tool, and its arguments carry the path's id. The call then runs as the tool does over `POST /v1/seal/invoke`: the envelope's attestation, then the policy of the profile its session is tied to, then an approval card or always-allow. So the route's action is in the profile's per-tool picker under the tool's name.
+
+| Route | Tool | Argument the path fixes |
+| --- | --- | --- |
+| `POST /v1/edge/enrollment-tokens` | `aegis.edge.enrollment.issue` | — |
+| `PATCH /v1/edge/hosts/:id` | `aegis.edge.host.update` | `node_id` |
+| `DELETE /v1/edge/hosts/:id` | `aegis.edge.host.revoke` | `node_id` |
+| `POST /v1/edge/groups` | `aegis.edge.group.create` | — |
+| `PATCH /v1/edge/groups/:id` | `aegis.edge.group.update` | `group_id` |
+| `DELETE /v1/edge/groups/:id` | `aegis.edge.group.delete` | `group_id` |
+| `DELETE /v1/edge/rings/:id` | `aegis.edge.ring.delete` | `ring_id` |
+| `POST /v1/edge/spokes` | `aegis.edge.spoke.register` | — |
+| `DELETE /v1/edge/spokes/:id` | `aegis.edge.spoke.delete` | `spoke_id` |
+| `POST /v1/edge/spokes/:id/bootstrap` | `aegis.edge.spoke.bootstrap` | `spoke_id` |
+| `POST /v1/edge/daemon-releases` | `aegis.edge.daemon.release` | — |
+| `POST /v1/edge/rings` | `aegis.edge.ring.declare` | — |
+| `POST /v1/edge/fleet/invoke` | `aegis.edge.fleet.invoke` | — |
+| `POST /v1/edge/fleet/:fleet_command_id/cancel` | `aegis.edge.fleet.cancel` | `fleet_command_id` |
+
+The host-state, provider-state and provider-registration routes take envelopes the same way; see [Configuration API](/docs/reference/configuration-api#sealed-calls).
+
+A sealed call answers `200` with the tool's result, or `202` with `status: "approval_pending"` and the card's id when it waits on an approval. A refusal has the shape of `POST /v1/seal/invoke`'s. An envelope that calls another tool, or whose argument does not match the path, is refused with `400 route_mismatch` before anything runs. A sealed fleet invoke answers with the tool's JSON result, not a stream.
+
+On these routes the envelope is the credential: a request whose body is an envelope needs no `Authorization` header, because the envelope's attestation identifies the caller. For now a plain body with a bearer token still takes the route's own path.
+
+---
+
 ## Authentication and authorization
 
 | Operation               | Required scope            |
