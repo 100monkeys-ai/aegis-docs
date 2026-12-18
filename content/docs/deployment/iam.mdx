@@ -177,6 +177,33 @@ This is distinct from consumer identity resolution. Consumer users authenticate 
 
 ---
 
+## Service Account Identity → SecurityContext Mapping
+
+A service account of the `aegis-system` realm, such as the Temporal worker's or an SDK client's, resolves to `IdentityKind::ServiceAccount` and is given the `aegis-system-agent-runtime` SecurityContext, never `aegis-system-operator`. A start that names its own context, or an agent whose manifest declares one, runs in that context instead.
+
+The orchestrator also starts executions as two services of its own, which need no client in Keycloak:
+
+| Service                | Starts                                                                           | SecurityContext              |
+| ---------------------- | -------------------------------------------------------------------------------- | ---------------------------- |
+| `aegis-judge`          | A validation judge that runs as a top-level execution                            | `aegis-system-agent-runtime` |
+| `aegis-output-handler` | An output handler agent of a state with no agent execution of its own            | `aegis-system-agent-runtime` |
+
+An agent whose manifest declares a context runs in the manifest's context.
+
+## Who an Execution Acts As
+
+Every execution starts for an identity, and acts for the person behind it, if there is one:
+
+- **`POST /v1/agents/{id}/execute`** runs in the caller's SecurityContext. A request with no identity is answered `401 Unauthorized`.
+- **`POST /v1/workflows/temporal/execute`** and **`POST /v1/workflows/{name}/run`** start the workflow in the caller's SecurityContext. A `security_context_name` in the request body is ignored. A request with no identity is answered `401 Unauthorized`.
+- **A workflow's agent states** are started by the Temporal worker's service account, naming the workflow execution. Each acts for the person who started the workflow, and is recorded with that person's subject. A manifest that names an `aegis-tenant-*` context runs only in a workflow a tenant user started. A step of any other workflow is refused.
+- **A judge** whose parent execution is stored runs as that execution's child. A judge a workflow state asks for, whose parent is the workflow execution, runs as `aegis-judge` in that workflow execution, and acts for the person who started the workflow. A judge that `aegis.workflow.create` asks for runs as that tool's caller.
+- **An output handler agent** of a state with no agent execution, a ParallelAgents or ContainerRun state, runs as `aegis-output-handler` in the workflow execution, and acts for the person who started the workflow.
+- **A registered webhook delivery** starts its workflow as the source's owner, with its agent states in `aegis-system-agent-runtime`, as a schedule's are.
+- **An execution forwarded to another cluster node** names the caller it was started for. A forward with no caller is refused.
+
+---
+
 ## Google Sign-in on the zaru-consumer Realm
 
 On the Podman deployment, `scripts/bootstrap-keycloak.sh` gives the `zaru-consumer` realm the identity provider `google`, Keycloak's built-in Google provider, so a person can sign in to Zaru with Google beside the password. It takes the Google client from `GOOGLE_LOGIN_OAUTH_CLIENT_ID` and `GOOGLE_LOGIN_OAUTH_CLIENT_SECRET` in `.env` when both are set, and otherwise from `GOOGLE_MAIL_OAUTH_CLIENT_ID` and `GOOGLE_MAIL_OAUTH_CLIENT_SECRET`, the mail connection's client, and prints which pair it used by the keys' names, never their values:
