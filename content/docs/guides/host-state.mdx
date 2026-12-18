@@ -99,7 +99,7 @@ A state that names a secret the store cannot read is refused. It is not applied 
 
 ## Plan
 
-`POST /v1/host-states/api-host/plan`, or `aegis.host_state.plan` with `name` `api-host`. You need a bearer token. Check mode reports what each target edge would change and changes nothing. A plan runs at once: it does not wait for approval.
+`POST /v1/host-states/api-host/plan` with a SEAL envelope calling `aegis.host_state.plan`, or that tool, with `name` `api-host`. A bearer token alone is refused `401` `seal_envelope_required`. Check mode reports what each target edge would change and changes nothing. A plan runs at once: it does not wait for approval.
 
 The answer names the state, the version that was planned, `check: true`, the fleet run id, each host's report, hosts that were skipped, and counts of `changed_hosts` and `failed_hosts`. A target that matches no connected edge is refused before a run starts.
 
@@ -107,7 +107,7 @@ Read the diffs before you apply. A second plan after a successful apply reports 
 
 ## Apply
 
-`POST /v1/host-states/api-host/apply`, or `aegis.host_state.apply` with the same `name`. The body of the route is empty. The registered state is what gets applied.
+`POST /v1/host-states/api-host/apply` with a SEAL envelope calling `aegis.host_state.apply`, or that tool, with the same `name`. The registered state is what gets applied.
 
 An apply goes to one edge at a time and stops at the first edge that fails. On each host, resources run in order. The first failed resource stops that host unless the manifest sets `continue_on_failure: true`. A `command` without `creates`, `unless`, or `onlyif` is refused so it cannot run on every apply.
 
@@ -129,19 +129,7 @@ Each host in the answer has:
 
 The answer also carries an `apply_id`.
 
-To retry an apply safely, send the same `Idempotency-Key` header with it:
-
-```bash
-curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: deploy-2026-12-11" \
-  https://api.example.com/v1/host-states/api-host/apply
-```
-
-A retry with the same key and the same version is the same apply, so it answers with the same `apply_id`:
-
-- hosts that already applied are not run again;
-- hosts that failed or were not reached are run.
-
-Without the header, every call is a new apply. A second apply of the same version still changes nothing on a host that already matches.
+Every apply is a new apply with its own `apply_id`. A second apply of the same version still changes nothing on a host that already matches.
 
 ## Failure
 

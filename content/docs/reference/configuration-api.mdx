@@ -7,7 +7,7 @@ description: HTTP reference for host states, host-state secrets, provider states
 
 These routes register and read configuration, and they plan or apply a host state. Provider states are planned and applied by the `provider-apply` workflow, not by a `/plan` or `/apply` route. The model is [Host state](/docs/concepts/host-state) and [Provider state](/docs/concepts/provider-state). The guides are [Managing host state](/docs/guides/host-state), [Delivering host state](/docs/guides/host-state-workflows), and [Managing provider state](/docs/guides/provider-state).
 
-This page assumes a user bearer token in `Authorization: Bearer <token>`, and the caller's tenant the same way as the [Edge REST API](/docs/reference/edge-rest-api). In Zaru, the tenant is the workspace you have open. Responses are JSON unless a route answers with an empty body.
+The read routes and the host-state secret routes take a user bearer token in `Authorization: Bearer <token>`, and the caller's tenant the same way as the [Edge REST API](/docs/reference/edge-rest-api). Every action route takes a SEAL envelope instead; see [Sealed calls](#sealed-calls). In Zaru, the tenant is the workspace you have open. Responses are JSON unless a route answers with an empty body.
 
 A refusal has this body:
 
@@ -18,7 +18,7 @@ A refusal has this body:
 | HTTP | `code` | When |
 | --- | --- | --- |
 | 400 | `bad_request` | The manifest, the path, or the secret body is not valid, or a plan or apply has no connected edge. |
-| 401 | `unauthorized` | A host-state plan or apply was called without a bearer token. |
+| 401 | `seal_envelope_required` | An action route was called without a SEAL envelope, a bearer token alone included. This refusal's body is `{ "error": "seal_envelope_required", "message": "…" }`. |
 | 403 | `forbidden` | A workspace tried to remove a platform provider. |
 | 404 | `not_found` | No active state of that name, no secret at that path, or no provider of that name. |
 | 409 | `conflict` | A provider took a platform provider's name, or a provider that active states name was removed. |
@@ -26,7 +26,7 @@ A refusal has this body:
 
 ## Sealed calls
 
-Each action route below also takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, as the [Edge REST API's sealed calls](/docs/reference/edge-rest-api#sealed-calls) do: the call runs through the tool's attestation, profile policy and approval, and answers `200` with the tool's result or `202` while it waits on a card.
+Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, and nothing else, as the [Edge REST API's sealed calls](/docs/reference/edge-rest-api#sealed-calls) do: the call runs through the tool's attestation, profile policy and approval, and answers `200` with the tool's result or `202` while it waits on a card.
 
 | Route | Tool | Argument the path fixes |
 | --- | --- | --- |
@@ -44,7 +44,7 @@ Each action route below also takes a [SEAL envelope](/docs/gateway/seal-protocol
 | `PUT /v1/provider-registrations/{name}` | `aegis.provider_state.provider.put` | `registration.name` |
 | `DELETE /v1/provider-registrations/{name}` | `aegis.provider_state.provider.delete` | `name` |
 
-The envelope is the credential: a sealed request needs no `Authorization` header. For now a plain body with a bearer token still takes the route's own path.
+The envelope is the credential: a sealed request needs no `Authorization` header. A request without an envelope, a bearer token alone included, is refused `401` with `seal_envelope_required` before anything runs. The bodies described below are the arguments of the route's tool, carried in the envelope's `tools/call`.
 
 ## Host states
 
@@ -102,7 +102,7 @@ Archives the active version. The answer is empty, `204`. A later get or plan ans
 
 ### `POST /v1/host-states/{name}/apply`
 
-Both routes take no body. Both require a bearer token. Plan is check mode: it reports the diff and changes nothing. Apply converges the edges. Both run as soon as you call them. Zaru asks you to confirm an apply before it sends one, and a workflow's `host_state_apply` waits for the run's person.
+Both take a SEAL envelope whose arguments are `name`. Plan is check mode: it reports the diff and changes nothing. Apply converges the edges. Both run as soon as you call them. Zaru asks you to confirm an apply before it sends one, and a workflow's `host_state_apply` waits for the run's person.
 
 The answer:
 

@@ -13,15 +13,15 @@ A provider is a [registration](/docs/concepts/provider-state#providers). Cloudfl
 
 ## Register a provider
 
-Skip this for Cloudflare. For any other provider, first add its MCP server to your Vault ([Your own MCP server](/docs/zaru/mcp-servers)). Then register the provider, mapping each kind onto the server's tools:
+Skip this for Cloudflare. For any other provider, first add its MCP server to your Vault ([Your own MCP server](/docs/zaru/mcp-servers)). Then register the provider with `aegis.provider_state.provider.put`, mapping each kind onto the server's tools. Its `registration` argument is:
 
-```bash
-curl -X POST "$AEGIS/v1/provider-registrations" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"name": "gh-labels", "server": "labels-3f2a91c0",
-       "kinds": [{"kind": "label", "mode": "tools", "identity": ["repo", "name"],
-                  "read": "get_label", "create": "create_label", "update": "update_label"}]}'
+```json
+{"name": "gh-labels", "server": "labels-3f2a91c0",
+ "kinds": [{"kind": "label", "mode": "tools", "identity": ["repo", "name"],
+            "read": "get_label", "create": "create_label", "update": "update_label"}]}
 ```
+
+Over REST, `POST /v1/provider-registrations` takes a SEAL envelope calling that tool; a bearer token alone is refused `401` `seal_envelope_required`.
 
 A state then names it as `spec.provider: gh-labels` and lists `kind: label` resources. Each resource carries the identity fields and the fields to set, for example `{ id: bug, kind: label, repo: acme/api, name: bug, color: d73a4a }`. A kind with no `delete` tool cannot take `state: absent`. A kind with no `update` tool fails any object whose declared fields differ.
 

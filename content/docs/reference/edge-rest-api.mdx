@@ -11,7 +11,8 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 This page assumes:
 
-- You have a user JWT (issued by Keycloak via Zaru) in the `Authorization: Bearer <token>` header.
+- You have a user JWT (issued by Keycloak via Zaru) in the `Authorization: Bearer <token>` header for the read routes.
+- Every action route (the routes listed under [Sealed calls](#sealed-calls)) takes a SEAL envelope as its body. The request bodies shown on this page are the arguments of the route's tool, carried in the envelope's `tools/call`. A bearer token without an envelope is refused `401` with `seal_envelope_required`.
 - Your tenant is resolved via the standard mechanism (`X-Tenant-Id` header for service accounts, JWT claims for users).
 - All responses are JSON unless noted.
 
@@ -57,7 +58,7 @@ Issue a new enrollment token bound to the caller's `effective_tenant`.
 | Code | Meaning                                                             |
 | ---- | ------------------------------------------------------------------- |
 | 400  | Invalid `ttl_seconds` (>900) or unknown `team_tenant_id`.           |
-| 401  | Missing or invalid auth.                                            |
+| 401  | Missing or invalid auth, or no SEAL envelope (`seal_envelope_required`). |
 | 403  | Caller lacks `aegis.edge.enroll` scope or admin rights on the team. |
 
 ---
@@ -289,9 +290,9 @@ The `target` field is a tagged-union over `Node`, `Group`, `Selector`, `All`:
 
 ### `POST /v1/edge/fleet/invoke`
 
-Dispatch a tool against a target with a fleet dispatch policy. **Server-streamed** — the response is `text/event-stream` with one event per `CommandProgress` chunk and a terminal `FleetExecutionResult`.
+Dispatch a tool against a target with a fleet dispatch policy. The route takes a SEAL envelope calling `aegis.edge.fleet.invoke` and answers with the tool's JSON result once the run ends; see [`aegis.edge.fleet.invoke`](/docs/reference/mcp-tool-reference) for its fields. The events below are the run's progress as the fleet run reports it.
 
-**Request body:**
+**Tool arguments:**
 
 ```json
 {
@@ -308,7 +309,7 @@ Dispatch a tool against a target with a fleet dispatch policy. **Server-streamed
 }
 ```
 
-**Response (server-streamed events):**
+**Run progress events:**
 
 ```text
 event: command_progress
@@ -331,7 +332,7 @@ data: {
 }
 ```
 
-**Errors (returned as `event: error`):**
+**Run errors:**
 
 | Reason                   | Meaning                                                                               |
 | ------------------------ | ------------------------------------------------------------------------------------- |
@@ -444,7 +445,7 @@ Removes a spoke. Answers `204 No Content`.
 
 ### `POST /v1/edge/spokes/:id/bootstrap`
 
-The spoke's hub installs a daemon there and enrolls it in your tenant. Requires a bearer token.
+The spoke's hub installs a daemon there and enrolls it in your tenant. Takes a SEAL envelope calling `aegis.edge.spoke.bootstrap`; the enrollment token is issued on the envelope's attestation.
 
 ```json
 { "release": { "url": "https://…", "sha256": "<64 hex digits>" }, "ssh_hub": false }
@@ -457,7 +458,7 @@ The spoke's hub installs a daemon there and enrolls it in your tenant. Requires 
 
 ### `POST /v1/edge/daemon-releases`
 
-Installs a release as the edge daemon of every host the target names. Each host is handled by a hub that is not itself (for a hub ring member, the hub that reaches it now), one host at a time, stopping at the first failure. Requires a bearer token.
+Installs a release as the edge daemon of every host the target names. Each host is handled by a hub that is not itself (for a hub ring member, the hub that reaches it now), one host at a time, stopping at the first failure. Takes a SEAL envelope calling `aegis.edge.daemon.release`.
 
 ```json
 { "target": { "Node": "<id>" }, "release": { "url": "https://…", "sha256": "<64 hex digits>" } }
@@ -506,7 +507,7 @@ Lists the ring's moves, oldest first. Each has `ring_id`, `ring`, `member`, `fro
 
 ## Sealed calls
 
-Each action route below also takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, in place of the route's own body. The envelope's payload is a `tools/call` of the route's tool, and its arguments carry the path's id. The call then runs as the tool does over `POST /v1/seal/invoke`: the envelope's attestation, then the policy of the profile its session is tied to, then an approval card or always-allow. So the route's action is in the profile's per-tool picker under the tool's name.
+Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, and nothing else. The envelope's payload is a `tools/call` of the route's tool, and its arguments carry the path's id. The call then runs as the tool does over `POST /v1/seal/invoke`: the envelope's attestation, then the policy of the profile its session is tied to, then an approval card or always-allow. So the route's action is in the profile's per-tool picker under the tool's name.
 
 | Route | Tool | Argument the path fixes |
 | --- | --- | --- |
@@ -529,7 +530,13 @@ The host-state, provider-state and provider-registration routes take envelopes t
 
 A sealed call answers `200` with the tool's result, or `202` with `status: "approval_pending"` and the card's id when it waits on an approval. A refusal has the shape of `POST /v1/seal/invoke`'s. An envelope that calls another tool, or whose argument does not match the path, is refused with `400 route_mismatch` before anything runs. A sealed fleet invoke answers with the tool's JSON result, not a stream.
 
-On these routes the envelope is the credential: a request whose body is an envelope needs no `Authorization` header, because the envelope's attestation identifies the caller. For now a plain body with a bearer token still takes the route's own path.
+On these routes the envelope is the credential: a request whose body is an envelope needs no `Authorization` header, because the envelope's attestation identifies the caller. A request without an envelope, a bearer token alone included, is refused before anything runs:
+
+```json
+{ "error": "seal_envelope_required", "message": "this route takes a SEAL envelope calling aegis.edge.host.update" }
+```
+
+with status `401`. The read routes on this page (`GET`) and `POST /v1/edge/fleet/preview`, which acts on nothing, keep the bearer token.
 
 ---
 
