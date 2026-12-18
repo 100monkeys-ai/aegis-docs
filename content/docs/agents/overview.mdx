@@ -189,7 +189,7 @@ On nodes with the discovery service configured, deployed agents are automaticall
 Two separate concerns govern how an agent runs:
 
 1. **The container image** — defined entirely by the agent manifest (`spec.runtime`). Each agent declares its own image, independently of other agents on the same node.
-2. **The isolation technology** — determined by node configuration (`aegis-config.yaml`). Every agent runs in a container, on Docker or Podman.
+2. **The isolation technology** — determined by node configuration (`aegis-config.yaml`). Every agent runs in a container, on Docker or Podman. Firecracker microVMs are the planned hardened runtime, not yet available.
 
 ### Container Image: Manifest-Driven
 
@@ -209,10 +209,11 @@ Agents run in containers through the Docker API, which both Docker and Podman se
 | Isolation | Use Case | Requirement |
 |---|---|---|
 | `docker` | Development, staging, and production | Docker or Podman runtime accessible via `container_socket_path` |
+| `firecracker` | Planned hardened runtime; not yet available | Bare-metal or KVM-passthrough host, Linux kernel 5.10+ |
 
-A manifest's `isolation` is `inherit` (the default) or `docker`; both run the agent in a container. `firecracker` and `process` are refused when the run starts. The `docker` isolation type works with both Docker and Podman. The orchestrator auto-detects the container engine from the configured socket. Podman rootless mode provides additional security by eliminating the privileged daemon.
+A manifest's `isolation` is `inherit` (the default) or `docker`; both run the agent in a container. `firecracker` (planned) and `process` are refused when the run starts. The `docker` isolation type works with both Docker and Podman. The orchestrator auto-detects the container engine from the configured socket. Podman rootless mode provides additional security by eliminating the privileged daemon.
 
-See [Docker Deployment](/docs/deployment/docker) and [Podman Deployment](/docs/deployment/podman) for deployment details.
+See [Docker Deployment](/docs/deployment/docker) and [Podman Deployment](/docs/deployment/podman) for deployment details, and [Firecracker Runtime](/docs/deployment/firecracker) for the planned design.
 
 ---
 

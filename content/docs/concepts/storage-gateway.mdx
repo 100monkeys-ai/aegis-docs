@@ -7,7 +7,7 @@ description: How agents see a normal POSIX filesystem while the orchestrator tra
 
 Inside an agent container, files just work. The agent reads, writes, lists, and seeks against ordinary paths — the same POSIX operations any program expects. There is no special SDK, no signed-URL dance, no object-store API to learn. Code that runs locally on a developer's laptop runs unchanged inside an AEGIS execution.
 
-Underneath that ordinary filesystem, the **Storage Gateway** is doing real work. Every read and write passes through a transport-agnostic security layer that validates the file handle, checks that the execution actually owns the volume it is touching, canonicalizes the path to block traversal attacks, squashes UID/GID so kernel permissions cannot leak across tenants, and emits an audit event. The transport mechanism varies by runtime — NFS for Docker, a host-side FUSE daemon for rootless Podman — but the authorization logic is written once and reused. The agent sees one thing; the platform enforces another.
+Underneath that ordinary filesystem, the **Storage Gateway** is doing real work. Every read and write passes through a transport-agnostic security layer that validates the file handle, checks that the execution actually owns the volume it is touching, canonicalizes the path to block traversal attacks, squashes UID/GID so kernel permissions cannot leak across tenants, and emits an audit event. The transport mechanism varies by runtime — NFS for Docker, a host-side FUSE daemon for rootless Podman, and, planned, virtio-fs for Firecracker microVMs — but the authorization logic is written once and reused. The agent sees one thing; the platform enforces another.
 
 ---
 

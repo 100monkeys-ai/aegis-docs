@@ -5,7 +5,7 @@ description: Runtime-agnostic in-container command execution via bootstrap.py.
 
 # Aegis Dispatch Protocol
 
-The **Aegis Dispatch Protocol** is a bidirectional communication channel between the AEGIS orchestrator and `bootstrap.py` running inside an agent container. It enables the orchestrator to trigger in-container process execution (like `cargo build` or `npm install`) while remaining completely agnostic of the underlying container runtime (Docker, Firecracker, or bare metal).
+The **Aegis Dispatch Protocol** is a bidirectional communication channel between the AEGIS orchestrator and `bootstrap.py` running inside an agent container. It enables the orchestrator to trigger in-container process execution (like `cargo build` or `npm install`) while remaining completely agnostic of the underlying container runtime (Docker or Podman, and the planned Firecracker runtime).
 
 ---
 
@@ -145,3 +145,5 @@ The orchestrator scrubs sensitive environment variables (like `AEGIS_TOKEN`, `OP
 ## Runtime Agnostic Execution
 
 The protocol uses standard HTTP, and `bootstrap.py` uses standard Python `subprocess`, so the orchestration logic is the same on Docker and on Podman. `bootstrap.py` reaches the orchestrator at the URL it is given, and an agent behaves the same on a local Docker node as on a Podman production node.
+
+Firecracker, the planned hardened isolation runtime (not yet available), keeps the same protocol: in a microVM, `bootstrap.py` is to reach the orchestrator over a `vsock-to-HTTP` bridge.
