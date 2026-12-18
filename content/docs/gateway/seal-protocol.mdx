@@ -103,10 +103,10 @@ older protocol drafts used ISO-8601; the canonical implementation uses
 
 ### Canonical Message Construction
 
-The signature is **not** computed over the raw JSON bytes of the envelope (which would vary with key ordering, whitespace, and serializer quirks). It is computed over a deterministic canonical form:
+The signature is **not** computed over the raw JSON bytes of the envelope (which would vary with key ordering, whitespace, and serializer quirks). It is computed over a deterministic canonical form: the JSON Canonicalization Scheme (JCS, [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)) serialization of a three-key object.
 
 ```text
-canonical_message = UTF8(JSON_sorted_keys_no_whitespace({
+canonical_message = UTF8(JCS({
     "payload":        <payload object>,
     "security_token": "<JWT string>",
     "timestamp":      <unix_integer>
@@ -116,12 +116,18 @@ canonical_message = UTF8(JSON_sorted_keys_no_whitespace({
 Construction rules — strict, byte-exact:
 
 1. The signed object contains exactly three keys: `payload`, `security_token`, `timestamp`.
-2. Keys are sorted alphabetically at **all nesting levels** of `payload`.
-3. No whitespace anywhere — no spaces, no newlines, no indentation.
-4. `timestamp` is the Unix integer, not the ISO-8601 string.
-5. UTF-8 encoding throughout.
+2. Names are sorted by their UTF-16 code units at **all nesting levels** of `payload`. Integer-like names sort as strings: `"10"` comes before `"2"`.
+3. Numbers are written as ECMAScript writes them: `1.0` is written `1`, `1e-7` stays `1e-7`, `1E30` is written `1e+30`.
+4. Strings escape only `"`, `\\` and the control characters: `\b`, `\t`, `\n`, `\f`, `\r`, and `\u00xx` in lowercase hex for the rest. Everything else is written as UTF-8, `/` included.
+5. No whitespace anywhere — no spaces, no newlines, no indentation.
+6. `timestamp` is the Unix integer, not the ISO-8601 string.
+7. UTF-8 encoding throughout.
 
-Any divergence — extra whitespace, alternate key ordering, decimal timestamps, BOM markers — produces a different byte sequence and a different signature. The gateway will reject the envelope.
+The payload must be I-JSON ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)). A number that is not finite, or whose magnitude is above 2^53 − 1, is refused when it is signed and when it is verified, with a validation error. Send larger integers as strings.
+
+Use a JCS library rather than a JSON serializer with sorted keys: sorted-keys serializers differ from JCS on numbers (Python writes `1.0` and `1e-07`) and on the order of names outside the Basic Multilingual Plane. The shared test vectors in the SEAL protocol repository's `test-vectors/canonical-json.json` cover every rule above, with signed envelopes to check against.
+
+Any divergence — extra whitespace, alternate key ordering, a number written differently, decimal timestamps, BOM markers — produces a different byte sequence and a different signature. The gateway will reject the envelope.
 
 ---
 
@@ -376,7 +382,7 @@ The corresponding canonical message (the bytes that `signature` is computed over
 {"payload":{"id":"req-a1b2c3d4","jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"url":"https://api.github.com/repos/100monkeys-ai/aegis"},"name":"web.fetch"}},"security_token":"eyJhbGciOi...","timestamp":1740000000}
 ```
 
-Note: keys are alphabetized at every nesting level (`arguments` before `name`, `id` before `jsonrpc` before `method` before `params`, and the outer object orders `payload` before `security_token` before `timestamp`).
+Note: names are sorted at every nesting level (`arguments` before `name`, `id` before `jsonrpc` before `method` before `params`, and the outer object orders `payload` before `security_token` before `timestamp`).
 
 ---
 
@@ -393,9 +399,9 @@ The setup assumes you have already obtained:
 
 ```python
 import base64
-import json
 import time
 import requests
+import rfc8785  # JCS (RFC 8785): pip install rfc8785
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 GATEWAY = "https://gateway.example.com"
@@ -420,19 +426,14 @@ payload = {
 
 timestamp = int(time.time())
 
-# 4. Build the canonical message. sort_keys + separators=(',', ':') gives
-#    the byte-exact form the gateway will reconstruct.
+# 4. Build the canonical message: the JCS serialization the gateway will
+#    reconstruct. rfc8785.dumps refuses a number outside I-JSON.
 canonical_obj = {
     "payload":        payload,
     "security_token": security_token,
     "timestamp":      timestamp,
 }
-canonical_bytes = json.dumps(
-    canonical_obj,
-    sort_keys=True,
-    separators=(",", ":"),
-    ensure_ascii=False,
-).encode("utf-8")
+canonical_bytes = rfc8785.dumps(canonical_obj)
 
 # 5. Sign it.
 signature_bytes = private_key.sign(canonical_bytes)
@@ -473,70 +474,20 @@ import (
     "encoding/json"
     "fmt"
     "net/http"
-    "sort"
     "time"
+
+    "github.com/gowebpki/jcs" // JCS (RFC 8785)
 )
 
 const gateway = "https://gateway.example.com"
 
-// canonicalJSON serializes v with alphabetical key ordering at every level
-// and no whitespace. encoding/json doesn't sort by default, so we walk the
-// value ourselves.
+// canonicalJSON is the JCS (RFC 8785) serialization of v.
 func canonicalJSON(v interface{}) ([]byte, error) {
     raw, err := json.Marshal(v)
     if err != nil {
         return nil, err
     }
-    var generic interface{}
-    if err := json.Unmarshal(raw, &generic); err != nil {
-        return nil, err
-    }
-    return marshalSorted(generic)
-}
-
-func marshalSorted(v interface{}) ([]byte, error) {
-    switch t := v.(type) {
-    case map[string]interface{}:
-        keys := make([]string, 0, len(t))
-        for k := range t {
-            keys = append(keys, k)
-        }
-        sort.Strings(keys)
-        var buf bytes.Buffer
-        buf.WriteByte('{')
-        for i, k := range keys {
-            if i > 0 {
-                buf.WriteByte(',')
-            }
-            kb, _ := json.Marshal(k)
-            buf.Write(kb)
-            buf.WriteByte(':')
-            vb, err := marshalSorted(t[k])
-            if err != nil {
-                return nil, err
-            }
-            buf.Write(vb)
-        }
-        buf.WriteByte('}')
-        return buf.Bytes(), nil
-    case []interface{}:
-        var buf bytes.Buffer
-        buf.WriteByte('[')
-        for i, e := range t {
-            if i > 0 {
-                buf.WriteByte(',')
-            }
-            eb, err := marshalSorted(e)
-            if err != nil {
-                return nil, err
-            }
-            buf.Write(eb)
-        }
-        buf.WriteByte(']')
-        return buf.Bytes(), nil
-    default:
-        return json.Marshal(t)
-    }
+    return jcs.Transform(raw)
 }
 
 func main() {
@@ -586,7 +537,7 @@ func main() {
 }
 ```
 
-The same algorithm works in any language: build the three-key canonical object, serialize with sorted keys and no whitespace, sign with the session's Ed25519 private key, base64-encode the signature, and send the envelope.
+The same algorithm works in any language: build the three-key canonical object, serialize it with JCS (RFC 8785), refusing a payload outside I-JSON, sign with the session's Ed25519 private key, base64-encode the signature, and send the envelope.
 
 ---
 
