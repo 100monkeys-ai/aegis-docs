@@ -74,6 +74,10 @@ spec:
     # gRPC listener. ToolWorkflowService and GatewayInvocationService.
     grpc_bind_addr: "0.0.0.0:50055"
 
+    # The largest body the SEAL routes read, in bytes (default 8 MiB).
+    # A larger one is refused 413 before it is read whole.
+    seal_body_limit_bytes: 8388608
+
   # --------------------------------------------------------------------
   # database — single connection string. SQLite or Postgres.
   # --------------------------------------------------------------------
@@ -191,6 +195,7 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_CONFIG_PATH` | unset | Always preferred | Path to the YAML manifest. Highest-precedence file discovery rule. |
 | `SEAL_GATEWAY_BIND` | `0.0.0.0:8089` | Always optional | `spec.network.bind_addr` |
 | `SEAL_GATEWAY_GRPC_BIND` | `0.0.0.0:50055` | Always optional | `spec.network.grpc_bind_addr` |
+| `SEAL_GATEWAY_SEAL_BODY_LIMIT_BYTES` | `8388608` (8 MiB) | Always optional | `spec.network.seal_body_limit_bytes`. The largest body `/v1/invoke` and `/v1/seal/invoke` read; a larger one is refused `413` before it is read whole. |
 | `SEAL_GATEWAY_DB` | `sqlite://gateway.db` | Production | `spec.database.url`. Set to a `postgres://` DSN for production. |
 | `SEAL_GATEWAY_OPERATOR_JWKS_URI` | empty | `auth.disabled: false` | `spec.auth.operator_jwks_uri` |
 | `SEAL_GATEWAY_JWKS_CACHE_TTL_SECS` | `300` | Always optional | `spec.auth.jwks_cache_ttl_secs` |
@@ -199,7 +204,7 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_SEAL_JWT_PUBLIC_KEY_PEM` | empty | `auth.disabled: false` | `spec.auth.seal_jwt_public_key_pem`. The Ed25519 public key that signs SEAL envelopes. |
 | `SEAL_GATEWAY_SEAL_JWT_ISSUER` | `aegis-orchestrator` | Always optional | `spec.auth.seal_jwt_issuer` |
 | `SEAL_GATEWAY_SEAL_JWT_AUDIENCE` | `aegis-agents` | Always optional | `spec.auth.seal_jwt_audience` |
-| `SEAL_GATEWAY_AUTH_DISABLED` | `false` | Never (dev only) | `spec.auth.disabled`. Set to `true` to bypass all SEAL/JWT verification. |
+| `SEAL_GATEWAY_AUTH_DISABLED` | `false` | Never (dev only) | `spec.auth.disabled`. Set to `true` to let operator routes answer without a token. Only a gateway built with the cargo feature `dev-auth-disabled` starts this way; any other build refuses to start. |
 | `SEAL_GATEWAY_OPENBAO_ADDR` | unset | `SystemJit` / `StaticRef` paths | `spec.credentials.openbao_addr` |
 | `SEAL_GATEWAY_OPENBAO_TOKEN` | unset | OpenBao addr is set | `spec.credentials.openbao_token` |
 | `SEAL_GATEWAY_OPENBAO_KV_MOUNT` | `secret` | Always optional | `spec.credentials.openbao_kv_mount` |
@@ -268,7 +273,9 @@ SEAL_GATEWAY_GRPC_BIND=127.0.0.1:50055
 ### Development — auth disabled, SQLite
 
 The shortest path to a running gateway. Drop this in
-`./seal-gateway-config.yaml` and run the binary:
+`./seal-gateway-config.yaml` and run a development build, compiled with the
+cargo feature `dev-auth-disabled` (a published image refuses this
+configuration):
 
 ```yaml
 apiVersion: seal.100monkeys.ai/v1
@@ -302,11 +309,11 @@ spec:
 ```
 
 ```bash
-RUST_LOG=info,aegis_seal_gateway=debug ./aegis-seal-gateway
+RUST_LOG=info,aegis_seal_gateway=debug cargo run --features dev-auth-disabled
 ```
 
 <Callout type="warn">
-<code>auth.disabled: true</code> bypasses every cryptographic check. Use it
+<code>auth.disabled: true</code> lets anyone call every operator route. Use it
 on a workstation behind localhost only. Never expose an auth-disabled
 gateway on a routable interface.
 </Callout>

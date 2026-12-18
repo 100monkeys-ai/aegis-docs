@@ -204,13 +204,15 @@ Revocation is synchronous. The next envelope referencing the deleted session fai
 
 ## Disabling auth for development
 
-For local development against an in-memory gateway, set:
+For local development against an in-memory gateway, build the gateway with the cargo feature `dev-auth-disabled` and set:
 
 ```bash
-SEAL_GATEWAY_AUTH_DISABLED=true
+SEAL_GATEWAY_AUTH_DISABLED=true cargo run --features dev-auth-disabled
 ```
 
-This bypass disables **both** authentication surfaces simultaneously. Operator endpoints accept any (or no) `Authorization` header, and invocation endpoints accept envelopes without verifying the JWT or the Ed25519 signature.
+Operator endpoints, over HTTP and gRPC, then accept any `Authorization` header, or none, as an anonymous caller with no tenant. SEAL invocation endpoints still verify every envelope.
+
+A gateway built without that feature, as every published image is, refuses to start with `SEAL_GATEWAY_AUTH_DISABLED=true` or `spec.auth.disabled: true`, and names the feature in its error.
 
 <Callout type="warn">
 **Never** run a gateway with `SEAL_GATEWAY_AUTH_DISABLED=true` outside an isolated developer machine. With auth disabled, anyone who can reach the gateway's port can register security contexts, mint sessions, and invoke registered tools — including any cloud credentials those tools resolve. Treat this flag like a debug breakpoint left in production: at best embarrassing, at worst catastrophic.
