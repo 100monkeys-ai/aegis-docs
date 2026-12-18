@@ -418,7 +418,9 @@ A run works in a person's git repositories when its starting call (`aegis.workfl
 
 For an entry naming a URL, the platform reaches the repository only through the GitHub connection the run names, by its [profile](/docs/zaru/profiles) or chosen one by one. It finds your binding of that URL and ref made with that connection, or with none, and uses it; when you have none, it makes one before the run starts with that connection, labelled with the repository's name, and waits for its clone.
 
-The clone holds only the ref's newest commit unless the entry says `"history": "full"`, which clones every commit, for a run that reads the repository's history (for example, to check that one commit is an ancestor of another before it deploys). A binding of that URL and ref holding only the newest commit is not used for such an entry; it gets a binding of its own. A URL entry is refused before the run starts:
+An agent's run (`aegis.task.execute`) is started at once: the start answers the execution's id, and the run's repositories are then found or made, cloned and given their work branches while the execution is `pending`, however long that takes and whether or not the caller is still waiting. A refusal or failure of that preparation (any of those below) fails the execution with its sentence as the execution's error, rather than refusing the start; read it with `aegis.task.status`. A workflow's start still prepares its repositories before it answers, and refuses with the sentence.
+
+The clone holds only the ref's newest commit unless the entry says `"history": "full"`, which clones every commit, for a run that reads the repository's history (for example, to check that one commit is an ancestor of another before it deploys). A binding of that URL and ref holding only the newest commit is not used for such an entry; it gets a binding of its own. A URL entry is refused (an agent's run: failed) with:
 
 | Refusal | When |
 |---|---|
