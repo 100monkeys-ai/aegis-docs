@@ -31,16 +31,28 @@ jobs:
           free -m
       - name: Facing text check
         run: npm run facing-text:check
+      # Each check runs after a failed one too, so one CI run per cut
+      # reports every failure; a step needing an earlier one's output waits
+      # for its success.
       - name: Identifier check
+        if: ${{ !cancelled() }}
         run: npm run identifier:check
-      - run: npm ci
+      - name: Install dependencies
+        id: install
+        if: ${{ !cancelled() }}
+        run: npm ci
       - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           NEXT_TELEMETRY_DISABLED: "1"
         run: /usr/bin/time -v npm run build
       - name: Install Chromium
+        id: chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: npx playwright install --with-deps chromium
       - name: Browser check
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         env:
           BROWSER_CHECK_SHOTS: test-results/screenshots
         run: /usr/bin/time -v npm run test:browser
