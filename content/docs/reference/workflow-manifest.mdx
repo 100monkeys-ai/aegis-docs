@@ -414,9 +414,11 @@ A run works in a person's git repositories when its starting call (`aegis.workfl
 | Form | Entry |
 |---|---|
 | A binding by its id | `{"binding_id": "<id of one of your git repository bindings>", "branch": "<work branch>"}`, `branch` optional. [`aegis.git.list`](/docs/reference/mcp-tool-reference#aegisgitlist) lists your bindings. |
-| A repository by its URL | `{"url": "<https:// or git@host:path URL, with no credential in it>", "ref": "<branch>", "branch": "<work branch>"}`, `ref` (default `main`) and `branch` optional. |
+| A repository by its URL | `{"url": "<https:// or git@host:path URL, with no credential in it>", "ref": "<branch>", "branch": "<work branch>", "history": "full"}`, `ref` (default `main`), `branch` and `history` optional. |
 
-For an entry naming a URL, the platform reaches the repository only through the GitHub connection the run names, by its [profile](/docs/zaru/profiles) or chosen one by one. It finds your binding of that URL and ref made with that connection, or with none, and uses it; when you have none, it makes one before the run starts with that connection, labelled with the repository's name, and waits for its clone. A URL entry is refused before the run starts:
+For an entry naming a URL, the platform reaches the repository only through the GitHub connection the run names, by its [profile](/docs/zaru/profiles) or chosen one by one. It finds your binding of that URL and ref made with that connection, or with none, and uses it; when you have none, it makes one before the run starts with that connection, labelled with the repository's name, and waits for its clone.
+
+The clone holds only the ref's newest commit unless the entry says `"history": "full"`, which clones every commit, for a run that reads the repository's history (for example, to check that one commit is an ancestor of another before it deploys). A binding of that URL and ref holding only the newest commit is not used for such an entry; it gets a binding of its own. A URL entry is refused before the run starts:
 
 | Refusal | When |
 |---|---|
@@ -427,7 +429,7 @@ For an entry naming a URL, the platform reaches the repository only through the 
 | The clone's own sentence | The clone of the new binding failed, for example a repository the credential does not reach; the binding is removed. |
 | "this node cannot find a repository by its URL; name its binding_id" | The node cannot find or make a binding by URL. |
 
-Any other shape (an entry naming both `binding_id` and `url`, a URL with user info in it, an unknown field) or a binding entry that names `label`, `ref`, `started_from` or `author` is refused with `'repositories' must be a list of objects naming a binding_id or a url and, optionally, a ref and a branch`: a binding's label, ref, start and author are the platform's to fill.
+Any other shape (an entry naming both `binding_id` and `url`, a URL with user info in it, an unknown field, a `history` other than `"full"`) or a binding entry that names `label`, `ref`, `started_from` or `author` is refused with `'repositories' must be a list of objects naming a binding_id or a url and, optionally, a ref, a branch and, for a url, a history of "full"`: a binding's label, ref, start and author are the platform's to fill.
 
 When the run starts, each repository is prepared on its own work branch, and its entry is filled with the binding's `label`, its `ref` (the binding's git ref) and `started_from`, the commit the work branch started from. The run's first repository is written onto the Blackboard as `repository`:
 
