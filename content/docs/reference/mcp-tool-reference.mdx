@@ -18,7 +18,7 @@ AEGIS tools are divided into three access tiers. The tier determines which calle
 **User tools** — available to all agents and Zaru users:
 `fs.read`, `fs.write`, `fs.list`, `fs.create_dir`, `fs.delete`, `fs.edit`,
 `fs.multi_edit`, `fs.grep`, `fs.glob`, `web.search`, `web.fetch`, `cmd.run`,
-`aegis.agent.list`, `aegis.agent.export`, `aegis.agent.generate`, `aegis.agent.logs`,
+`aegis.agent.list`, `aegis.agent.export`, `aegis.agent.generate`, `aegis.agent.create`, `aegis.agent.update`, `aegis.agent.logs`,
 `aegis.agent.search`, `aegis.agent.wait`, `aegis.workflow.list`, `aegis.workflow.validate`,
 `aegis.workflow.export`, `aegis.workflow.run`, `aegis.workflow.generate`, `aegis.workflow.logs`,
 `aegis.workflow.wait`, `aegis.workflow.cancel`, `aegis.workflow.signal`,
@@ -50,9 +50,11 @@ A call refused because the caller has not connected the tool's family, or becaus
   and count quotas; the tool-availability gate itself is uniform across tiers.
 </Callout>
 
-**System tools** — only available to agents with `security_context: aegis-system-agent-runtime`
+`aegis.agent.create` and `aegis.agent.update` are on every plan context, so an external MCP client lists and calls them. Zaru Web does not offer them in chat, agentic, workflow, execute, live, or vibecode. Operator mode offers them only while the session attests the operator context. `aegis-system-agent-runtime` also admits both, because a generated agent is registered from that context.
+
+**System tools** — available to agents with `security_context: aegis-system-agent-runtime`
 registered by platform operators:
-`aegis.agent.create`, `aegis.agent.update`, `aegis.workflow.create`, `aegis.workflow.update`,
+`aegis.workflow.create`, `aegis.workflow.update`,
 `aegis.workflow.promote`, `aegis.workflow.demote`, `aegis.attachment.read`
 
 **Operator-only tools** — only available via operator SEAL sessions:
@@ -73,7 +75,7 @@ AEGIS tools are available across three distinct execution contexts. The tool set
 | Zaru Chat — agentic mode  | `zaru.*` + agent/task management subset                  | See mode table below                                          |
 | Zaru Chat — execute mode  | `zaru.*` + execute pipeline tools                        | See mode table below                                          |
 | Zaru Chat — workflow mode | `zaru.*` + workflow/agent design subset                  | See mode table below; starts a workflow with `aegis.workflow.run` |
-| Zaru Chat — operator mode | All tools                                                | No filtering applied; only under an [operator escalation](/docs/zaru/mcp-tools#operator-escalation) |
+| Zaru Chat — operator mode | The session's tools, holding back agent create and update unless the session attests the operator context | Only under an [operator escalation](/docs/zaru/mcp-tools#operator-escalation) |
 | AEGIS agent inner loop    | Every built-in tool                                      | Subject to agent `spec.tools` allowlist and `SecurityContext` |
 | External SEAL caller      | Every built-in tool                                      | Filtered by `SecurityContext` only; no mode concept           |
 
@@ -216,9 +218,9 @@ Operator always has full access; only additional modes are listed per tool.
 | `web.fetch`                      | web        | true         | `url`                                           | Op                |
 | `aegis.schema.get`               | schema     | true         | `key`                                           | Ar, Op            |
 | `aegis.schema.validate`          | schema     | true         | `kind`, `manifest_yaml`                         | Ar, Op            |
-| `aegis.agent.create`             | agent      | true         | `manifest_yaml`                                 | Op                |
+| `aegis.agent.create`             | agent      | true         | `manifest_yaml`                                 | external MCP; Op  |
 | `aegis.agent.list`               | agent      | true         | —                                               | Ag, Ar, Op        |
-| `aegis.agent.update`             | agent      | true         | `manifest_yaml`                                 | Op                |
+| `aegis.agent.update`             | agent      | true         | `manifest_yaml`                                 | external MCP; Op  |
 | `aegis.agent.export`             | agent      | true         | `name`                                          | Op                |
 | `aegis.agent.delete`             | agent      | true         | `agent_id`                                      | Op                |
 | `aegis.agent.generate`           | agent      | false        | `input`                                         | Ag, Ar, Op        |
