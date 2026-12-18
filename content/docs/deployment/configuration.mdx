@@ -837,10 +837,11 @@ goals:
 grpc_auth:
   # Enable JWT validation on all gRPC methods. Default: true
   enabled: true
-  # gRPC method full paths exempt from auth.
-  # The inner-loop bootstrap channel must always be exempt.
-  exempt_methods:
-    - "/aegis.v1.InnerLoop/Generate"
+  # Methods served without a token, each the full path gRPC serves it at:
+  # "/aegis.runtime.v1.AegisRuntime/<Method>" or
+  # "/aegis.cluster.v1.NodeClusterService/<Method>". An entry in any other
+  # form matches nothing. Default: none.
+  exempt_methods: []
 
 # ─── Secrets (OpenBao) ────────────────────────────────────────────────────────
 # Optional. Omit to rely solely on env: references.
@@ -1271,10 +1272,10 @@ Each threshold must be between 0.0 and 1.0, and an unknown key inside the block 
 
 Optional. Controls IAM/OIDC JWT enforcement on the gRPC endpoint. Requires `spec.iam` to be configured.
 
-| Key              | Type     | Default                          | Description                                                                                      |
-| ---------------- | -------- | -------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `enabled`        | bool     | `true`                           | Enforce JWT validation on gRPC methods                                                           |
-| `exempt_methods` | string[] | `[/aegis.v1.InnerLoop/Generate]` | gRPC method full paths exempt from auth. The inner-loop bootstrap channel must always be exempt. |
+| Key              | Type     | Default | Description |
+| ---------------- | -------- | ------- | ----------- |
+| `enabled`        | bool     | `true`  | Enforce JWT validation on gRPC methods |
+| `exempt_methods` | string[] | `[]`    | Methods served without a token, each the full path gRPC serves it at: `/aegis.runtime.v1.AegisRuntime/<Method>` or `/aegis.cluster.v1.NodeClusterService/<Method>`. An entry in any other form matches nothing. |
 
 ---
 

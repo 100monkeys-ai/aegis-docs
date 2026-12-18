@@ -19,7 +19,7 @@ gRPC auth is configured via `spec.grpc_auth` in `aegis-config.yaml`. When enable
 authorization: Bearer <keycloak-issued-jwt>
 ```
 
-The `/aegis.v1.InnerLoop/Generate` method is exempt by default (used by agent bootstrap containers on the internal network). Unauthenticated calls receive `UNAUTHENTICATED`.
+No method is exempt by default. An `exempt_methods` entry is the full path gRPC serves the method at, `/aegis.runtime.v1.AegisRuntime/<Method>` (for example `/aegis.runtime.v1.AegisRuntime/IngestStimulus`); an entry in any other form matches nothing. The `grpc.health.v1.Health` service is always served without a token. Unauthenticated calls receive `UNAUTHENTICATED`.
 
 ---
 
@@ -34,13 +34,20 @@ service AegisRuntime {
   rpc ExecuteAgent(ExecuteAgentRequest) returns (stream ExecutionEvent);
   rpc ExecuteSystemCommand(ExecuteSystemCommandRequest) returns (ExecuteSystemCommandResponse);
   rpc ValidateWithJudges(ValidateRequest) returns (ValidateResponse);
-  rpc QueryCortexPatterns(QueryCortexRequest) returns (QueryCortexResponse);
-  rpc StoreCortexPattern(StoreCortexPatternRequest) returns (StoreCortexPatternResponse);
   rpc AttestAgent(AttestAgentRequest) returns (AttestAgentResponse);
   rpc InvokeTool(InvokeToolRequest) returns (InvokeToolResponse);
   rpc IngestStimulus(IngestStimulusRequest) returns (IngestStimulusResponse);
   rpc ExecuteContainerRun(ExecuteContainerRunRequest) returns (ExecuteContainerRunResponse);
+  rpc SearchAgents(SearchAgentsRequest) returns (SearchAgentsResponse);
+  rpc SearchWorkflows(SearchWorkflowsRequest) returns (SearchWorkflowsResponse);
+  rpc CreateWorkspaceVolume(CreateWorkspaceVolumeRequest) returns (CreateWorkspaceVolumeResponse);
+  rpc DestroyWorkspaceVolume(DestroyWorkspaceVolumeRequest) returns (DestroyWorkspaceVolumeResponse);
+  rpc QueryCortexPatterns(QueryCortexPatternsRequest) returns (QueryCortexPatternsResponse);
+  rpc StoreCortexPattern(StoreCortexPatternRequest) returns (StoreCortexPatternResponse);
+  rpc InvokeOutputHandler(InvokeOutputHandlerRequest) returns (InvokeOutputHandlerResponse);
   rpc RunRepositoryAction(RunRepositoryActionRequest) returns (RunRepositoryActionResponse);
+  rpc RunImageGenerate(RunImageGenerateRequest) returns (RunImageGenerateResponse);
+  rpc RunHostAction(RunHostActionRequest) returns (RunHostActionResponse);
 }
 ```
 
