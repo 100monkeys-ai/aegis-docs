@@ -392,7 +392,7 @@ A refusal is `{"error": "<sentence>"}`: `400` for a request refused before anyth
 
 The orchestrator limits agent executions, workflow executions, model calls and model tokens over several windows at once: hourly, daily, weekly and monthly windows kept in its database, and a per-minute window counted in memory where the work runs. Each stored window is fixed: it opens at the first charge after the previous window's close and closes one window length later, and its close does not move with later charges. Every charge made while it is open counts against its limit, so a charge that would take any window's count past its limit is refused and stored in no window. At the close the count returns to zero, and the next charge opens the next window. When an hourly, daily, weekly or monthly window refuses, the refusal's `retry_after_seconds` (the `Retry-After` header of a refused tool call) is the seconds until that window closes; a per-minute refusal carries 60.
 
-The limits a caller is held to are, in order: an override set for the person, an override set for their tenant, then their plan's defaults. For a Zaru consumer the plan is the effective tier their own subscription and active team memberships give them, read from the orchestrator's store each time a limit is checked, so a scheduled or dispatched run is held to its person's plan; the `zaru_tier` claim of the token stands only when the store holds no subscription and no active membership for the person, or cannot be read. A run on the person's own model key is not limited on model calls or tokens.
+The limits a caller is held to are, in order: an override set for the person, an override set for their tenant, then their plan's defaults. For a Zaru consumer the plan is the highest tier their own subscription and active team memberships give them, read from the orchestrator's store each time a limit is checked. A Business team's member is held to Business limits in their personal workspace too. A scheduled or dispatched run is held to its person's plan. The `zaru_tier` claim of the token, and the tier the person had when they made an API key or a schedule, are never read for a limit. A request whose person's plan cannot be read is refused `503` `tier_unavailable`. A run on the person's own model key is not limited on model calls or tokens.
 
 ### Your Usage
 
@@ -452,7 +452,7 @@ A person's [profiles](/docs/zaru/profiles): a named set of their connections and
 
 ## API Keys
 
-Your `aegis_` API keys. Each key acts in one **workspace**, your personal workspace or a team workspace you are a member of, and carries the [profile](/docs/zaru/profiles) of that workspace whose connections it reaches, or none; a key with none reaches none of your connections. A key stays yours in either workspace: it is never the team's.
+Your `aegis_` API keys. Each key acts in one **workspace**, your personal workspace or a team workspace you are a member of, and carries the [profile](/docs/zaru/profiles) of that workspace whose connections it reaches, or none; a key with none reaches none of your connections. A key stays yours in either workspace: it is never the team's. A key stores no plan: every call on it is held to your plan at the moment of the call, so a change of subscription or team reaches every key you hold.
 
 | Method | Path | Scope | Description |
 | ------ | ---- | ----- | ----------- |
