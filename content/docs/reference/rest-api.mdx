@@ -669,46 +669,6 @@ The inner-loop communication endpoint between `bootstrap.py` and the orchestrato
 
 ## Stimulus Ingestion
 
-### `POST /v1/stimuli`
-
-Ingest a stimulus from an internal service or operator. Authenticated by Keycloak Bearer JWT.
-
-**Request:**
-
-```json
-{
-  "source": "http_api",
-  "content": "Deploy release v2.1.0 to production.",
-  "idempotency_key": "deploy-v2.1.0"
-}
-```
-
-| Field             | Type   | Required | Description                                                    |
-| ----------------- | ------ | -------- | -------------------------------------------------------------- |
-| `source`          | string | ✓        | Source identifier. Use `"http_api"` or a custom source name.   |
-| `content`         | string | ✓        | Stimulus payload — natural language or JSON string.            |
-| `idempotency_key` | string | —        | Deduplication key. Scoped to `(source, key)` with 24-hour TTL. |
-
-**Response `200`:**
-
-```json
-{
-  "stimulus_id": "stim-uuid",
-  "workflow_execution_id": "wfex-uuid"
-}
-```
-
-**Errors:**
-
-| HTTP  | Code                    | Cause                                  |
-| ----- | ----------------------- | -------------------------------------- |
-| `409` | `idempotent_duplicate`  | Already processed within TTL window    |
-| `422` | `classification_failed` | RouterAgent confidence below threshold |
-| `422` | `no_router_configured`  | No direct route and no RouterAgent     |
-| `500` | `workflow_error`        | Workflow execution failed to start     |
-
----
-
 ### `POST /v1/webhooks/{source}`
 
 Ingest a webhook from an external system. Authenticated by HMAC-SHA256.

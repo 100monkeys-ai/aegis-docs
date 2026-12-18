@@ -14,7 +14,6 @@ A **Stimulus** is any external or internal event that should trigger a workflow 
 | Source | Transport | Authentication |
 |--------|-----------|----------------|
 | `Webhook` | `POST /v1/webhooks/{source}` | HMAC-SHA256 signature (`X-Aegis-Signature`) |
-| `HttpApi` | `POST /v1/stimuli` | Keycloak Bearer JWT |
 | `Grpc` | `IngestStimulus` RPC on `AegisRuntime` service | Keycloak Bearer JWT |
 | `Stdin` | Always-on `SensorService` loop | N/A (internal) |
 | `TemporalSignal` | Forwarded by TypeScript worker over gRPC | Temporal workflow identity |
@@ -91,7 +90,7 @@ If `confidence` is below `classification_confidence_threshold`, the stimulus is 
 
 ## Idempotency
 
-Duplicate stimuli are detected using an `(source_name, idempotency_key)` pair with a 24-hour TTL. Send an `X-Idempotency-Key` header on webhook requests or include `idempotency_key` in the `POST /v1/stimuli` body to enable this.
+Duplicate stimuli are detected using an `(source_name, idempotency_key)` pair with a 24-hour TTL. Send an `X-Idempotency-Key` header on webhook requests to enable this.
 
 If the same key is received within the TTL window, the orchestrator returns HTTP 409 with the `original_stimulus_id` from the first successful ingestion — no new workflow execution is created.
 
@@ -123,13 +122,7 @@ The routing pipeline produces a `RoutingDecision` regardless of which stage reso
 
 ## Sensors
 
-The **SensorService** manages always-on polling loops that generate stimuli autonomously without an inbound HTTP request. The built-in `StdinSensor` reads from standard input — useful for local development and pipe-based integrations:
-
-```bash
-curl -X POST http://localhost:8088/v1/stimuli \
-  -H "Content-Type: application/json" \
-  -d '{"source":"http_api","content":"{\"event\":\"deploy\",\"ref\":\"main\"}"}'
-```
+The **SensorService** manages always-on polling loops that generate stimuli autonomously without an inbound HTTP request. The built-in `StdinSensor` reads from standard input, which is useful for local development and pipe-based integrations.
 
 Custom sensors are not yet supported in Phase 1. Use webhook ingestion for external event sources.
 
