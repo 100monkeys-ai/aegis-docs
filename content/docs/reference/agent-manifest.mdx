@@ -37,7 +37,7 @@ spec:
   runtime:
     language: python              # StandardRuntime: required if image not specified
     version: "3.11"              # StandardRuntime: required if image not specified
-    isolation: docker             # optional; inherit | firecracker | docker | process
+    isolation: docker             # optional; inherit | docker
     # image_pull_policy: IfNotPresent  # optional for StandardRuntime; default: IfNotPresent
 
   # OR, for CustomRuntime (uncomment to use private/custom image):
@@ -45,7 +45,7 @@ spec:
   # runtime:
   #   image: "ghcr.io/my-org/custom-agent:v1.0"  # CustomRuntime: fully-qualified image
   #   image_pull_policy: IfNotPresent             # optional; Always | IfNotPresent | Never
-  #   isolation: docker                           # optional; inherit | firecracker | docker | process
+  #   isolation: docker                           # optional; inherit | docker
   # 
   # NOTE: Mutual Exclusion — specify EITHER (language + version) OR image, NOT both.
 
@@ -355,7 +355,7 @@ Supports two mutually exclusive runtime modes:
 | `version` | string | Conditional | | StandardRuntime: Language version (e.g., `"3.11"`, `"20"`). Required if `language` is specified. |
 | `image` | string | Conditional | | CustomRuntime: Fully-qualified Docker image (e.g., `ghcr.io/org/agent:v1.0`). Required unless both `language` and `version` are specified. |
 | `image_pull_policy` | string | | `IfNotPresent` | Image caching strategy: `Always` (pull from registry every time), `IfNotPresent` (use cache if available, pull if missing), `Never` (cache only — fail if missing, no network attempt). See [Container Registry & Image Management](/docs/deployment/container-registry). |
-| `isolation` | string | | `inherit` | `inherit` \| `firecracker` \| `docker` \| `process` |
+| `isolation` | string | | `inherit` | `inherit` \| `docker`. Both run the agent in a container; `firecracker`, `process` and any other value are refused when the run starts. |
 | `model` | string | | `default` | LLM model alias from `aegis-config.yaml`. An alias with the capability `image_generation` is refused with "'&lt;alias&gt;' generates images; an agent's model must be a language model". |
 | `temperature` | number | | (alias default) | LLM sampling temperature override. `0.0` = deterministic, `1.0` = creative. When set, overrides the temperature configured on the model alias in `aegis-config.yaml`. |
 
@@ -734,10 +734,10 @@ Both paths use the orchestrator-provided bootstrap script for 100monkeys iterati
 
 `isolation` specifies process isolation technology:
 
-- `inherit` (default): Use node configuration setting
-- `docker`: Run in a container managed by the configured container runtime
-- `firecracker`: Firecracker microVM (not implemented)
-- `process`: Host process (not implemented)
+- `inherit` (default): run in a container managed by the configured container runtime
+- `docker`: the same
+
+Any other value, `firecracker` and `process` included, is refused when the run starts, and the run fails.
 
 The `docker` isolation type uses the container runtime configured via `container_socket_path` in the node configuration. This works with both Docker and Podman — the runtime is auto-detected.
 
@@ -786,7 +786,7 @@ security.resources.timeout                                    (e.g., 600s)
 
 ### `spec.volumes[]`
 
-Storage volumes are mounted into the agent container via the orchestrator's **AegisFSAL** layer. Volume mount declarations are **transport-agnostic** -- the runtime automatically selects the appropriate transport (NFS for rootful Docker, FUSE bind mounts for rootless Podman, virtio-fs for Firecracker) based on the node configuration. The agent manifest does not need to specify which transport to use; the orchestrator intercepts all file operations regardless of transport, enforcing policy and maintaining a full audit trail.
+Storage volumes are mounted into the agent container via the orchestrator's **AegisFSAL** layer. Volume mount declarations are **transport-agnostic** -- the runtime automatically selects the appropriate transport (NFS for rootful Docker, FUSE bind mounts for rootless Podman) based on the node configuration. The agent manifest does not need to specify which transport to use; the orchestrator intercepts all file operations regardless of transport, enforcing policy and maintaining a full audit trail.
 
 | Class | TTL | Use Case |
 |---|---|---|

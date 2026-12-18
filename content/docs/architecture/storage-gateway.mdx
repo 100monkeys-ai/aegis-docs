@@ -161,9 +161,6 @@ FUSE transport (rootless Podman):
 
 NFS transport (rootful Docker):
   NFSv3 Frontend → AegisFSAL → StorageProvider
-
-virtio-fs transport (Firecracker):
-  virtio-fs Frontend → AegisFSAL → StorageProvider
 ```
 
 ---
@@ -252,10 +249,6 @@ In rootless Podman deployments, the kernel NFS client is not available because m
 
 No privileged mount operations or special capabilities are required. The entire path -- from container I/O to storage backend -- runs unprivileged.
 
-### Firecracker (virtio-fs)
-
-The same FUSE daemon supports **virtio-fs** transport for Firecracker microVMs. In this configuration, the daemon acts as the vhost-user-fs backend, and the guest kernel communicates via the virtio-fs device. The `AegisFSAL` security boundary is preserved identically -- the VM guest cannot bypass authorization any more than a container can.
-
 ### Transport Selection
 
 The orchestrator selects the filesystem transport based on configuration:
@@ -264,7 +257,6 @@ The orchestrator selects the filesystem transport based on configuration:
 |---|---|---|
 | `fuse_daemon_address` set | FUSE + bind mount | Rootless Podman |
 | `fuse_daemon_address` unset (default) | NFS volume driver | Rootful Docker |
-| Firecracker runtime | virtio-fs (via FUSE daemon) | Firecracker microVM |
 
 Transport selection is per-node. All transports produce the same observable behavior from the agent's perspective -- a POSIX filesystem at `/workspace` (or the manifest-declared `mount_path`) backed by the same `AegisFSAL` authorization and the same `StorageProvider` backends.
 

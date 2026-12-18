@@ -41,7 +41,7 @@ const docsPages = [
   'architecture/event-bus',
   'deployment/docker',
   'deployment/caddy-edge-proxy',
-  'deployment/firecracker',
+  'deployment/podman',
   'reference/cli-capability-matrix',
   'reference/template-syntax',
   'reference/rest-api',
@@ -242,15 +242,15 @@ test('in-site navigation', async ({ page }) => {
   // At desktop width the wide search field in the sidebar is the one a reader sees.
   await page.locator('#nd-sidebar button[data-search-full]').click();
   const input = page.getByRole('dialog').getByRole('textbox').or(page.getByRole('dialog').getByRole('combobox'));
-  const wanted = sourceTitle('deployment/firecracker');
+  const wanted = sourceTitle('deployment/podman');
   await input.first().fill(wanted);
   // Results are options in a listbox; the page's own result is named by its breadcrumb and title.
   const result = page.getByRole('dialog').getByRole('option', { name: new RegExp(`${wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).first();
   await expect(result).toBeVisible();
   await result.click();
-  await expectDocsPage(page, 'deployment/firecracker');
+  await expectDocsPage(page, 'deployment/podman');
   await expectSameDocument(page, 'search result');
-  await shoot(page, 'nav-5-search-deployment-firecracker');
+  await shoot(page, 'nav-5-search-deployment-podman');
 
   expect(problems).toEqual([]);
 });

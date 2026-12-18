@@ -67,6 +67,10 @@ const legacy = [
   ['/docs/guides/multi-tenancy', '/docs/deployment/multi-tenancy'],
   ['/docs/guides/validation', '/docs/agents/validation-guide'],
   ['/docs/guides/workflow-visualization', '/docs/workflows/workflow-visualization'],
+  // The Firecracker page documented an isolation mode AEGIS refuses; isolation
+  // is documented with the agent runtime.
+  ['/docs/deployment/firecracker.mdx', '/docs/agents/overview'],
+  ['/docs/deployment/firecracker', '/docs/agents/overview'],
 ];
 
 // Host paths, product routes, and placeholders from the same audit.
