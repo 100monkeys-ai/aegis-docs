@@ -671,7 +671,7 @@ The inner-loop communication endpoint between `bootstrap.py` and the orchestrato
 
 ### `POST /v1/webhooks/{source}`
 
-Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#webhook-sources) and [Configuring Webhooks](/docs/deployment/configuring-webhooks)). The delivery is verified against the stored secret of the workspace that registered `{source}`, filtered by the source's `events` and `when`, and, if it matches, starts the source's workflow with the input the source's `inputs` map from the payload. The run acts as the person who registered the source, in that workspace. `stripe` and `git` are served by their own handlers (Stripe billing, and git-backed volume refresh).
+Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#webhook-sources) and [Configuring Webhooks](/docs/deployment/configuring-webhooks)). The delivery is verified against the stored secret of the workspace that registered `{source}`, filtered by the source's `events` and `when`, and, if it matches, starts the source's workflow with the input the source's `inputs` map from the payload. The run acts as the person who registered the source, in that workspace. `stripe` and `git` are served by their own handlers (Stripe billing, and git-backed volume refresh); `stripe` verifies the `Stripe-Signature` header with the platform's Stripe secret and answers `200` `{"received": true}`.
 
 **Headers:**
 
@@ -713,6 +713,8 @@ Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#w
 | `400` | `body_read_error`            | The body could not be read, for example because it exceeds 1 MiB          |
 | `409` | `replayed_delivery`          | This `X-GitHub-Delivery` was already accepted                             |
 | `503` | `delivery_store_unavailable` | The delivery could not be checked against the replay record; refused     |
+| `404` | `unknown_source`             | The source was removed between verification and the read of its definition |
+| `503` | `source_owner_tier`          | The plan of the source's owner could not be read; nothing starts           |
 | `409` | `source_owner`               | The source's owner could not be resolved in its workspace                 |
 | `422` | `workflow_not_started`       | The source's workflow could not be started; `message` says why           |
 
@@ -739,7 +741,26 @@ Register, read, rotate and remove the webhook sources of the active workspace. T
 | `when`         | `map[pointer, value]` | JSON pointer into the payload and the value it must equal; a trailing `*` makes the value a prefix           |
 | `inputs`       | object                | The workflow input: a value starting with `/` is a JSON pointer into the payload, any other value a literal; nested objects and lists are built the same way |
 
-The answer to a registration and to `rotate-secret` includes `secret` (64 hex characters, the HMAC key as text) and `secret_note`. The secret is shown only then; `GET` never returns it. Errors: `400` for an invalid source, `404` for an unknown name.
+A source is answered as:
+
+```json
+{
+  "name": "github-deploys",
+  "url_path": "/v1/webhooks/github-deploys",
+  "workflow": "my-deploy",
+  "events": ["push"],
+  "event_header": "X-GitHub-Event",
+  "when": { "/ref": "refs/heads/main" },
+  "inputs": { "commit": "/after" },
+  "owner": "<the registering person's subject>",
+  "created_by": "<the registering person's subject>",
+  "created_at": "2026-12-13T10:00:00+00:00"
+}
+```
+
+Registering a new source adds `secret` (64 hex characters, the HMAC key as text) and `secret_note` to that answer; updating an existing source keeps its secret and does not show it. `rotate-secret` answers `{"name", "secret", "secret_note"}`. The secret is shown only then; `GET` never returns it.
+
+**Errors** (`{"error": "webhook_source", "message": "..."}`): `400` for an invalid source, `404` for an unknown name, `503` when the store cannot be reached. Without the orchestrator's database every route answers `503` `{"error": "unavailable"}`.
 
 ---
 
@@ -1130,7 +1151,7 @@ Liveness probe. Returns `200 OK` when the orchestrator is running.
 ## See Also
 
 - [gRPC API Reference](/docs/reference/grpc-api) — Temporal-worker-facing streaming transport
-- [Configuring Webhooks](/docs/deployment/configuring-webhooks) — setting up HMAC secrets and routes
+- [Configuring Webhooks](/docs/deployment/configuring-webhooks) — registering a webhook source and setting its secret at the sender
 - [Human Approvals](/docs/workflows/human-approvals) — using the approval gate in workflows
 - [SEAL Protocol](/docs/gateway/seal-protocol) — signed tool invocation protocol
 
