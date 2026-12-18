@@ -363,7 +363,7 @@ The `NodeClusterService` exposes 10 RPCs on port 50056. All RPCs except `AttestN
 
 ## Node Registration
 
-Node registration is performed via gRPC using the `NodeClusterService` protocol described above, **not** via HTTP. The original HTTP-based `NodeIdentity` registration is used in legacy single-node mode only and is not involved in cluster coordination.
+Node registration is performed via gRPC using the `NodeClusterService` protocol described above, **not** via HTTP. The HTTP-based `NodeIdentity` registration is used in single-node mode only and is not involved in cluster coordination.
 
 The registration sequence after successful attestation:
 
@@ -400,7 +400,7 @@ Port 50056 should **not** be exposed to external clients — it is for inter-nod
 
 ## High Availability
 
-### Phase 1 (Current): Single Controller + Multiple Workers
+### Single Controller + Multiple Workers
 
 Deploy one controller node and N worker nodes. The controller is the coordination point; workers are horizontally scalable. Multiple worker nodes provide execution capacity and fault tolerance for agent workloads.
 
@@ -422,29 +422,9 @@ Deploy one controller node and N worker nodes. The controller is the coordinatio
     └──────────────┘  └──────────────┘  └──────────────┘
 ```
 
-For controller resilience in Phase 1, run the controller with PostgreSQL as the persistence backend; on controller restart, workers re-attest automatically via the `AttestNode` → `ChallengeNode` → `RegisterNode` flow. The controller outage window only affects routing; in-flight executions on workers complete normally.
+For controller resilience, run the controller with PostgreSQL as the persistence backend; on controller restart, workers re-attest automatically via the `AttestNode` → `ChallengeNode` → `RegisterNode` flow. The controller outage window only affects routing; in-flight executions on workers complete normally.
 
-### Phase 2 (Planned): Controller HA with Raft
-
-Phase 2 will introduce a Raft-based controller consensus layer, allowing N controller replicas with automatic leader election. Workers will use a discovery endpoint returned during attestation to locate the current leader. This is not yet implemented.
-
-For all orchestrator instances in either phase, share the same PostgreSQL database for consistent execution state. Redis is optional for session-level caching.
-
-```
-                      ┌─────────────────┐
-                      │  Load Balancer  │
-                      └────────┬────────┘
-               ┌───────────────┼────────────────┐
-        ┌──────▼──────┐  ┌─────▼──────┐  ┌─────▼──────┐
-        │Controller 1 │  │Controller 2│  │Controller 3│  (Phase 2)
-        │  (leader)   │  │ (follower) │  │ (follower) │
-        └──────┬──────┘  └────────────┘  └────────────┘
-               │  Raft consensus
-        ┌──────▼──────────────┐
-        │    PostgreSQL        │
-        │    (shared state)   │
-        └─────────────────────┘
-```
+There is one controller; controller high availability is not supported. All orchestrator instances share the same PostgreSQL database for consistent execution state. Redis is optional for session-level caching.
 
 ---
 

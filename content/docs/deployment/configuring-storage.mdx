@@ -119,9 +119,9 @@ If the agent writes data that would exceed the quota, the write fails with `ENOS
 
 ---
 
-## Phase 1 Constraints
+## Constraints
 
-**Single-writer constraint**: In Phase 1, a persistent volume with `read-write` access can only be mounted by one execution at a time. Attempting to mount an already-in-use `read-write` persistent volume will cause the second execution to fail at startup with a `VolumeAlreadyMounted` error.
+**Single-writer constraint**: A persistent volume with `read-write` access can only be mounted by one execution at a time. Attempting to mount an already-in-use `read-write` persistent volume will cause the second execution to fail at startup with a `VolumeAlreadyMounted` error.
 
 **File locking**: NFS mounts use the `nolock` option. POSIX advisory locks (`flock`, `fcntl`) are not coordinated between agents. For multi-agent coordination on shared files, use the [ResourceLock](/docs/workflows/swarms#resource-locking) mechanism instead.
 
@@ -160,8 +160,8 @@ Cleanup is a two-phase soft-delete: the orchestrator transitions the volume to `
 
 ## Managing Volumes
 
-Volume lifecycle is managed by orchestrator APIs and execution/workflow manifests in the current release.
-Dedicated `aegis volume ...` CLI commands are not exposed yet.
+Volume lifecycle is managed by orchestrator APIs and execution/workflow manifests.
+There are no dedicated `aegis volume ...` CLI commands.
 
 Volumes used by an active execution cannot be deleted. The delete command returns an error if the volume is currently mounted.
 
@@ -233,7 +233,7 @@ spec:
         volume_id: "{{blackboard.output_volume_id}}"
 ```
 
-The reader agent sees the writer's files at `/workspace/input`. Because it mounts `read-only`, it is compatible with the [single-writer constraint](#phase-1-constraints) and can run concurrently with other readers on the same volume.
+The reader agent sees the writer's files at `/workspace/input`. Because it mounts `read-only`, it is compatible with the [single-writer constraint](#constraints) and can run concurrently with other readers on the same volume.
 
 ---
 
@@ -297,7 +297,7 @@ spec:
 
 The volume's `size_limit` quota has been reached. A `VolumeQuotaExceeded` event is emitted with the volume ID and the byte counts. Either increase `size_limit` or clean up files before writing more data.
 
-Note that quota accounting tracks cumulative bytes written, not net storage used. Deleting files does not reduce the recorded quota usage in Phase 1.
+Note that quota accounting tracks cumulative bytes written, not net storage used. Deleting files does not reduce the recorded quota usage.
 
 ### `VolumeAlreadyMounted` at execution startup
 

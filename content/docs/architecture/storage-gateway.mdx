@@ -143,7 +143,7 @@ current_volume_size + write_size > parsed(size_limit)?
   → NO:  proceed with write
 ```
 
-Quota accounting is maintained in-memory per execution and persisted to PostgreSQL. It is not affected by file deletions in Phase 1 (quota only tracks bytes written, not net storage used).
+Quota accounting is maintained in-memory per execution and persisted to PostgreSQL. It is not affected by file deletions (quota only tracks bytes written, not net storage used).
 
 ---
 
@@ -363,11 +363,11 @@ Persistent volumes, by contrast, survive indefinitely and are managed through th
 
 ---
 
-## Phase 1 Constraints
+## Constraints
 
 ### `nolock` Mount Option
 
-All NFS mounts in Phase 1 use `nolock`. This disables the NLM (Network Lock Manager) protocol, meaning POSIX advisory file locks (`flock`, `fcntl`) are not coordinated across agents.
+All NFS mounts use `nolock`. This disables the NLM (Network Lock Manager) protocol, meaning POSIX advisory file locks (`flock`, `fcntl`) are not coordinated across agents.
 
 This is safe for the common case of single-agent-per-volume. For multi-agent coordination (swarms), use the [ResourceLock](/docs/workflows/swarms#resource-locking) mechanism provided by the swarm coordination context instead of POSIX locks.
 

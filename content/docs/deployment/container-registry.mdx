@@ -67,46 +67,27 @@ image_pull_policy: "Never"
 
 ## Registry Authentication
 
-### Public Registries (Phase 1)
+### Public Registries
 
 Standard runtime images pull from Docker Hub without authentication. Custom runtime images from public repositories (Docker Hub, GHCR public repos) also require no credentials.
 
-### Private Registries (Phase 1)
+### Private Registries
 
-Credentials for private registries are injected via node configuration. The intended configuration shape uses a `dockerconfigjson`-format secret.
-
-Docker stores credentials in `~/.docker/config.json`. Podman uses `~/.config/containers/auth.json` (or `${XDG_RUNTIME_DIR}/containers/auth.json`). Both formats are compatible -- the orchestrator reads the appropriate file based on the active container runtime.
+Credentials for private registries are set in the node configuration under `spec.registry_credentials`: one entry per registry, each with `registry` (a host prefix matched against the image reference, so `ghcr.io` matches `ghcr.io/myorg/agent:v1.0`), `username`, and `password` (a password or personal access token; `env:VAR_NAME` reads it from an environment variable).
 
 ```yaml
-# In node-config
-secrets:
-  ghcr-credentials:
-    type: dockercfg
-    data:
-      .dockerconfigjson: |
-        {
-          "auths": {
-            "ghcr.io": {
-              "username": "user@example.com",
-              "password": "ghp_xxxxxxxxxxxx",
-              "auth": "<base64(username:password)>"
-            },
-            "docker.io": {
-              "username": "dockerhub_user",
-              "password": "dckr_pat_xxxx",
-              "auth": "<base64(username:password)>"
-            }
-          }
-        }
+# In aegis-config.yaml
+spec:
+  registry_credentials:
+    - registry: "ghcr.io"
+      username: "ci-bot"
+      password: "env:GHCR_TOKEN"
+    - registry: "docker.io"
+      username: "dockerhub_user"
+      password: "env:DOCKERHUB_TOKEN"
 ```
 
 The orchestrator passes these credentials to the container runtime (Docker or Podman) API when pulling the image. Credentials are never exposed to the agent container.
-
-> **Note:** The `registry_credentials` field in `NodeConfigSpec` is a planned Phase 1 feature and is not yet fully wired in the current release. Track progress in the orchestrator repository.
-
-### Phase 2: Dynamic Credentials via OpenBao
-
-A future phase will support short-lived dynamic credentials sourced from OpenBao (an open-source secrets manager). The credential retrieval happens entirely in the orchestrator — agents never access the secrets store directly.
 
 ---
 
@@ -153,7 +134,7 @@ If the image is not found locally and `image_pull_policy: Never` is set, the exe
 
 ## Pull Failure Scenarios
 
-When an image pull fails, the execution is rejected and no container is started. Phase 1 makes a single attempt with no automatic retries.
+When an image pull fails, the execution is rejected and no container is started. The pull is attempted once, with no automatic retries.
 
 | Scenario | Cause | Resolution |
 |---|---|---|
