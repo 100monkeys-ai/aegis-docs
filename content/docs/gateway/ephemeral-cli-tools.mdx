@@ -21,7 +21,7 @@ This shape exists for tool surfaces that don't fit cleanly behind an HTTP API: `
 |---|---|
 | **Stateless** | No filesystem mutation survives the container. Every run is reproducible from inputs. |
 | **Reproducible** | The image tag is the contract. A workflow run a month from now uses the same code as the run today (subject to image-pull policy). |
-| **Sandboxed** | Default flags drop all capabilities, disable the network, and mount the rootfs read-only. The only writable surfaces are explicitly mounted volumes. |
+| **Sandboxed** | Default flags drop all capabilities, disable the network, and mount the rootfs read-only. The only writable surfaces are explicitly mounted volumes. A tool reaches the network only as described in [Network egress](#network-egress). |
 | **No host contamination** | Failed runs cannot leave config files, credential caches, or background processes on the host. The container is removed regardless of exit code. |
 
 ---
@@ -40,6 +40,7 @@ The `POST /v1/cli-tools` request body has these fields:
 | `default_timeout_seconds` | u32 | yes | Per-invocation wall-clock cap. **Must be ≤ 300** (the engine rejects anything larger as a validation error). |
 | `registry_credential_path` | object \| null | no | A [credential resolution path](/docs/gateway/credential-resolution) used to pull the image from a private registry. Omit for public images. |
 | `credential` | object \| null | no | The secret the tool's container runs with: `{"TenantSecret": {"path", "field", "env"}}`. See [A tool's tenant secret](#a-tools-tenant-secret). Omit for a tool that needs none. |
+| `egress_hosts` | string[] | no | The hosts the tool's container reaches, as plain host names (`api.cloudflare.com`; no scheme, port or path). Omit or leave empty for a tool that needs no network. See [Network egress](#network-egress). |
 
 There are deliberate omissions from the registration shape:
 
@@ -143,7 +144,37 @@ run --rm --network none --read-only --security-opt no-new-privileges --cap-drop 
     <docker_image> <subcommand> <args...>
 ```
 
-Network is **disabled** by default. A CLI tool that needs to talk to an external API — `kubectl` to a control plane, `aws` to an AWS endpoint — currently cannot, with this set of flags. This is a real constraint of the current implementation: the engine hard-codes `--network none` rather than exposing it as per-tool config. If your tool needs network access, the gateway is not yet the right surface for it.
+Network is **disabled** by default. `--network none` is replaced only for a tool that reaches the network, as below.
+
+---
+
+## Network egress
+
+A tool that talks to an external API (`wrangler` to Cloudflare, `kubectl` to a control plane) reaches the network only when all three of these hold:
+
+1. The tool declares the hosts it reaches in `egress_hosts`:
+
+   ```json
+   "egress_hosts": ["api.cloudflare.com"]
+   ```
+
+2. The call runs under a [security context](/docs/gateway/security-contexts) whose `cli_egress` is `{"mode": "open"}`. A context's default is `{"mode": "none"}`. An orchestrator call runs under the security context of the run it belongs to. A call that names no context runs under the gateway's built-in `internal` context, which allows no egress.
+3. The gateway names a container network for such tools: `spec.cli.egress_network` (`SEAL_GATEWAY_CLI_EGRESS_NETWORK`). The operator creates this network with the container runtime.
+
+The container then runs with `--network <egress_network>` in place of `--network none`. A tool that declares no hosts runs with no network under every context.
+
+<Callout type="warn">
+**Egress is not yet restricted to the declared hosts.** `egress_hosts` is stored, returned when the tool is read, and recorded in each invocation's `CliToolInvocationStarted` event, but nothing enforces it yet. A tool on the egress network can reach any host the network can. An egress proxy that admits only the declared hosts is planned. Until it lands, open a context's egress only for tools you trust with the whole network.
+</Callout>
+
+Narrow the egress network itself with a firewall rule. The AEGIS platform deployment uses its guarded step network, `aegis-step-network`, which admits TCP 443 and 22 to public addresses only: no private or link-local ranges, so no internal service and no metadata server.
+
+If the tool declares hosts, the call is refused before any container starts in two cases:
+
+| Refusal | When |
+|---|---|
+| `EGRESS_NOT_ALLOWED` | The call's security context has `cli_egress` `none`. Over gRPC this is `PermissionDenied`. |
+| `EGRESS_NOT_CONFIGURED` | The gateway has no `egress_network`. Over gRPC this is `FailedPrecondition`. |
 
 ---
 
@@ -276,7 +307,7 @@ Like API specs and workflows, every CLI tool is registered against the caller's 
 | Event | When |
 |---|---|
 | `CliToolRegistered` | After a successful `POST /v1/cli-tools`. Records the tool name and image. |
-| `CliToolInvocationStarted` | When the container is about to be launched, after the allowlist and judge have passed. |
+| `CliToolInvocationStarted` | When the container is about to be launched, after the allowlist and judge have passed. Records the tool's declared `egress_hosts`. |
 | `CliToolInvocationCompleted` | When the container exits (success or failure). Records the exit code, captured `stdout`/`stderr` byte lengths, and total duration. |
 | `CliToolSemanticRejected` | When either the allowlist or the semantic judge rejects an invocation. The container is **never started** for a rejected event. |
 | `CredentialExchangeCompleted` / `CredentialExchangeFailed` | Once per invocation that requires a registry credential exchange. |
@@ -289,7 +320,7 @@ Stdout and stderr are captured up to 1 MiB each; anything beyond that is truncat
 
 | Status | Cause |
 |---|---|
-| `400 Validation` | `name` empty; `allowed_subcommands` empty; `default_timeout_seconds` greater than 300; `docker_image` empty. |
+| `400 Validation` | `name` empty; `allowed_subcommands` empty; `default_timeout_seconds` greater than 300; `docker_image` empty; an `egress_hosts` entry that is not a host name. |
 | `403 Forbidden` | Subcommand not in allowlist; semantic judge returned `allowed: false`; tenant mismatch on the invocation request. |
 | `500 Internal` (at invoke time) | Semantic judge required but `SEAL_GATEWAY_SEMANTIC_JUDGE_URL` is not configured; container runtime failed to spawn; container login or logout against a private registry failed; invocation exceeded `default_timeout_seconds`. |
 
