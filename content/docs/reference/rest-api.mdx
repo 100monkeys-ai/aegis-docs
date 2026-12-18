@@ -560,6 +560,21 @@ A key acts in its workspace on every call it makes: SEAL attestation and tool di
 
 ---
 
+## Connected Clients
+
+The MCP clients and aegis CLI sign-ins acting as you ([Connected clients](/docs/zaru/connected-clients)).
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `GET` | `/v1/mcp-connections` | `key:list` | Your active connections, `{mcp_connections, personal_workspace}`. Each has its `id`, `client_id`, `client_name`, `kind` (`mcp` or `cli`), `note`, `workspace` and `profile` (both `null` for `cli`), `profile_name`, `created_at`, `last_used_at` and `noticed`. |
+| `PATCH` | `/v1/mcp-connections/{id}` | `key:create` | Change a connection's `note`, an MCP connection's `workspace` or `profile`, or record its sign-in notice seen with `{"noticed": true}`. The answer is the connection as listed. |
+| `DELETE` | `/v1/mcp-connections/{id}` | `key:revoke` | Revoke it. An MCP client's consent is deleted, and a CLI sign-in's session is ended. Either one is refused from its next call on: a CLI sign-in's token is answered `401` `cli_session_revoked` on every route. |
+| `POST` | `/v1/mcp-connections/cli-sessions` | | Called by `aegis auth login` with the token it has just signed in with: record that session with `{"note"}`. The same session again keeps its connection and takes the new note. |
+
+A `note` is 1 to 128 characters once trimmed, and is stored trimmed. A blank one is refused `400` "A connection's note says what it is for: give it 1 to 128 characters, not only spaces." A `workspace` or `profile` for a CLI connection is refused `400` "A CLI sign-in has no workspace or profile to choose: each command names where it acts." `cli-sessions` answers `403` `not_a_cli_session` to a token that is not the aegis CLI's or that names no session. Another person's connection answers `404`.
+
+---
+
 ## Vault API
 
 The vault is where AEGIS keeps credentials: the connections you store for your agents' tools, and the platform's own secret paths. These routes are how the web client, the CLI and an SDK manage it. Only the orchestrator reaches the secret store behind them, and only one route answers a stored value: your own key, read from your own signed-in session. In the tables below, the Scope column names who a route serves. Every route takes a Keycloak session; an `aegis_` API key is refused `401`.
