@@ -452,16 +452,18 @@ A person's [profiles](/docs/zaru/profiles): a named set of their connections and
 
 ## API Keys
 
-Your `aegis_` API keys. Each key carries the [profile](/docs/zaru/profiles) whose connections it reaches, or none; a key with none reaches none of your connections.
+Your `aegis_` API keys. Each key acts in one **workspace**, your personal workspace or a team workspace you are a member of, and carries the [profile](/docs/zaru/profiles) of that workspace whose connections it reaches, or none; a key with none reaches none of your connections. A key stays yours in either workspace: it is never the team's.
 
 | Method | Path | Scope | Description |
 | ------ | ---- | ----- | ----------- |
-| `GET` | `/v1/api-keys` | `key:list` | Your keys, `{api_keys}`: each its `id`, `name`, `scopes`, `expires_at`, `last_used_at`, `created_at`, `status`, `profile` (an id or `null`) and `profile_name` (the profile's name while it is still yours). Never a key's value. |
-| `POST` | `/v1/api-keys` | `key:create` | Make a key from `name`, `scopes`, `expires_at` and an optional `profile`, one of your profiles' ids; absent or `null` chooses none. |
-| `PATCH` | `/v1/api-keys/{id}` | `key:create` | Set or clear an active key's profile with `{"profile": <profile id or null>}`, answered as `GET /v1/api-keys` lists the key. |
+| `GET` | `/v1/api-keys` | `key:list` | Your keys, `{api_keys, personal_workspace}`: each its `id`, `name`, `scopes`, `expires_at`, `last_used_at`, `created_at`, `status`, `workspace` (your own tenant id, or a team's `t-…`), `profile` (an id or `null`) and `profile_name` (the profile's name in the key's workspace while it is still yours). `personal_workspace` is your own tenant id, as `workspace` names it. Never a key's value. |
+| `POST` | `/v1/api-keys` | `key:create` | Make a key from `name`, `scopes`, `expires_at`, an optional `workspace` (absent: the workspace the request acts in) and an optional `profile`, one of your profiles' ids in that workspace; absent or `null` chooses none. |
+| `PATCH` | `/v1/api-keys/{id}` | `key:create` | Change an active key's `workspace`, its `profile` (an id or `null`), or both, answered as `GET /v1/api-keys` lists the key. A new `workspace` with no `profile` clears the key's profile: a profile names the connections of one workspace. |
 | `DELETE` | `/v1/api-keys/{id}` | | Revoke the key. |
 
-A `profile` that is not one of your profiles' ids, or a `PATCH` body that names no `profile` or names anything but an id or `null`, is refused `400` "'profile' must be the id of one of your profiles, or null." with nothing stored. A key of another person's, a revoked key or none answers `404` "API key not found or already revoked".
+A `profile` that is not one of your profiles' ids in the key's workspace, or a `PATCH` body that names neither `workspace` nor `profile`, or a `profile` that is anything but an id or `null`, is refused `400` "'profile' must be the id of one of your profiles in the key's workspace, or null." with nothing stored. A `workspace` that is neither your own nor a team you are an active member of is refused `400` "'workspace' must be your personal workspace or a team workspace you are a member of." A key created with an operator role keeps its own workspace: a `workspace` for it is refused `400` "This key's workspace cannot be changed." Each change of a key's workspace or profile is recorded.
+
+A key acts in its workspace on every call it makes: SEAL attestation and tool discovery (which the Zaru MCP server and the SDKs use), and `POST /v1/api-keys/validate`, which answers it as `workspace`. Your membership of a team workspace is checked on every call. If you have left the team, the call is refused `403` `key_workspace_not_member`, with a message naming the team, and never acts in another workspace; choose another workspace for the key. A call that sends `X-Tenant-Id` naming any workspace but the key's is refused `403` `key_workspace_mismatch`: change the key's workspace instead. A suspended team workspace is refused `402` as it is for a signed-in member. A key of another person's, a revoked key or none answers `404` "API key not found or already revoked".
 
 ---
 
