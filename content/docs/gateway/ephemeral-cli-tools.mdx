@@ -39,12 +39,53 @@ The `POST /v1/cli-tools` request body has these fields:
 | `require_semantic_judge` | bool | yes | When `true`, every invocation is forwarded to the configured semantic judge LLM for an allow/deny decision before the container starts. |
 | `default_timeout_seconds` | u32 | yes | Per-invocation wall-clock cap. **Must be ≤ 300** (the engine rejects anything larger as a validation error). |
 | `registry_credential_path` | object \| null | no | A [credential resolution path](/docs/gateway/credential-resolution) used to pull the image from a private registry. Omit for public images. |
+| `credential` | object \| null | no | The secret the tool's container runs with: `{"TenantSecret": {"path", "field", "env"}}`. See [A tool's tenant secret](#a-tools-tenant-secret). Omit for a tool that needs none. |
 
 There are deliberate omissions from the registration shape:
 
-- **No `allowed_envs` field.** The gateway does not pass environment variables from agent inputs into the container. If the upstream CLI needs configuration, surface it through subcommand arguments or pre-baked image config.
+- **No `allowed_envs` field.** The gateway does not pass environment variables from agent inputs into the container. If the upstream CLI needs configuration, surface it through subcommand arguments or pre-baked image config. The one variable the gateway sets is the tool's own `credential`, below.
 - **No `mounts` field on the registration.** Filesystem mounts are decided per invocation, not per tool. The agent's invoke request supplies a list of FSAL mounts (NFS-backed volumes) which the gateway materializes as Docker volumes inside the container. Every CLI invocation requires at least one FSAL mount — the gateway rejects invocations with zero mounts as a validation error.
-- **No separate API credential path.** A CLI tool exposes only `registry_credential_path`, used for `docker login` to pull the image. Credentials the CLI itself needs (a kubeconfig, an AWS profile, a Terraform Cloud token) must come from the mounted volume — typically a tenant-managed `secrets` volume — or from a pre-configured image.
+- **A secret's value is never in the registration.** `credential` names where the secret is; the value reaches only the container started for a call.
+
+---
+
+## A tool's tenant secret
+
+A CLI that needs a token of its own (wrangler's `CLOUDFLARE_API_TOKEN`, flyctl's `FLY_API_TOKEN`, a Terraform Cloud token) gets it through `credential`:
+
+```json
+"credential": {
+  "TenantSecret": { "path": "cloudflare/pages-deploy", "field": "token", "env": "CLOUDFLARE_API_TOKEN" }
+}
+```
+
+- `path` and `field` name the secret `secrets/<path>#<field>` in the **calling tenant's** vault. `path` is one or more `/`-separated segments of letters, digits, `-`, `_` and `.`, with no `.` or `..` segment; `field` is one such segment. Anything else is refused `400`.
+- `env` is the environment variable the value is set as: `A`–`Z`, `0`–`9` and `_`, not starting with a digit.
+
+For each call, the orchestrator reads the secret under the run's own tenant and **seals it to the gateway** with HPKE (RFC 9180, base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), bound to that one call: its execution, its tool and its tenant. The gateway has no access to tenants' vaults. It:
+
+1. opens the sealed value before anything runs;
+2. passes the variable to the container by name only (`--env CLOUDFLARE_API_TOKEN`), with the value in the container CLI's own environment, so it is on no command line;
+3. replaces every occurrence of the value in the tool's stdout and stderr with `[REDACTED]`;
+4. keeps it in no log, event or answer, and drops it when the call ends.
+
+A call is refused before any container starts when:
+
+| Refusal | When |
+|---|---|
+| `CREDENTIAL_MISSING` | The tool names a `credential` and the call carries none. An agent's SEAL call never carries one: such a tool is run by the orchestrator. |
+| `CREDENTIAL_KEY_STALE` | The value was sealed to another key, or for another call. The key is made when the gateway starts and is never stored, so after a restart the sealer fetches it again and reseals. |
+| `INVALID_ARGUMENTS` | The call carries a credential for a tool that names none. |
+
+### `GET /v1/seal/credential-key`
+
+Operator only. Answers the key a credential is sealed to:
+
+```json
+{ "suite": "DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305", "public_key": "<base64 X25519 public key>" }
+```
+
+The HPKE `info` is `aegis-seal-gateway/cli-credential/v1`, and the associated data is the JSON array `["v1", "<execution_id>", "<tool_name>", "<tenant_id>"]` (`""` for no tenant). The sealed value travels as `{"enc", "ciphertext"}`, each base64.
 
 ---
 
