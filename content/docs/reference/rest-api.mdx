@@ -22,7 +22,11 @@ The AEGIS Orchestrator exposes an HTTP API on port `8080` (default). All request
 
 Service accounts (M2M clients using client credentials) may include an `X-Tenant-Id: {tenant-slug}` request header to scope operations to a specific user tenant. Without this header, service account requests scope to the `aegis-system` tenant by default.
 
-This header is ignored for all other identity types (consumer users, operator users).
+Operators ignore this header; they name a tenant with `X-Aegis-Tenant`.
+
+### Team Workspaces
+
+A person may send `X-Tenant-Id: t-{uuid}`, a team's tenant id, to act in that team's workspace. This is what the CLI's `--workspace` flag and `aegis workspace use` send. The request acts in the team's tenant only while the person is an active member of the team: the agent routes (deploy, list, lookup, show, update, status, remove, execute and logs) and the workflow routes all act there. Anyone else is refused `403` with `{"error": "not_a_team_member", "message": "You are not an active member of this team."}`, and the request never acts in their own workspace instead. A suspended team workspace is refused `402`.
 
 ---
 
@@ -43,7 +47,7 @@ Look up a deployed agent by its unique name. Returns the agent's ID and manifest
 | Header          | Required | Description                                                                                        |
 | --------------- | -------- | -------------------------------------------------------------------------------------------------- |
 | `Authorization` | ✓        | Bearer JWT                                                                                         |
-| `X-Tenant-Id`   | No       | For service accounts: scope the lookup to this tenant instead of the default `aegis-system` tenant |
+| `X-Tenant-Id`   | No       | A team's tenant id, to act in that [team workspace](#team-workspaces); for service accounts, scope the lookup to this tenant instead of the default `aegis-system` tenant |
 
 **Response `200`:**
 
@@ -72,7 +76,7 @@ List all deployed agents visible to the caller's resolved tenant context.
 | Header          | Required | Description                                                                                         |
 | --------------- | -------- | --------------------------------------------------------------------------------------------------- |
 | `Authorization` | ✓        | Bearer JWT                                                                                          |
-| `X-Tenant-Id`   | No       | For service accounts: scope the listing to this tenant instead of the default `aegis-system` tenant |
+| `X-Tenant-Id`   | No       | A team's tenant id, to act in that [team workspace](#team-workspaces); for service accounts, scope the listing to this tenant instead of the default `aegis-system` tenant |
 
 **Response `200`:**
 
