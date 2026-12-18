@@ -467,6 +467,14 @@ A target of one `Node` releases that host even while its daemon is down. A group
 
 The answer has `hosts` (each host's result, in run order), `failed_hosts`, and, when the target named hosts that were not run, `skipped`: pairs of `[node id, reason]`.
 
+### `GET /v1/edge/daemon-releases/self`
+
+Answers the orchestrator's own executable as a daemon release: `url` (`https`, from the host the request reached; `null` when that host is not a plain host name), `path`, `sha256`, `size` and `commit` (the commit it was built from, or `null`). Needs no credential and changes nothing. The guide is [The release your orchestrator runs](/docs/guides/hubs-and-spokes#the-release-your-orchestrator-runs).
+
+### `GET /v1/edge/daemon-releases/self/:sha256`
+
+The executable's bytes (`application/octet-stream`), when `:sha256` is its SHA-256. Any other value answers `404` with `{"error": "release_not_served", "sha256": "<the one served>"}`. Needs no credential.
+
 ### `POST /v1/edge/rings`
 
 Declares a hub ring. The body has `name`, `members` (2 to 64 node ids in ring order) and optionally `grace_seconds` (default `120`, at least `10`) and `hold_seconds` (default `600`, longer than the grace). Unknown fields are refused. The guide is [Hub rings](/docs/guides/hubs-and-spokes#hub-rings).
