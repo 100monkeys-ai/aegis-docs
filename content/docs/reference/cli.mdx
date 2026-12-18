@@ -1,6 +1,6 @@
 ---
 title: CLI Reference
-description: Reference for the currently implemented aegis CLI commands and flags.
+description: Reference for the aegis CLI commands and flags.
 ---
 
 # CLI Reference
@@ -29,7 +29,7 @@ When no host is given, the management commands (`agent`, `workflow`, `task`, `cr
 
 The CLI uses a shared output contract for commands that return a finite result set. Use `json` or `yaml` for automation, and `text` or `table` for terminal-oriented use.
 
-Supported structured-output commands include agent, task, workflow, node, config, daemon, status, and update flows that return a bounded summary. Streaming commands such as `agent logs`, `task logs`, and `workflow logs` remain stream-oriented and do not use the generic `--output` renderer. `aegis workflow logs` now renders persisted workflow execution events and can tail the live event stream with `--follow`, while `aegis.workflow.logs` returns paginated execution events instead of a live stream.
+Supported structured-output commands include agent, task, workflow, node, config, daemon, status, and update flows that return a bounded summary. Streaming commands such as `agent logs`, `task logs`, and `workflow logs` remain stream-oriented and do not use the generic `--output` renderer. `aegis workflow logs` renders persisted workflow execution events and can tail the live event stream with `--follow`, while `aegis.workflow.logs` returns paginated execution events instead of a live stream.
 
 `aegis config generate` is the exception to the global `--output` flag: it writes a file and uses `--out <path>` instead.
 
@@ -370,7 +370,7 @@ The report counts entries per kind, tenant and outcome. It never shows a value o
 
 Run it without `--apply` first, then with it, then once more without: the last run should report no `orphaned` entries.
 
-Deletes no longer leave orphans behind:
+Deletes leave no orphans behind:
 
 - Deleting an owning record (a credential, a webhook source, a team, or a tenant) records the vault delete it owes in the same database transaction.
 - Every node retries that delete until the vault confirms it, waiting longer between attempts each time, up to six hours.
@@ -424,7 +424,7 @@ aegis fuse-daemon status --output json
 
 ### `aegis init`
 
-Runs the guided setup wizard. It prepares stack files, configures the node, starts Docker Compose services, verifies health, and can optionally load smoke-test agents. The wizard now defers database migrations to `aegis update` after the daemon is running.
+Runs the guided setup wizard. It prepares stack files, configures the node, starts Docker Compose services, verifies health, and can optionally load smoke-test agents. The wizard defers database migrations to `aegis update` after the daemon is running.
 
 ```bash
 aegis init
@@ -878,7 +878,7 @@ aegis node init
 aegis node init --dev
 ```
 
-The current implementation parses `--dev` but does not change the generated output; treat it as reserved for future development defaults.
+`--dev` is parsed and does not change the generated output.
 
 ### `aegis node join <endpoint>`
 
@@ -905,7 +905,7 @@ aegis node peers
 aegis node peers --output json
 ```
 
-No CLI filters are currently implemented for this command.
+This command has no CLI filters.
 
 ---
 
@@ -950,7 +950,7 @@ aegis config generate --examples
 
 ## Exit Codes
 
-The CLI does not currently publish a stable command-by-command exit code contract beyond standard success/failure process behavior. For automation, prefer structured output and treat non-zero exit status as failure.
+The CLI does not publish a stable command-by-command exit code contract beyond standard success/failure process behavior. For automation, prefer structured output and treat non-zero exit status as failure.
 
 The `aegis edge` family is an exception — it publishes a stable exit-code contract documented under [edge CLI reference](/docs/reference/edge-cli#exit-codes).
 
