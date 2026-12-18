@@ -325,8 +325,35 @@ The five operator-only tools are:
 1. `aegis.agent.delete` — permanently remove an agent definition
 2. `aegis.workflow.delete` — permanently remove a workflow definition
 3. `aegis.task.remove` — permanently remove a task from the execution queue
-4. `aegis.system.info` — retrieve orchestrator system information (version, uptime, cluster state)
-5. `aegis.system.config` — read and modify runtime configuration
+4. `aegis.system.info` — retrieve orchestrator system information (version, status, capabilities)
+5. `aegis.system.config` — read the node configuration, with secrets redacted (read-only)
+
+### The Operator Gate
+
+A context's allow-list is configuration: a node can list any tool in any context. Two tools are also marked **operator-only** on their definition in the orchestrator, `aegis.system.info` and `aegis.system.config`, and no configuration widens who may call them. An operator-only tool is admitted only when both hold:
+
+- the call is in the `aegis-system-operator` context, and
+- the caller is an AEGIS operator identity, or a SEAL session under an active [operator escalation](/docs/zaru/mcp-tools#operator-escalation). The escalation is checked again on every call.
+
+A consumer user, a tenant user and a service account are refused in every context, the operator context included, even when their context's allow-list names the tool. An agent run in the operator context is refused too. In practice an operator calls these tools from a session under an active operator escalation: escalate the session first.
+
+The gate runs after the context's allow-list has admitted the call, and before the run's profile, the semantic judge, the approval gate and the tool itself. A refused call never runs and is never held at the approval gate. It is answered `403` with `status` `policy_violation` and `error.code` `OPERATOR_ONLY` ([error codes](/docs/reference/builtin-tools#the-codes)):
+
+```json
+{
+  "protocol": "seal/v1",
+  "request_id": "3f9c2a71-5b8e-4d0a-9c1e-7a2b6d4e8f10",
+  "status": "policy_violation",
+  "error": {
+    "code": "OPERATOR_ONLY",
+    "message": "aegis.system.config is an operator-only tool: only an AEGIS operator, or a session under an active operator escalation, may call it.",
+    "context": null,
+    "tool": "aegis.system.config"
+  }
+}
+```
+
+The refusal publishes a `PolicyViolation` MCP event with violation type `ToolNotAllowed`, and the tool's name is recorded among the iteration's policy violations.
 
 ### Why the `aegis-system-` Prefix?
 
