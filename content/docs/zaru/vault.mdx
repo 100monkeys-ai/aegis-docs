@@ -115,6 +115,15 @@ An OAuth connection's access token is refreshed when it is within 60 seconds of 
 
 If you decline the card, or let it expire, nothing is saved or deleted. The approval card, the stored request and the logs carry the value's length and fingerprint, never the value. See [Secret Tools](/docs/reference/builtin-tools#secret-tools).
 
+**Where a request's time goes.** Each request this page makes, and each request the Edge, host state, provider state and provider registration pages make for an action, answers with a `Server-Timing` header. A browser's developer tools show it under the request's Timing. It names four hops, in milliseconds:
+
+- `session`: reading your sign-in;
+- `profile`: reading your Zaru web profile for the workspace;
+- `attest`: attesting the SEAL session and signing the call;
+- `core`: the orchestrator's answer.
+
+An example is `session;dur=3.1, profile;dur=8.4, attest;dur=210.0, core;dur=140.2`. A request that stops early carries only the hops it reached. The header carries those names and durations only, never an id, a workspace, a profile or the tool.
+
 ---
 
 ## State Providers and Provider States
