@@ -159,9 +159,6 @@ spec:
 
   # ─── SEAL ───────────────────────────────────────────────────────────────────
   seal:
-    private_key_path: "/etc/aegis/seal/private.pem"
-    public_key_path: "/etc/aegis/seal/public.pem"
-    issuer: "aegis-orchestrator"
     audiences: ["aegis-agents"]
     token_ttl_seconds: 3600
 
@@ -715,15 +712,14 @@ Each `CapabilityConfig` entry:
 
 ### `spec.seal`
 
-Optional. Enables cryptographic agent authorization via SEAL. Required in production.
+Optional. The audiences and lifetime of the SEAL `SecurityToken` JWTs the node issues at attestation. Any other key is refused.
 
-| Key                 | Type     | Default              | Description                                                   |
-| ------------------- | -------- | -------------------- | ------------------------------------------------------------- |
-| `private_key_path`  | string   | —                    | Path to RSA private key PEM for signing `SecurityToken` JWTs  |
-| `public_key_path`   | string   | —                    | Path to RSA public key PEM for verifying `SecurityToken` JWTs |
-| `issuer`            | string   | `aegis-orchestrator` | JWT `iss` claim                                               |
-| `audiences`         | string[] | `[aegis-agents]`     | JWT `aud` claims                                              |
-| `token_ttl_seconds` | u64      | `3600`               | `SecurityToken` lifetime in seconds                           |
+| Key                 | Type     | Default          | Description                                                                                    |
+| ------------------- | -------- | ---------------- | ---------------------------------------------------------------------------------------------- |
+| `audiences`         | string[] | `[aegis-agents]` | JWT `aud` claims. At least one, none empty.                                                    |
+| `token_ttl_seconds` | u64      | `3600`           | `SecurityToken` lifetime in seconds, and that of the SEAL session it opens. Greater than zero. |
+
+The node signs `SecurityToken` JWTs with the RSA private key in the `AEGIS_SEAL_PRIVATE_KEY` environment variable (PEM, PKCS#1 or PKCS#8); without it the node does not start. The JWT `iss` claim is `spec.workload_identity.api_origin`, the node's public API origin (`env:` references resolve), or `aegis-orchestrator` when that is unset. The node publishes the public key at `GET /v1/seal/jwks`, and every token names it by `kid`.
 
 ---
 
