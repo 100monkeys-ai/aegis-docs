@@ -525,7 +525,40 @@ A run that starts from a trunk revision is minted without an attestation, becaus
 | `volumes[].volume` | string | ✓ | | Volume reference. Supports Handlebars: `{{workflow.storage.workspace}}`. |
 | `volumes[].mount_path` | string | ✓ | | Absolute path inside the container. |
 | `volumes[].access_mode` | `read-write` \| `read-only` | ✓ | | Access mode enforced by AegisFSAL. |
-| `transitions` | `object[]` | ✓ | | Ordered transition rules. Evaluated top-to-bottom; first match wins. |
+| `transitions` | `object[]` | ✓ | | Ordered transition rules. Evaluated top-to-bottom; first match wins. An empty list makes the state terminal: the run ends there. |
+| `outcome` | `completed` \| `failed` | | `completed` | How the run ends when it ends in this terminal state. Only a state with `transitions: []` may say `failed`. See [How a run ends](#how-a-run-ends). |
+
+### How a run ends
+
+A run ends when it enters a terminal state, one whose `transitions` list is empty, and runs it. The terminal state's `outcome` decides how the run ends:
+
+- `completed`, the default: the run ends completed, and its `output_template` gives its `final_output`.
+- `failed`: the run ends failed, with an error naming the state, and it has no `final_output`. A caller waiting on the run, a parent's `Subworkflow` step and the run's record all read it as failed.
+
+A run also ends completed when the state it just ran has transitions but none of them matches. So a check that must fail the run routes its failure to a terminal state that says `outcome: failed`:
+
+```yaml
+CHECK:
+  kind: ContainerRun
+  image: "node:24-bookworm"
+  command: ["npm", "test"]
+  transitions:
+    - condition: exit_code_zero
+      target: PASSED
+    - condition: exit_code_non_zero
+      target: FAILED
+PASSED:
+  kind: System
+  command: "echo passed"
+  transitions: []
+FAILED:
+  kind: System
+  command: "echo failed"
+  outcome: failed
+  transitions: []
+```
+
+A state that has transitions and says `outcome: failed` is refused when the workflow is registered: "state 'CHECK' has transitions, so it cannot end the run: only a terminal state (transitions: []) may say outcome: failed". Any value other than `completed` or `failed` is refused as well.
 
 ### `kind: Agent`
 
