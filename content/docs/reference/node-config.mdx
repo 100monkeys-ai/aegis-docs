@@ -306,7 +306,19 @@ spec:
   # ─── External SEAL Tooling Gateway ───────────────────────────────
   seal_gateway:
     # gRPC endpoint URL for aegis-seal-gateway
-    url: "http://aegis-seal-gateway:50055"
+    url: "https://aegis-seal-gateway:50055"
+    # Remote MCP servers the gateway serves (its spec.mcp_servers[].name)
+    remote_servers:
+      - github
+      - name: my-forge
+        grounding_tool: cortex.ground
+        display_name: Carbon Forge # what refusals call it; default: the name
+
+  # ─── Workflow Code Trees ────────────────────────────────────────────────────
+  trees:
+    # The remote_servers entry runs' trees live on. Unset: the one entry
+    # grounded with cortex.ground, if exactly one is.
+    server: my-forge
 
   # ─── Execution Limits ───────────────────────────────────────────────────────
   max_execution_list_limit: 1000
@@ -966,11 +978,51 @@ Pricing is dynamic — the orchestrator fetches available tiers and prices direc
 
 Optional. Configures forwarding of external tool invocations to the standalone SEAL tooling gateway.
 
-| Key   | Type   | Default | Description                                                                             |
-| ----- | ------ | ------- | --------------------------------------------------------------------------------------- |
-| `url` | string | null    | gRPC endpoint URL of `aegis-seal-gateway` (example: `http://aegis-seal-gateway:50055`). |
+| Key              | Type   | Default | Description                                                                                                                                               |
+| ---------------- | ------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`            | string | null    | gRPC endpoint URL of `aegis-seal-gateway` (example: `https://aegis-seal-gateway:50055`). A call carrying a person's credential is only sent to `https`. |
+| `ca_cert_path`   | path   | null    | PEM file of the CA the gateway's TLS certificate is verified against. Absent: the system's root certificates.                                            |
+| `remote_servers` | list   | `[]`    | The remote MCP servers the gateway serves, each by the name the gateway registers it under (its `spec.mcp_servers[].name`). See below.                   |
 
 If omitted, orchestrator does not forward unknown/external tools to the gateway and continues with built-in routing only.
+
+Each `remote_servers` entry is either a bare name or an object:
+
+| Key              | Type     | Default | Description                                                                                                                                                                          |
+| ---------------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`           | string   | —       | The gateway's name for the server: lowercase letters, digits and hyphens. A tool `<name>.<tool>` is called with the acting person's own credential for that server.                 |
+| `grounding_tool` | string   | null    | The server's tool a person's token is grounded with when it is stored, rotated or introspected (`cortex.ground` for Carbon Forge, `get_me` for GitHub). Absent: no grounding.     |
+| `former_names`   | string[] | `[]`    | Names the server was known by before `name`. A tool, contexts key, pattern or binding naming a former name is read as naming this server; nothing lists a former name.            |
+| `display_name`   | string   | null    | The name people read the server by in refusals, such as "You have not connected Carbon Forge". Absent: the `name` itself.                                                         |
+
+```yaml
+seal_gateway:
+  url: "https://aegis-seal-gateway:50055"
+  remote_servers:
+    - github
+    - name: my-forge
+      grounding_tool: cortex.ground
+      display_name: Carbon Forge
+```
+
+---
+
+### `spec.trees`
+
+Optional. Where workflow runs' code trees live. A run that names `trees` at its start materializes a Carbon Forge tree, and its tree actions (`tree_diff`, `tree_write`, `tree_land`) call that Carbon Forge through the SEAL gateway.
+
+| Key      | Type   | Default | Description                                                                                                       |
+| -------- | ------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `server` | string | null    | The `seal_gateway.remote_servers` entry (by its name or a former name) that runs' trees live on.                 |
+
+When `server` is set, it must name an entry of `seal_gateway.remote_servers`, or the orchestrator refuses to start and names the setting.
+
+When `server` is not set, the orchestrator uses the one `remote_servers` entry whose `grounding_tool` is `cortex.ground`, the Carbon Forge grounding tool. If no entry or more than one entry is grounded with `cortex.ground`, the node still starts. A run that names a tree is then refused with a message asking you to set `spec.trees.server`; with several candidates, the message lists them. Set `server` explicitly on any node whose runs use trees, so the choice never depends on detection.
+
+```yaml
+trees:
+  server: my-forge
+```
 
 ---
 
