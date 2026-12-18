@@ -49,9 +49,22 @@ gRPC reuses the same authentication mechanisms as REST, transported via gRPC met
 
   The token is validated against the same JWKS + issuer + audience + role-claim configuration used by REST. If `auth_disabled` is set, the check is bypassed (development only).
 
-- **Invocation endpoints** (`GatewayInvocationService.InvokeWorkflow`, `InvokeCli`, `ListTools`) are intended for trusted internal callers (the orchestrator). They do **not** require operator auth on the gRPC surface — the orchestrator is the auth boundary. If you expose this gRPC port externally, gate it at the network or service-mesh layer.
+- **Invocation endpoints** (`GatewayInvocationService.InvokeWorkflow`, `InvokeCli`, `ListTools`) require the same operator `authorization` metadata. The orchestrator calls them with its service-account token.
 
-This is an asymmetry vs REST: there is no SEAL-envelope variant of `Invoke*` over gRPC. gRPC invocation is a trusted-orchestrator API; SEAL signed envelopes are the REST authentication mechanism for untrusted callers.
+### The tenant an invocation acts for
+
+`InvokeWorkflow` and `InvokeCli` resolve the tool's name in a tenant: that tenant's own registration, else a global one, as a SEAL call does. The tenant comes from the request's `tenant_id`, held to the verified operator token:
+
+| The request's `tenant_id` | The caller | The call acts for |
+|---|---|---|
+| empty | any | the token's own tenant (its `tenant_id` claim), or none: global names only |
+| the token's own tenant | any | that tenant |
+| another tenant | a service account | the tenant the request names (delegation) |
+| another tenant | anyone else | refused, `PERMISSION_DENIED` |
+
+A tenant's own CLI tool or workflow is reachable only for that tenant. Named for another tenant, the call answers not found, as if the tool did not exist.
+
+There is no SEAL-envelope variant of `Invoke*` over gRPC. gRPC invocation is the orchestrator's API, authenticated by its operator token; SEAL signed envelopes authenticate agents over REST.
 
 ---
 
@@ -127,7 +140,7 @@ message InvokeWorkflowRequest {
   string workflow_name = 2;
   string input_json = 3;            // JSON-encoded input matching the workflow's input_schema
   string zaru_user_token = 4;       // Optional end-user token for tenant-scoped credential resolution
-  string tenant_id = 5;
+  string tenant_id = 5;             // The tenant the call acts for; see "The tenant an invocation acts for"
 }
 
 message InvokeWorkflowResponse {
@@ -147,7 +160,7 @@ message InvokeCliRequest {
   string subcommand = 3;
   repeated string args = 4;
   repeated FsalMount fsal_mounts = 5;
-  string tenant_id = 6;
+  string tenant_id = 6;             // The tenant the call acts for; see "The tenant an invocation acts for"
 }
 
 message InvokeCliResponse {
@@ -166,11 +179,11 @@ message ToolSummary {
 }
 ```
 
-`InvokeWorkflow` and `InvokeCli` execute the named tool with the same engine the SEAL invocation path uses; the difference is that the caller is implicitly trusted (the orchestrator), so there is no envelope verification. The result is returned as a JSON string in `result_json` for workflows, or split into `exit_code` / `stdout` / `stderr` for CLI tools.
+`InvokeWorkflow` and `InvokeCli` execute the named tool with the same engine the SEAL invocation path uses. The caller is the orchestrator, authenticated by its operator token rather than a SEAL envelope. The result is returned as a JSON string in `result_json` for workflows, or split into `exit_code` / `stdout` / `stderr` for CLI tools.
 
 `ExploreApi` is the gRPC equivalent of `POST /v1/explorer` — it requires operator auth and returns sliced upstream API responses.
 
-`ListTools` mirrors `GET /v1/tools` over gRPC. It does not require operator auth on the gRPC surface (it is callable by the orchestrator without metadata).
+`ListTools` mirrors `GET /v1/tools` over gRPC, with operator auth.
 
 ---
 
@@ -266,9 +279,9 @@ OPERATOR_JWT = "eyJ..."
 channel = grpc.insecure_channel("gateway-host:50055")
 client  = sgw_grpc.GatewayInvocationServiceStub(channel)
 
-# The orchestrator-trusted invocation path: no operator auth needed for
-# InvokeWorkflow over gRPC. (Add metadata if you front the gRPC port with
-# a service mesh that asserts identity.)
+# Invocation needs the operator token. A service-account token may act for
+# the tenant it names; any other token acts for its own tenant only.
+metadata = [("authorization", f"Bearer {OPERATOR_JWT}")]
 request = sgw.InvokeWorkflowRequest(
     execution_id  = "exec-8a9f7b3c",
     workflow_name = "create-github-issue",
@@ -281,7 +294,7 @@ request = sgw.InvokeWorkflowRequest(
     tenant_id     = "tenant-acme",
 )
 
-response = client.InvokeWorkflow(request)
+response = client.InvokeWorkflow(request, metadata=metadata)
 print(json.loads(response.result_json))
 ```
 
@@ -361,7 +374,7 @@ Pool starvation, validation failures, and internal errors are logged with `handl
 
 ## Limitations
 
-- **No SEAL envelope variant on gRPC.** SEAL signed envelopes are a REST-only authentication mechanism. The gRPC `Invoke*` calls assume a trusted orchestrator caller and skip envelope verification. To accept arbitrary callers over gRPC, front the port with mTLS and a service mesh that authenticates peers.
+- **No SEAL envelope variant on gRPC.** SEAL signed envelopes are a REST-only authentication mechanism. The gRPC `Invoke*` calls authenticate the orchestrator by its operator token, not by an envelope.
 - **No streaming RPCs today.** All RPCs are unary. Long-running workflows return a single response when complete.
 - **Web UI is REST-only.** The gateway's bundled Web UI talks exclusively to REST. There is no gRPC-Web bridge in the default deployment.
 - **API spec management is REST-only.** There is no gRPC service for `ApiSpec`, `SealSession`, `SecurityContext`, or `EphemeralCliTool` CRUD. Use the REST control plane for those.
