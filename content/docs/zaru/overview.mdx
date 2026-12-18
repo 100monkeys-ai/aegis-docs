@@ -93,10 +93,10 @@ Zaru uses Stripe for subscription management. Each consumer user's `ZaruTier` is
 Tier changes flow through the system as follows:
 
 ```text
-Stripe webhook → Orchestrator → Keycloak (zaru_tier attribute) → JWT claim → SecurityContext
+Stripe webhook → Orchestrator (subscription and teams) → tier read at each check → SecurityContext
 ```
 
-The orchestrator updates the user's `zaru_tier` attribute in the `zaru-consumer` Keycloak realm. The next JWT issued for that user carries the updated `zaru_tier` claim, which the `ZaruAuthMiddleware` uses to resolve the appropriate `SecurityContext`. The orchestrator's limits do not wait for that: each is checked against the tier your subscription and active teams give you at that moment, whatever an existing token says. A session attested before the change keeps its tier's tool list until it attests again.
+The orchestrator records the subscription and also writes the user's `zaru_tier` attribute in the `zaru-consumer` Keycloak realm, for clients that show the plan. The orchestrator never reads that claim: every limit is checked against the tier your subscription and active teams give you at that moment, and a session is attested in that tier's `SecurityContext`, whatever tier an existing token names. A session attested before the change keeps its tier's tool list until it attests again.
 
 ### Self-Hosted Deployments
 
@@ -109,7 +109,7 @@ Alongside the consumer tiers above, AEGIS supports a separate **operator** tier 
 | Dimension       | Consumer (Zaru)                                                                  | Operator (AEGIS)                               |
 | --------------- | -------------------------------------------------------------------------------- | ---------------------------------------------- |
 | Keycloak realm  | `zaru-consumer` (shared realm; each user gets a per-user tenant `u-{uuid}`)      | `aegis-system`                                 |
-| JWT claims      | `zaru_tier` (`Free`, `Pro`, `Business`, `Enterprise`) + `tenant_id` (`u-{uuid}`) | `aegis_role` (`admin`, `operator`, `readonly`) |
+| JWT claims      | `tenant_id` (`u-{uuid}`); `zaru_tier` is informational only, never read by the orchestrator | `aegis_role` (`admin`, `operator`, `readonly`) |
 | Identity kind   | `IdentityKind::ZaruUser`                                                         | `IdentityKind::Operator`                       |
 | SecurityContext | `zaru-free`, `zaru-pro`, `zaru-business`, `zaru-enterprise`                      | `aegis-system-operator`                        |
 
