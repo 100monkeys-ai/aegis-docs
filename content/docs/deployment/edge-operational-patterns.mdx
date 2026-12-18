@@ -146,20 +146,18 @@ There are two paths, depending on whether you have access to the host.
 ### Host-side (you can shell into the host)
 
 ```bash
-aegis edge logout                # deletes node.token, node.key
-aegis edge service uninstall     # removes the service unit
-rm -rf ~/.aegis/edge             # purge state
+aegis edge logout --workspace <ws>   # revokes the host, removes the service unit and ~/.aegis/edge
 ```
 
-The remote `EdgeDaemon` row remains on the controller until an operator revokes it explicitly. The daemon will appear `Disconnected` indefinitely.
+`aegis edge logout` revokes the host through the `aegis.edge.host.revoke` tool over SEAL before it clears local state. With `--no-server` (or without a login), the remote `EdgeDaemon` row remains on the controller until an operator revokes it explicitly, and the daemon appears `Disconnected` indefinitely.
 
 ### Operator-side (you can't get to the host)
 
 ```bash
-aegis edge keys revoke-remote <node-id>
+aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
-The server marks the daemon `Revoked`, blacklists its `NodeSecurityToken`, and drops the stream. The daemon's next reconnect attempt fails attestation. The host owner must obtain a fresh enrollment token and re-enroll if they want to rebind.
+The CLI calls the `aegis.edge.host.revoke` tool over SEAL. The server marks the daemon `Revoked`, blacklists its `NodeSecurityToken`, and drops the stream. The daemon's next reconnect attempt fails attestation. The host owner must obtain a fresh enrollment token and re-enroll if they want to rebind.
 
 ### Tenant-deletion cascade
 
@@ -174,7 +172,7 @@ When a tenant is deleted, every edge daemon bound to that tenant is automaticall
 ```bash
 # 1. Rotate the suspect host immediately.
 aegis edge keys rotate                   # run on the host, or:
-aegis edge keys revoke-remote <node-id>  # if you can't reach the host
+aegis edge keys revoke-remote <node-id> --workspace <ws>  # if you can't reach the host
 
 # 2. Check command history in Zaru for any unexpected dispatches in the suspected window.
 # 3. Audit logs from the host.

@@ -32,15 +32,16 @@ By the end you'll know how to:
 ```bash
 aegis edge fleet run \
   --target <expr> \
-  --tool <tool-name> [--arg key=value]... \
-  [--mode parallel|sequential|rolling=N] \
+  --tool <tool-name> [--args '<json object>'] \
+  [--mode sequential|parallel|rolling=N] \
   [--max-concurrency N] \
   [--on-error fail-fast|continue|stop-after=N] \
   [--require-min N] \
-  [--deadline 60s]
+  [--deadline-secs 60] \
+  --workspace <ws>
 ```
 
-Per-node results stream live; when every per-node call has terminated, a final summary is printed.
+The CLI calls the `aegis.edge.fleet.invoke` tool over a SEAL session in the workspace named with `--workspace` (`personal`, or a team's tenant id `t-...`), under your own security context. When every per-node call has terminated, it prints each host's outcome and exits non-zero if a host failed or the run was cancelled. `--output json` prints the tool's whole answer.
 
 ### `<expr>` — target shorthand
 
@@ -60,10 +61,11 @@ You want to know which kernel every Linux host in your fleet is running. Read-on
 ```bash
 aegis edge fleet run \
   --target tags=linux \
-  --tool cmd.run --arg cmd="uname -r" \
+  --tool cmd.run --args '{"cmd":"uname -r"}' \
   --mode parallel \
   --on-error continue \
-  --deadline 10s
+  --deadline-secs 10 \
+  --workspace <ws>
 ```
 
 Streamed output (each line tagged with the originating node):
@@ -88,10 +90,11 @@ You want to restart `nginx` across the web tier, in waves of five, and stop imme
 ```bash
 aegis edge fleet run \
   --target group:web-tier \
-  --tool service.restart --arg name=nginx \
+  --tool service.restart --args '{"name":"nginx"}' \
   --mode rolling=5 \
   --on-error stop-after=1 \
-  --deadline 30s
+  --deadline-secs 30 \
+  --workspace <ws>
 ```
 
 Streamed output:
@@ -123,8 +126,9 @@ For safety-critical operations you may want a hard floor: "if fewer than 3 hosts
 ```bash
 aegis edge fleet run \
   --target tags=db,prod \
-  --tool cmd.run --arg cmd="systemctl status postgres" \
-  --require-min 3
+  --tool cmd.run --args '{"cmd":"systemctl status postgres"}' \
+  --require-min 3 \
+  --workspace <ws>
 ```
 
 If only 2 hosts match, the dispatch is refused upfront and no per-node call is made:
@@ -165,7 +169,7 @@ The preview is also available in Zaru's fleet launcher modal as the **Selector P
 If a fleet run is taking too long or you realize it's misconfigured, cancel it by `fleet_command_id`:
 
 ```bash
-aegis edge fleet cancel a3f4...c8d2
+aegis edge fleet cancel a3f4...c8d2 --workspace <ws>
 ```
 
 The dispatcher broadcasts `Cancel` to every in-flight per-node command. Any wrapped tool that respects context cancellation halts; native external processes get a SIGTERM. Already-completed nodes are unaffected.
@@ -182,16 +186,18 @@ You've built a new binary, copied it to a known location on every host, and want
 # Wave 1: validate the new binary on a smoke-test host.
 aegis edge fleet run \
   --target @n-smoke-test-host \
-  --tool cmd.run --arg cmd="/opt/myapp/bin/new --version" \
-  --deadline 5s
+  --tool cmd.run --args '{"cmd":"/opt/myapp/bin/new --version"}' \
+  --deadline-secs 5 \
+  --workspace <ws>
 
 # Wave 2: roll across the fleet, 3 at a time, halt on first failure.
 aegis edge fleet run \
   --target group:myapp-fleet \
-  --tool myapp.swap --arg version=2.4.0 \
+  --tool myapp.swap --args '{"version":"2.4.0"}' \
   --mode rolling=3 \
   --on-error stop-after=1 \
-  --deadline 30s
+  --deadline-secs 30 \
+  --workspace <ws>
 ```
 
 Two-phase rollouts (canary → fleet) become a habit, not a special case.

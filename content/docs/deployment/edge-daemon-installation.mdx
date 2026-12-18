@@ -278,12 +278,10 @@ For rolling fleet upgrades, see [edge operational patterns](/docs/deployment/edg
 ## Uninstalling
 
 ```bash
-aegis edge logout              # local revocation: deletes node.token, node.key
-aegis edge service uninstall   # removes the service unit / plist / NSSM entry
-rm -rf ~/.aegis/edge           # purge any remaining state
+aegis edge logout --workspace <ws>   # revokes the host, removes the service unit and ~/.aegis/edge
 ```
 
-The remote `EdgeDaemon` row remains in the controller until an operator runs `aegis edge keys revoke-remote <node-id>` (or it cascades from tenant deletion). Uninstalling the local daemon does not by itself revoke the binding — but the daemon will never reconnect, so the row will appear `Disconnected` indefinitely.
+`aegis edge logout` revokes the host through the `aegis.edge.host.revoke` tool over SEAL before it clears local state. With `--no-server` (or without a login), the remote `EdgeDaemon` row remains in the controller until an operator runs `aegis edge keys revoke-remote <node-id> --workspace <ws>` (or it cascades from tenant deletion); the daemon never reconnects, so the row appears `Disconnected` indefinitely.
 
 ---
 

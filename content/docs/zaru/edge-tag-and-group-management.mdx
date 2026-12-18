@@ -52,11 +52,11 @@ Changes take effect immediately — the next selector evaluation against this ho
 ### Add tags from the CLI
 
 ```bash
-aegis edge tag add <node-id> prod db-host
-aegis edge tag rm  <node-id> staging
+aegis edge tag add <node-id> prod db-host --workspace <ws>
+aegis edge tag rm  <node-id> staging --workspace <ws>
 ```
 
-`aegis edge tag` mutates only the operator-managed tag list; it does not touch the daemon-advertised labels.
+`aegis edge tag` mutates only the operator-managed tag list; it does not touch the daemon-advertised labels. Like every CLI change to hosts and groups, it runs its tool (`aegis.edge.host.update`) over a SEAL session in the workspace named with `--workspace` (`personal`, or a team's tenant id `t-...`).
 
 ### Listing tags
 
@@ -134,9 +134,9 @@ EdgeGroup {
 ### Create a group from the CLI
 
 ```bash
-aegis edge group create production-db --selector "tags=prod,db tools=docker"
-aegis edge group create gpu-fleet     --selector "labels=gpu=rtx-4090"
-aegis edge group create everything-but-staging --selector "tags=NoneOf(staging)"
+aegis edge group create production-db --selector "tags=prod,db tools=docker" --workspace <ws>
+aegis edge group create gpu-fleet     --selector "labels=gpu=rtx-4090" --workspace <ws>
+aegis edge group create everything-but-staging --selector "tags=NoneOf(staging)" --workspace <ws>
 ```
 
 The selector grammar is the same shorthand used in `--target`:
@@ -158,9 +158,11 @@ The selector grammar is the same shorthand used in `--target`:
 
 ```bash
 aegis edge group ls
-aegis edge group set-pinned production-db --add n-7a3b2f --rm n-1c8d4e
-aegis edge group rm production-db
+aegis edge group set-pinned <group-id> --members <node-id> --members <node-id> --workspace <ws>
+aegis edge group rm <group-id> --workspace <ws>
 ```
+
+`set-pinned` replaces the pinned members with the ones listed; `ls` shows each group's id.
 
 The Zaru UI exposes the same operations.
 
@@ -173,13 +175,13 @@ Pinned members are an escape hatch — a list of node ids that are _always_ incl
 Use sparingly. Pinned membership is a workaround for "the selector almost gets it right but I need to force-include this one host." If you find yourself pinning more than a couple of nodes, that's a signal the selector is wrong and you should fix it.
 
 ```bash
-aegis edge group set-pinned production-db --add n-7a3b2f
+aegis edge group set-pinned <group-id> --members <node-id> --workspace <ws>
 ```
 
 To exclude a host that the selector currently matches, **add a negative tag** rather than pinning the absence:
 
 ```bash
-aegis edge tag add n-7a3b2f decommission
+aegis edge tag add <node-id> decommission --workspace <ws>
 # Update the group selector to: tags=AllOf(prod,db) AND tags=NoneOf(decommission)
 ```
 
