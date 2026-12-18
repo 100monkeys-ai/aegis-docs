@@ -113,6 +113,22 @@ Add `CLOUDFLARE_API_TOKEN` (with **Cloudflare Pages: Edit** permission) to the r
 
 ---
 
+## Addresses Google already crawled
+
+`public/_redirects` sends a former documentation URL to the current page with status 301. That covers a `.mdx` source URL, a slug that moved (`/docs/guides/llm-providers`, `/self-hosting`, `/pricing`, `/deployment/edge-daemon-installation`), and an example filename a crawler resolved against a doc URL (`/docs/workflows/my-pipeline.yaml`).
+
+`functions/_middleware.js` answers 410 for a host path, API route, or placeholder that was never a page (`/usr/local/bin/aegis`, `/v1/workflows`, `/runs/{run_id}`). Those strings stay in the samples. A 301 from one of them onto a doc would publish a false canonical. That file is the only Pages Function. A second file under `functions/` that exports `onRequest` is published as its own route.
+
+Both files are generated from `scripts/search-console-redirects.mjs`. The prebuild check fails when they drift from `content/docs/` or from the Search Console list in that script. Regenerate with:
+
+```bash
+node scripts/search-console-redirects.mjs --write
+```
+
+Cloudflare Pages reads `functions/` from the repository root, beside `out/`, on the Git deployment. `wrangler pages deploy` from this directory does the same because `wrangler.toml` sets the asset directory.
+
+---
+
 ## Project Structure
 
 | Path | Description |
@@ -124,6 +140,8 @@ Add `CLOUDFLARE_API_TOKEN` (with **Cloudflare Pages: Edit** permission) to the r
 | `lib/source.ts` | Fumadocs content source adapter |
 | `source.config.ts` | Fumadocs MDX configuration and frontmatter schema |
 | `wrangler.toml` | Cloudflare Pages deployment configuration |
+| `public/_redirects` | 301s from former documentation URLs to the current page |
+| `functions/_middleware.js` | 410 for host paths and API samples that were never pages |
 
 ---
 
