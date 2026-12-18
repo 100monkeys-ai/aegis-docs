@@ -25,10 +25,11 @@ A key you store can be read back only by you, from your own signed-in session, a
 | Custom                  | Secret, Variable        | Any value                       |
 | Google (mailbox)        | OAuth2                  | None: **Connect Google** on the Connections page signs you in to Google |
 | Google Calendar         | OAuth2                  | None: **Connect Google Calendar** on the Connections page signs you in to Google |
+| Cloudflare              | OAuth2                  | None: **Connect Cloudflare** on the Connections page signs you in to Cloudflare |
 | IMAP and SMTP (mailbox) | Mailbox                 | Your mail server settings, user name and password, from **Connect by IMAP and SMTP** |
 | CalDAV (calendar)       | Calendar                | Your calendar server's `https://` address, account address and password, from **Connect by CalDAV** |
 
-The last four are connections, made from the **Connections** page rather than **New Credential**: a mailbox for the `mail.*` tools, and a calendar account for the `calendar.*` tools ([Calendar](/docs/zaru/calendar)). Google's mailbox and Google Calendar are two separate sign-ins, each granting only its own service.
+The last five are connections, made from the **Connections** page rather than **New Credential**: a mailbox for the `mail.*` tools, a calendar account for the `calendar.*` tools ([Calendar](/docs/zaru/calendar)), and Cloudflare for the `cloudflare.*` tools and [provider states](/docs/zaru/provider-states). Google's mailbox and Google Calendar are two separate sign-ins, each granting only its own service.
 
 **Add an MCP server**, on that same Connections page, registers a remote HTTP MCP server. Its address is stored with the connection. Its credential is stored in the secret store and is never returned. A personal server stays on the account that created it. See [Your own MCP server](/docs/zaru/mcp-servers).
 
@@ -79,7 +80,13 @@ A grant does not widen which of your connections a run reaches: a run, a schedul
 
 ## OAuth Connections
 
-**OAuth Connections**, in the Vault's navigation, opens the Connections page. Two providers connect by OAuth on the reference deployment: **Google**, a Google mailbox for the `mail.*` tools, and **Google Calendar**, a Google calendar for the `calendar.*` tools. Click **Connect Google** or **Connect Google Calendar** and sign in to Google in your browser; each is its own sign-in, and each grants only its own service. The page also connects a mailbox by its IMAP and SMTP settings and a calendar account by its CalDAV server, each with its account and password rather than a sign-in. Once connected, a run, a schedule or an API key whose profile names that connection can make authenticated requests on your behalf.
+**OAuth Connections**, in the Vault's navigation, opens the Connections page. Three providers connect by OAuth on the reference deployment: **Google**, a Google mailbox for the `mail.*` tools; **Google Calendar**, a Google calendar for the `calendar.*` tools; and **Cloudflare**, for the `cloudflare.*` tools and Cloudflare provider states. Click **Connect Google** or **Connect Google Calendar** and sign in to Google in your browser; each is its own sign-in, and each grants only its own service. The page also connects a mailbox by its IMAP and SMTP settings and a calendar account by its CalDAV server, each with its account and password rather than a sign-in. Once connected, a run, a schedule or an API key whose profile names that connection can make authenticated requests on your behalf.
+
+### Cloudflare
+
+Click **Connect Cloudflare** and sign in to Cloudflare. Cloudflare's own page then lists the permissions Zaru asks for, already ticked: your user and accounts, zones, DNS, Load Balancing (monitors, pools and load balancers), Workers routes and scripts, and Pages, each to read and to edit. Keep ticked the ones your provider states need. A call that needs a permission you left unticked is refused by Cloudflare; connect again and tick it. Zaru holds no Cloudflare client secret: it is named to Cloudflare by a public description of itself, and Cloudflare asks for nothing to be registered.
+
+Once connected, the connection is named by your Cloudflare account's email. It reaches every account your Cloudflare user can reach, as far as the permissions you kept allow. To act as one Cloudflare account only, store an account API token as a **Cloudflare** credential under **New Credential** instead.
 
 The providers offered are the ones the server's `oauth_providers` registers; a server that registers none shows "No OAuth provider is set up on this server yet." GitHub is not one of them: a GitHub token is stored as a credential.
 
