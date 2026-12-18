@@ -1,0 +1,74 @@
+---
+title: Delivering Host State
+description: Action states that plan and apply a HostState, the built-in infra-apply workflow, and a rollout with an http_check between stages.
+---
+
+# Delivering Host State
+
+A workflow reaches hosts through `Action` states, which run with no model in the loop. The state itself is the one you registered in [Managing host state](/docs/guides/host-state). This page is how a run plans it, applies it, and checks that it came up.
+
+## Action states
+
+| Action | Arguments | Does |
+| --- | --- | --- |
+| `host_state_plan` | `name` | Plans a registered `HostState` |
+| `host_state_apply` | `name`; optional `vars` | Applies it, one edge at a time; waits for the run's person to approve |
+| `edge_fleet_invoke` | `target`, `tool`; optional `args`, `security_context`, `mode` | Runs one edge tool over a target; waits for approval |
+| `http_check` | `url` (https); optional `expect_status`, `attempts`, `interval_secs` | A health gate between stages |
+
+A refusal, a failed host, or an unhealthy check fails the state, so its `on_failure` transition takes it. `host_state_plan` changes nothing and does not wait. `host_state_apply` and `edge_fleet_invoke` wait for the run's person to approve, unless that person has set "always allow" for the tool.
+
+`edge_fleet_invoke` is how a workflow runs a one-shot `host.apply`, or any other edge tool, without registering a `HostState`. The target, the tool, and the arguments are on the action.
+
+## The built-in `infra-apply` workflow
+
+`infra-apply` applies one state. Its input is `name`, the `HostState` to apply.
+
+1. **PLAN.** `host_state_plan` plans the state. A refusal ends on `PLAN_REFUSED`.
+2. **APPLY.** `host_state_apply` applies it after your approval, one host at a time, stopping at the first edge that fails. A refusal, a declined approval, or a failed host ends on `APPLY_FAILED`.
+3. **VERIFY.** `host_state_plan` plans again. A converged fleet reports no change. A refusal ends on `VERIFY_FAILED`.
+4. **COMPLETE.** The run records how many hosts each step changed: `planned_changes`, `applied_changes`, and `remaining_changes`. A verify that still finds changes is visible there.
+
+You run it the same way you run any workflow, with input `{"name": "api-host"}`. Compose it once per stage when a rollout is several states.
+
+## A rollout with a health check
+
+A rollout over several states is a workflow of your own, with one stage per state and an `http_check` between stages:
+
+```yaml
+states:
+  CORE:
+    kind: Action
+    action: host_state_apply
+    args: { name: "core-pod" }
+    transitions:
+      - { condition: on_success, target: CORE_HEALTHY }
+      - { condition: on_failure, target: FAILED }
+  CORE_HEALTHY:
+    kind: Action
+    action: http_check
+    args: { url: "https://api.example.com/health", attempts: "10", interval_secs: "6" }
+    transitions:
+      - { condition: on_success, target: EDGE }
+      - { condition: on_failure, target: FAILED }
+```
+
+`http_check` GETs an `https` URL. It retries `attempts` times, `interval_secs` apart, and succeeds when the status is `expect_status`. Those default to 10 attempts, 6 seconds apart, and status 200. A failed check takes `on_failure`, so the next stage does not start.
+
+## A deploy is a new version
+
+A deploy of a new image is a new version of the state. `host_state_apply` takes an optional `vars`, a JSON object such as `{"image_tag": "{{input.image_tag}}"}`. It sets those keys on the state as its next version, then applies that version. Values in `vars` are strings. The registered state is always what was last applied, and each deploy leaves a version. When the keys already have those values, no extra version is stored.
+
+## What can start a run
+
+Any trusted source can start it:
+
+- a person in Zaru
+- an MCP call
+- another workflow
+- a schedule
+- a signed webhook
+
+For a webhook, register a source in your workspace that names the workflow and maps the payload to its input. For example, a published image's tag becomes `image_tag`, and only `sha-*` tags count. The run then acts as the person who registered the source, so its approval step waits for them. See [Configuring Webhooks](/docs/deployment/configuring-webhooks).
+
+Host states, workflows, and webhook sources belong to the active workspace. In Zaru, switch to a team's workspace to manage the team's.

@@ -1,0 +1,68 @@
+---
+title: Host State
+description: A HostState is a registered, versioned description of what an edge host should look like. A plan reports the diff. An apply converges the host.
+---
+
+# Host State
+
+A `HostState` is a registered, versioned resource, like an agent or a workflow. It names the edges it applies to and the resources those edges should converge to. People, workflows, and Zaru all apply the same state and leave the same record.
+
+This page is the model. [Managing host state](/docs/guides/host-state) is how you register, store secrets, plan, and apply. [Delivering host state](/docs/guides/host-state-workflows) is how a workflow does that. The HTTP routes are [Configuration API](/docs/reference/configuration-api).
+
+## A one-shot `host.apply` and a registered state
+
+`host.apply` is the edge tool. You hand it a list of resources. Each resource reads the host first and acts only where it differs, so a second apply changes nothing. With `check: true` it reports each change it would make and changes nothing. That call is one shot: nothing is stored, and the next call has to send the list again. [Recipe 7](/docs/guides/edge-fleet-operations) is that call.
+
+A `HostState` is that same list, kept. You register the manifest once. Plan and apply name it. The active copy is a version, so a later edit and a deploy of a new value are both a new version of the same name. The edge still runs `host.apply`. The orchestrator is what remembers the desired state, fills in secrets, and sends the sealed command.
+
+The edge's security context must allow `host.apply`. A registered apply uses the context the manifest names, or `host-admin` when it names none. See [Edge Host Setup](/docs/zaru/edge-host-setup).
+
+## Who it belongs to
+
+A host state belongs to the tenant of the caller. In Zaru that is the workspace you have open: switch to a team's workspace to manage the team's states. A tenant reaches only its own edges. Another tenant's state and another tenant's hosts are not visible on these routes.
+
+## What a state contains
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: HostState
+metadata:
+  name: api-host
+spec:
+  target: { Selector: { tags: [ { Has: api } ] } }
+  resources:
+    - { id: pkg, kind: package, name: chrony }
+```
+
+`metadata.name` is 1–63 characters: lowercase letters, digits, `-` or `.`, starting with a letter or a digit. `spec.target` is an edge target: one node, a group, a tag selector, or every connected edge of the tenant. `spec.resources` is applied in order. Each resource has an `id` and a `kind`.
+
+| Kind | Ensures |
+| --- | --- |
+| `file` | Content, from a literal; owner, group, and mode; or absence |
+| `directory` | Existence, owner, and mode |
+| `package` | Installed or absent, through the host's package manager |
+| `service` | A systemd unit enabled or disabled, and running or stopped; restarted when a watched resource changed |
+| `user`, `group` | Existence, uid or gid, groups, shell, linger |
+| `sysctl` | A key's value, live and persisted |
+| `firewall` | A firewall rule present or absent |
+| `command` | A command, refused unless `creates`, `unless`, or `onlyif` makes it idempotent |
+| `pod` | A Podman pod as a given user, replaced only when its rendered spec changed |
+
+`spec.vars` holds plain values a resource names as `((vars.NAME))`. `spec.secrets` holds names only: each value is `path#field` in your tenant's host-state secret store. `spec.continue_on_failure` keeps going after a failed resource. It defaults to false, so the first failure stops that host. A placeholder the state does not declare is refused at registration.
+
+## Plan and apply
+
+A plan is check mode. It reports each resource as `ok`, `changed`, or `failed`, with a short diff, and changes nothing. An apply is the same report after the host has been converged. An apply goes to one edge at a time and stops at the first edge that fails.
+
+A plan changes nothing and runs at once. An apply changes hosts, so from Zaru or the MCP tools it waits for your approval, unless you have set "always allow" for `aegis.host_state.apply`.
+
+Registering the same name again stores the next version and leaves it active. The routes that read a state return that active version. Archiving drops it from the active list; it does not log into the host and undo what was applied.
+
+## Where you use it
+
+| Surface | What you do |
+| --- | --- |
+| REST | Register, read, plan, and apply. See [Configuration API](/docs/reference/configuration-api). |
+| MCP | `aegis.host_state.create`, `get`, `list`, `update`, `validate`, `plan`, `apply`, and `archive`. Plan and apply take the state's `name`. |
+| Zaru | Host States under Edge Hosts: list, create, edit as versions, plan, apply with confirmation, and a write-only secret form. |
+| A workflow | The actions on [Delivering host state](/docs/guides/host-state-workflows). |

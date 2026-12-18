@@ -1,0 +1,53 @@
+---
+title: Provider State
+description: A ProviderState is a registered description of objects at a provider. The first provider is Cloudflare. A plan reads and compares. An apply writes only the difference.
+---
+
+# Provider State
+
+A `ProviderState` is the same kind of resource as a [HostState](/docs/concepts/host-state), for objects at a provider rather than files and services on an edge. It is registered, versioned, and kept active or archived. People and workflows apply the same manifest.
+
+Its first provider is Cloudflare, reached through Cloudflare's own MCP server with the Cloudflare token in your Vault. [Managing provider state](/docs/guides/provider-state) is the manifest and the `provider-apply` workflow. Registration routes are [Configuration API](/docs/reference/configuration-api).
+
+## What it declares
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: ProviderState
+metadata:
+  name: api-dns
+spec:
+  provider: cloudflare
+  account_id: 0123456789abcdef0123456789abcdef
+  resources:
+    - { id: api, kind: dns_record, zone: example.com, type: CNAME, name: api.example.com, content: lb.example.com, proxied: true }
+```
+
+`metadata.name` follows the same rule as a host state: 1–63 lowercase letters, digits, `-` or `.`, starting with a letter or a digit. `spec.provider` is `cloudflare`. `account_id` is the Cloudflare account when the token reaches more than one; an account token names its own, and you can omit it. It is 32 hex characters when you set it.
+
+The state belongs to the tenant of the caller. In Zaru, switch to the workspace whose Vault holds the Cloudflare token.
+
+## How a plan differs from an apply
+
+Each resource is read and compared, and only its difference is written. Only the fields you declare are compared. A plan reads and compares. An apply writes the difference, after you approve it.
+
+There is no one-shot edge tool for this. `host.apply` converges a host. A provider state converges objects at Cloudflare, and the calls are Cloudflare's, made as the run's person with the binding that run's contexts chose.
+
+Each resource becomes one generated Cloudflare call. Its declared values are data, never code, and no model writes the call.
+
+## Kinds
+
+| Kind | Object |
+| --- | --- |
+| `dns_record` | A DNS record in a zone. Types are `A`, `AAAA`, `CNAME`, `TXT`, `MX`, `NS`, `SRV`, and `CAA`. |
+| `lb_monitor` | A load-balancing monitor |
+| `lb_pool` | A pool of origins |
+| `load_balancer` | A load balancer |
+
+A resource refers to another resource of the same state by its `id`. A pool names its monitor that way, and a load balancer names its pools that way. Ids in one state are unique.
+
+## Plan, apply, and approval
+
+Plan and apply are workflow actions, `provider_state_plan` and `provider_state_apply`. The built-in workflow `provider-apply` plans, applies after your approval, then plans again. A plan changes nothing and runs at once. An apply waits for the run's person, unless they have set "always allow" for it.
+
+Registering the same name again stores the next version. The routes that read a state return the active version. Archiving drops it from the active list. It does not delete the objects already created at the provider.

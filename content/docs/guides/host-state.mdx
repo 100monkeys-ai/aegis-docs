@@ -1,0 +1,129 @@
+---
+title: Managing Host State
+description: Register a HostState, store its secrets, plan in check mode, and apply. Includes the chrony and api.env examples.
+---
+
+# Managing Host State
+
+This is the operational page for a [HostState](/docs/concepts/host-state): register it, store the secrets it names, plan it, and apply it. Delivery through a workflow is [Delivering host state](/docs/guides/host-state-workflows). The routes are [Configuration API](/docs/reference/configuration-api).
+
+The edge must allow `host.apply`. See [Edge Host Setup](/docs/zaru/edge-host-setup).
+
+## Check a one-shot state first
+
+Before you register anything, you can send `host.apply` once with `check: true`. Nothing is stored, and nothing on the host changes. Read the diffs, then run again without `check`.
+
+```json
+{
+  "check": true,
+  "state": {
+    "resources": [
+      { "id": "pkg", "kind": "package", "name": "chrony" },
+      {
+        "id": "conf",
+        "kind": "file",
+        "path": "/etc/chrony/conf.d/pool.conf",
+        "content": "pool time.cloudflare.com iburst\n",
+        "mode": "0644"
+      },
+      {
+        "id": "svc",
+        "kind": "service",
+        "name": "chrony",
+        "enabled": true,
+        "running": true,
+        "watch": ["conf"]
+      }
+    ]
+  }
+}
+```
+
+Every resource answers `ok`, `changed`, or `failed`, with a short diff. The first failure stops the run unless the state sets `continue_on_failure`. A `command` resource is refused unless `creates`, `unless`, or `onlyif` makes it idempotent. `watch` restarts the service when a named resource changed.
+
+The same three resources are what you put in `spec.resources` when you register the state.
+
+## Register
+
+A registered state names its edges and its resources. This one installs chrony and writes an env file. The password is not in the manifest.
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: HostState
+metadata:
+  name: api-host
+spec:
+  target: { Selector: { tags: [ { Has: api } ] } }
+  vars:
+    port: "8080"
+  secrets:
+    db: "api/db#password"
+  resources:
+    - { id: pkg, kind: package, name: chrony }
+    - id: env
+      kind: file
+      path: /etc/api.env
+      mode: "0600"
+      content: |
+        PORT=((vars.port))
+        DB_PASSWORD=((secret.db))
+```
+
+Register it with `POST /v1/host-states` and a body of `{"manifest_yaml": "<the yaml>"}`, or with `aegis.host_state.create` and the same `manifest_yaml`. The answer is the active version: name, version, status `active`, the target, how many resources, and the manifest as you sent it.
+
+Registering the same name again stores the next version. `PUT /v1/host-states/api-host` does that too, and refuses the call when `metadata.name` is not `api-host`.
+
+A placeholder the state does not declare is refused at registration. `((vars.port))` must have `port` in `spec.vars`. `((secret.db))` must have `db` in `spec.secrets`.
+
+## Secrets and placeholders
+
+`((vars.NAME))` and `((secret.NAME))` are filled in when the state is planned or applied. They use `((…))` so that a file's own `{{…}}` templates pass through untouched. Names are letters, digits, and `_`, and do not start with a digit.
+
+| Placeholder | Filled from | When |
+| --- | --- | --- |
+| `((vars.NAME))` | `spec.vars` | Plan or apply, before the command is sealed |
+| `((secret.NAME))` | The field named in `spec.secrets` | Plan or apply, before the command is sealed |
+| `((facts.PATH))` | The host's own facts | On the edge, before it applies anything |
+| `((facts.PATH\|DEFAULT))` | That fact, or `DEFAULT` when the fact is missing | On the edge |
+
+`((facts.interfaces.wg0|127.0.0.1))` is the host's `wg0` address, or loopback where there is none. The edge refuses the whole state if a fact it needs is missing and has no default.
+
+Secrets:
+
+- **Where they live.** `api/db#password` names the field `password` at `host-states/api/db` in your tenant's own secret store. The path is segments of letters, digits, `-`, `_`, and `.`, with no `..` and no leading `/`. The field is letters, digits, `-`, or `_`.
+- **How you store them.** `PUT /v1/host-state-secrets/api/db` with `{"fields": {"password": "…"}}`. The answer is empty. Sending the path again replaces the fields that were stored there.
+- **What a read returns.** Values are write-only. `GET /v1/host-state-secrets/api/db` answers the path and the field names only.
+- **What the state holds.** The manifest keeps the name `db` and the reference `api/db#password`. The value travels to the edge inside the sealed command. Wherever a report or an error echoes a value, it shows `[secret db]` instead.
+
+A state that names a secret the store cannot read is refused. It is not applied with the placeholder still in the file.
+
+## Plan
+
+`POST /v1/host-states/api-host/plan`, or `aegis.host_state.plan` with `name` `api-host`. You need a bearer token. Check mode reports what each target edge would change and changes nothing. A plan runs at once: it does not wait for approval.
+
+The answer names the state, the version that was planned, `check: true`, the fleet run id, each host's report, hosts that were skipped, and counts of `changed_hosts` and `failed_hosts`. A target that matches no connected edge is refused before a run starts.
+
+Read the diffs before you apply. A second plan after a successful apply reports no change when the host already matches.
+
+## Apply
+
+`POST /v1/host-states/api-host/apply`, or `aegis.host_state.apply` with the same `name`. The body of the route is empty. The registered state is what gets applied.
+
+An apply goes to one edge at a time and stops at the first edge that fails. On each host, resources run in order. The first failed resource stops that host unless the manifest sets `continue_on_failure: true`. A `command` without `creates`, `unless`, or `onlyif` is refused so it cannot run on every apply.
+
+From Zaru or the MCP tools, an apply waits for your approval, unless you have set "always allow" for it. A plan never waits.
+
+Each host has a deadline of 10 minutes, long enough for a package install or an image pull. The answer has the same shape as a plan, with `check: false`. A second apply of the same version changes nothing.
+
+## Failure
+
+| What failed | What you see |
+| --- | --- |
+| The manifest is not valid | Registration is refused. Nothing is stored. `POST /v1/host-states/validate` answers `{ "valid": false, "problems": ["…"] }` and does not store either. |
+| A secret cannot be read | Plan and apply are refused. The message names the secret, not its value. |
+| No connected edge matches the target | Plan and apply are refused. No fleet run starts. |
+| One resource fails | That host stops, unless `continue_on_failure` is set. The resource is `failed` and carries a short diff. |
+| One edge fails | The apply stops. Later edges in the target are not changed by this run. |
+| A report would have echoed a secret | The text shows `[secret NAME]` instead. |
+
+Archiving is `DELETE /v1/host-states/api-host`. The active version is dropped from list and get. The host is left as the last apply left it.

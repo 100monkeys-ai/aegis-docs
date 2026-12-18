@@ -1,0 +1,160 @@
+---
+title: Configuration API
+description: HTTP reference for host states, host-state secrets, and provider states.
+---
+
+# Configuration API
+
+These routes register and read configuration, and they plan or apply a host state. Provider states are planned and applied by the `provider-apply` workflow, not by a `/plan` or `/apply` route. The model is [Host state](/docs/concepts/host-state) and [Provider state](/docs/concepts/provider-state). The guides are [Managing host state](/docs/guides/host-state), [Delivering host state](/docs/guides/host-state-workflows), and [Managing provider state](/docs/guides/provider-state).
+
+This page assumes a user bearer token in `Authorization: Bearer <token>`, and the caller's tenant the same way as the [Edge REST API](/docs/reference/edge-rest-api). In Zaru, the tenant is the workspace you have open. Responses are JSON unless a route answers with an empty body.
+
+A refusal has this body:
+
+```json
+{ "status": 400, "code": "bad_request", "message": "…" }
+```
+
+| HTTP | `code` | When |
+| --- | --- | --- |
+| 400 | `bad_request` | The manifest, the path, or the secret body is not valid, or a plan or apply has no connected edge. |
+| 401 | `unauthorized` | A host-state plan or apply was called without a bearer token. |
+| 404 | `not_found` | No active state of that name, or no secret at that path. |
+| 500 | `internal` | The store could not answer. Host state and provider state both need the orchestrator's database. |
+
+## Host states
+
+A host state is stored as YAML. Every write body is:
+
+```json
+{ "manifest_yaml": "apiVersion: 100monkeys.ai/v1\nkind: HostState\n…" }
+```
+
+A stored state answers:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | `metadata.name` |
+| `version` | The active version. The first registration is version 1. Each later registration of that name adds one. |
+| `status` | `active` on these routes. An archived state is omitted. |
+| `description` | `metadata.description`, or null |
+| `target` | `spec.target` |
+| `resources` | How many resources the spec lists, not the resources themselves |
+| `manifest_yaml` | The manifest as registered |
+| `created_by` | The caller who stored this version |
+| `created_at` | When this version was stored |
+
+### `GET /v1/host-states`
+
+Lists the caller's active host states, ordered by name.
+
+### `POST /v1/host-states`
+
+Registers `manifest_yaml` as the next active version of the name inside the manifest. The answer is the stored state.
+
+### `POST /v1/host-states/validate`
+
+Checks `manifest_yaml` and stores nothing.
+
+```json
+{ "valid": true, "problems": [] }
+```
+
+`valid` is false when `problems` lists every problem with the manifest.
+
+### `GET /v1/host-states/{name}`
+
+Returns the active version of `name`.
+
+### `PUT /v1/host-states/{name}`
+
+Registers the next version. Refused when `metadata.name` is not `{name}`.
+
+### `DELETE /v1/host-states/{name}`
+
+Archives the active version. The answer is empty, `204`. A later get or plan answers `404`.
+
+### `POST /v1/host-states/{name}/plan`
+
+### `POST /v1/host-states/{name}/apply`
+
+Both routes take no body. Both require a bearer token. Plan is check mode: it reports the diff and changes nothing. Apply converges the edges. Both run as soon as you call them. Zaru asks you to confirm an apply before it sends one, and a workflow's `host_state_apply` waits for the run's person.
+
+The answer:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The state |
+| `version` | The version that ran |
+| `check` | `true` for plan, `false` for apply |
+| `fleet_command_id` | The fleet run |
+| `hosts` | One entry per edge that ran: `node_id`, `ok`, and `report` or `error` when present |
+| `skipped` | Edges the target named that were not reached. Each entry is a node id and a reason. |
+| `changed_hosts` | Edges that changed, or would change in check mode |
+| `failed_hosts` | Edges that failed |
+
+`report` is the `host.apply` report. Each resource is `ok`, `changed`, or `failed`, with a short diff. A secret value in that report is shown as `[secret NAME]`.
+
+The same operations are the MCP tools `aegis.host_state.create`, `update`, `get`, `list`, `validate`, `plan`, `apply`, and `archive`. Create, update, and validate take `manifest_yaml`. The others take `name`. From Zaru or those tools, an apply waits for your approval unless you have set "always allow" for it. A plan runs at once. See [Host state](/docs/concepts/host-state).
+
+## Host-state secrets
+
+A secret a manifest names as `path#field` is stored here. `path` is everything before `#`.
+
+### `PUT /v1/host-state-secrets/{path}`
+
+```json
+{ "fields": { "password": "…" } }
+```
+
+Stores the fields at `host-states/{path}` in the caller's own secret store, replacing what was there. The answer is empty, `204`. At least one field is required. A field name is letters, digits, `-`, or `_`. The path is segments of letters, digits, `-`, `_`, or `.`, with no `..`.
+
+Values are write-only. This route never returns them.
+
+### `GET /v1/host-state-secrets/{path}`
+
+Answers the names stored at that path, never the values.
+
+```json
+{ "path": "api/db", "fields": ["password"] }
+```
+
+`404` when nothing is stored there.
+
+## Provider states
+
+A provider state uses the same `manifest_yaml` body. The stored answer uses `provider` instead of `target`:
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `version`, `status`, `description` | As for a host state |
+| `provider` | `spec.provider` (`cloudflare`) |
+| `resources` | How many resources the spec lists |
+| `manifest_yaml` | The manifest as registered |
+| `created_by`, `created_at` | Who stored this version, and when |
+
+### `GET /v1/provider-states`
+
+Lists the caller's active provider states.
+
+### `POST /v1/provider-states`
+
+Registers `manifest_yaml` as the next active version of the name inside the manifest.
+
+### `POST /v1/provider-states/validate`
+
+Same answer shape as host-state validate. Stores nothing.
+
+### `GET /v1/provider-states/{name}`
+
+Returns the active version.
+
+### `PUT /v1/provider-states/{name}`
+
+Registers the next version. Refused when `metadata.name` is not `{name}`.
+
+### `DELETE /v1/provider-states/{name}`
+
+Archives it. The answer is empty, `204`.
+
+Plan and apply are the workflow actions `provider_state_plan` and `provider_state_apply`. The built-in workflow that runs them is `provider-apply`. See [Managing provider state](/docs/guides/provider-state).
