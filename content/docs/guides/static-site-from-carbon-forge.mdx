@@ -1,0 +1,114 @@
+---
+title: Build and Deploy a Static Site from Carbon Forge
+description: Build a site from one of your Carbon Forge trees and publish it to your own Cloudflare Pages project with the built-in cloudflare-pages-deploy workflow.
+---
+
+{/* DRAFT (aegis-docs#179): written to ADR-167 D11 (aegis-architecture). Merges when D11 ships:
+    the gateway's TenantSecret credential source, the core `cli_tool` action, and
+    aegis-orchestrator#639 reworked onto it.
+    OPEN before merge: "AEGIS ships a global CLI tool wrangler-pages-deploy" is not live; nothing
+    registers it. #639 settles how it is registered (leaning: a global registration declared by the
+    deployment, its credential resolved under the run's tenant). Make this guide match what is live. */}
+
+# Build and Deploy a Static Site from Carbon Forge with AEGIS
+
+This guide publishes a static site whose source is one of your Carbon Forge trees to one of your Cloudflare Pages projects, with no git host in between. The work is done by the built-in workflow `cloudflare-pages-deploy`. Everything specific to your site is an input: the tree and its revision, the build command and image, the directories, the Pages project, the account, the branch, and where your token is kept. Any static site generator works the same way (Next.js with a static export, Astro, Hugo, Vite, or plain files).
+
+```text
+BUILD (ContainerRun, no secret) → DEPLOY (cli_tool wrangler-pages-deploy, through the SEAL gateway) → COMPLETE
+      └─ failure → BUILD_FAILED                └─ failure → DEPLOY_FAILED
+```
+
+The deploy runs as a SEAL-attested call to the gateway's `wrangler-pages-deploy` CLI tool. The gateway resolves your Cloudflare token for that one container and scrubs it from what comes back. No container of your workflow, its blackboard or its logs ever holds the token, and the deploy is recorded as your run's, made for you.
+
+## Before you start
+
+- **A Carbon Forge tree** in a workspace your run can read, through the Carbon Forge connection your [profile](/docs/zaru/profiles) chooses. You name a revision of it: a trunk revision, or the revision a cut names.
+- **A Cloudflare Pages project** created for direct upload (`wrangler pages project create <name>`, or **Workers & Pages › Create › Pages › Upload assets** in the dashboard), and the ID of the account that holds it.
+- **A Cloudflare API token** that holds **Account › Cloudflare Pages › Edit** on that account and nothing more.
+- **A node that lets steps reach the internet** for `BUILD`, which installs packages with `network_mode: egress`. A node with no step network refuses it with "this node has no egress network for steps" ([`spec.storage.git.step_network`](/docs/reference/node-config#specstorage)). The deploy's egress is the gateway's, set by the security context the CLI tool runs under.
+
+## Keep the token in your vault
+
+Write the token into your workspace's vault under a path of your choosing, for example `cloudflare/pages-deploy` with the field `token`. You can do this from Zaru Web's [Vault › Secrets](/docs/zaru/vault#secrets) or with the [secret tools](/docs/reference/builtin-tools#secret-tools). A write waits for your approval, and the value is never read back. Secrets are read only in a personal or team workspace ([Secrets and Identity](/docs/concepts/secrets-and-identity)).
+
+## Register your deploy tool
+
+AEGIS ships a global CLI tool `wrangler-pages-deploy`: a wrangler image pinned by digest whose entrypoint is `wrangler`, never a shell. It names no credential. Register your own `wrangler-pages-deploy` in your namespace, naming where your token is. A name you register resolves to yours for every run of yours, and no other tenant sees it ([Names](/docs/gateway/management-api#names)).
+
+```json
+// POST /v1/cli-tools on the SEAL gateway, as your tenant
+{
+  "name": "wrangler-pages-deploy",
+  "docker_image": "<the built-in's image, by digest>",
+  "allowed_subcommands": ["pages"],
+  "credential": {
+    "TenantSecret": { "path": "cloudflare/pages-deploy", "field": "token", "env": "CLOUDFLARE_API_TOKEN" }
+  }
+}
+```
+
+The registration names a path, never a value. For each deploy, AEGIS reads that path from your vault under your run's own tenant, never a tenant named in a request, and seals the value to the gateway so that only the gateway can open it. The gateway sets it as `CLOUDFLARE_API_TOKEN` in the one container it starts for the call, scrubs it from that container's output, and keeps nothing after the call. The gateway itself has no access to your vault.
+
+## Run it
+
+Start the workflow as any other. Name the tree under the starting call's top-level `trees`, which takes one `{workspace, path, revision}` ([Trees of a Run](/docs/reference/workflow-manifest#trees-of-a-run)).
+
+```json
+// aegis.workflow.run
+{
+  "name": "cloudflare-pages-deploy",
+  "input": {
+    "project_name": "my-docs",
+    "account_id": "0123456789abcdef0123456789abcdef",
+    "build_command": "npm ci && npm run build",
+    "output_dir": "out",
+    "branch": "preview-1"
+  },
+  "trees": [{ "workspace": "my-workspace", "path": "repos/my-docs", "revision": 42 }]
+}
+```
+
+Follow the run with `aegis.workflow.logs` or `aegis.workflow.wait`. A run that ends in `COMPLETE` has written `deployment_url` to its blackboard. That is the address of the deployment Cloudflare just made.
+
+### Inputs
+
+| Input | Required | Default | What it is |
+|---|---|---|---|
+| `project_name` | yes | | The Pages project to deploy to. |
+| `account_id` | yes | | The Cloudflare account that holds the project. |
+| `build_command` | yes | | The shell command that builds the site, run in the site directory. |
+| `branch` | no | `main` | The Pages branch. The project's production branch makes a production deployment; any other name makes a preview at its own address. |
+| `output_dir` | no | `out` | The directory the build writes, relative to the site directory. |
+| `site_dir` | no | `.` | The site's directory in the tree, relative to the tree's root, for a tree that holds more than the site. |
+| `build_image` | no | `node:24-bookworm` | The container image the build runs in. Use any image that has your toolchain, such as `hugomods/hugo` or `python:3.13`. |
+| `commit_message` | no | `AEGIS cloudflare-pages-deploy` | The message Cloudflare shows for the deployment. |
+
+Paths in `site_dir` and `output_dir` stay inside the tree: an absolute path, or one that climbs out with `..`, ends the run in `BUILD_FAILED` before anything is built.
+
+## What each step does
+
+| State | Kind | What it does | Transitions |
+|---|---|---|---|
+| `BUILD` | `ContainerRun` on `build_image` | Copies the site directory onto the container's own disk, runs `build_command` there, and copies `output_dir` back into the run's tree volume. It reads no secret, so nothing the build runs (an install script, a framework plugin) ever sees the token. | exit 0: `DEPLOY`; otherwise: `BUILD_FAILED` |
+| `DEPLOY` | `cli_tool` `wrangler-pages-deploy` | Calls the gateway, under the run's SEAL session, to run `wrangler pages deploy <output_dir> --project-name --branch --commit-message` in the site directory. The tree is mounted read-only into the tool's container. The gateway resolves your token into that container alone (see [Register your deploy tool](#register-your-deploy-tool)). A `functions/` directory, `_redirects`, `_headers` and a `wrangler.toml` in the site directory deploy as they would from your own machine. The deployment's address is read from wrangler's output. | exit 0: `COMPLETE`; otherwise: `DEPLOY_FAILED` |
+| `COMPLETE` | Action `update_blackboard` | Writes `outcome: complete`, `project_name`, `branch` and `deployment_url`. | none |
+| `BUILD_FAILED`, `DEPLOY_FAILED` | Action `update_blackboard` | Write `outcome` and the step's error output as `sentence`. | none |
+
+## Approving the deploy
+
+A deploy changes something outside AEGIS, so `DEPLOY` waits at the approval gate as the tool it is ([tool approvals](/docs/reference/rest-api#tool-approvals)). Approve it once, or choose "always allow" for your own `wrangler-pages-deploy` and later runs deploy without waiting. A run started by a workload identity rather than a person always waits.
+
+## What is recorded
+
+The gateway records each deploy with the run's execution, your tenant, the person the run acts for and the call's SEAL envelope id. Its `CliToolInvocationStarted` and `CliToolInvocationCompleted` events carry them, so a deployment can be traced to the run that made it, and the run to the person who started it.
+
+## Previews, production and rollback
+
+- **Preview.** Deploy with any `branch` that is not the project's production branch. Each preview gets its own `*.pages.dev` address, and the production site is untouched.
+- **Production.** Deploy with the production branch (often `main`).
+- **Rollback.** Deploy an earlier revision of the tree to the production branch. You can also roll back to an earlier deployment in the Cloudflare dashboard, which needs no build.
+
+## Deploy on every change
+
+To publish each change as it lands, start the workflow from a [schedule](/docs/workflows/schedules) or from your own automation after a landing, naming the tree's new revision. The token never leaves your vault except into the gateway's deploy container, and every run builds exactly the revision it names.
