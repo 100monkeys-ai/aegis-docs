@@ -5,7 +5,7 @@ description: HTTP reference for host states, host-state secrets, the workspace's
 
 # Configuration API
 
-These routes register and read configuration, and they plan or apply a host state. Provider states are planned and applied by the `provider-apply` workflow, not by a `/plan` or `/apply` route. The model is [Host state](/docs/concepts/host-state) and [Provider state](/docs/concepts/provider-state). The guides are [Managing host state](/docs/guides/host-state), [Delivering host state](/docs/guides/host-state-workflows), and [Managing provider state](/docs/guides/provider-state).
+These routes register and read configuration, and they plan or apply a host state or a provider state. The model is [Host state](/docs/concepts/host-state) and [Provider state](/docs/concepts/provider-state). The guides are [Managing host state](/docs/guides/host-state), [Delivering host state](/docs/guides/host-state-workflows), and [Managing provider state](/docs/guides/provider-state).
 
 The read routes and the host-state secret routes take a user bearer token in `Authorization: Bearer <token>`, and the caller's tenant the same way as the [Edge REST API](/docs/reference/edge-rest-api). Every action route takes a SEAL envelope instead; see [Sealed calls](#sealed-calls). In Zaru, the tenant is the workspace you have open. Responses are JSON unless a route answers with an empty body.
 
@@ -40,6 +40,8 @@ Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as 
 | `POST /v1/provider-states/validate` | `aegis.provider_state.validate` | — |
 | `PUT /v1/provider-states/{name}` | `aegis.provider_state.update` | `name` |
 | `DELETE /v1/provider-states/{name}` | `aegis.provider_state.archive` | `name` |
+| `POST /v1/provider-states/{name}/plan` | `aegis.provider_state.plan` | `name` |
+| `POST /v1/provider-states/{name}/apply` | `aegis.provider_state.apply` | `name` |
 | `POST /v1/provider-registrations` | `aegis.provider_state.provider.put` | — |
 | `PUT /v1/provider-registrations/{name}` | `aegis.provider_state.provider.put` | `registration.name` |
 | `DELETE /v1/provider-registrations/{name}` | `aegis.provider_state.provider.delete` | `name` |
@@ -217,7 +219,26 @@ Registers the next version. Refused when `metadata.name` is not `{name}`.
 
 Archives it. The answer is empty, `204`.
 
-Plan and apply are the workflow actions `provider_state_plan` and `provider_state_apply`. The built-in workflow that runs them is `provider-apply`. See [Managing provider state](/docs/guides/provider-state).
+### `POST /v1/provider-states/{name}/plan`
+
+### `POST /v1/provider-states/{name}/apply`
+
+Both take a SEAL envelope whose arguments are `name`, as the host-state routes do; an envelope signed for another state is refused `400` `route_mismatch`. Plan reads every object at the provider and compares it with the active version. It writes nothing and runs at once. Apply writes only the objects that differ, in the order listed, and stops at the first that fails.
+
+Apply waits for your approval. Unless you have set "always allow" for `aegis.provider_state.apply`, the route answers `202` with `{ "status": "approval_pending", "approval_id": "…" }`, and the apply runs once the card is approved. The approval request's `result` then holds the answer: read it with [`GET /v1/tool-approvals/{id}`](/docs/reference/rest-api), using the `approval_id`. The `GET /v1/tool-approvals` list leaves `result` out once a request is settled. Sending the apply again raises a second card.
+
+The answer:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The state |
+| `version` | The version that ran |
+| `check` | `true` for plan, `false` for apply |
+| `changed` | How many objects differ, or were written |
+| `failed` | How many objects failed |
+| `resources` | One entry per object reached: `id`, `status` (`ok`, `changed` or `failed`) and a short `diff` |
+
+In a workflow, plan and apply are the actions `provider_state_plan` and `provider_state_apply`, which the built-in workflow `provider-apply` runs. See [Managing provider state](/docs/guides/provider-state).
 
 ## Provider registrations
 
