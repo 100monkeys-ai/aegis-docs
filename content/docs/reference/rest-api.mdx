@@ -14,7 +14,7 @@ The AEGIS Orchestrator exposes an HTTP API on port `8080` (default). All request
 | Route group                  | Mechanism                                                |
 | ---------------------------- | -------------------------------------------------------- |
 | Most endpoints               | Keycloak Bearer JWT: `Authorization: Bearer <token>`     |
-| `POST /v1/webhooks/{source}` | HMAC-SHA256 signature: `X-Aegis-Signature: sha256=<hex>` |
+| `POST /v1/webhooks/{source}` | HMAC-SHA256 signature with the registered source's secret: `X-Hub-Signature-256` or `X-Aegis-Signature: sha256=<hex>` |
 | `POST /v1/dispatch-gateway`  | Internal — no external auth (agent containers only)      |
 | `GET /health`                | None                                                     |
 
@@ -671,36 +671,75 @@ The inner-loop communication endpoint between `bootstrap.py` and the orchestrato
 
 ### `POST /v1/webhooks/{source}`
 
-Ingest a webhook from an external system. Authenticated by HMAC-SHA256.
+Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#webhook-sources) and [Configuring Webhooks](/docs/deployment/configuring-webhooks)). The delivery is verified against the stored secret of the workspace that registered `{source}`, filtered by the source's `events` and `when`, and, if it matches, starts the source's workflow with the input the source's `inputs` map from the payload. The run acts as the person who registered the source, in that workspace. `stripe` and `git` are served by their own handlers (Stripe billing, and git-backed volume refresh).
 
-**Required headers:**
+**Headers:**
 
-| Header              | Format         | Description                                                  |
-| ------------------- | -------------- | ------------------------------------------------------------ |
-| `X-Aegis-Signature` | `sha256=<hex>` | HMAC-SHA256 of the raw body using the source's shared secret |
-| `X-Idempotency-Key` | any string     | Optional — enables duplicate delivery detection              |
+| Header                | Format         | Description                                                                                         |
+| --------------------- | -------------- | --------------------------------------------------------------------------------------------------- |
+| `X-Hub-Signature-256` | `sha256=<hex>` | GitHub's signature: HMAC-SHA256 of the raw body with the source's secret. Read first when present.  |
+| `X-Aegis-Signature`   | `sha256=<hex>` | The same signature, for any other sender                                                            |
+| `X-GitHub-Event`      | event name     | The event the source's `events` list is matched against (the header the source's `event_header` names; this is its default) |
+| `X-GitHub-Delivery`   | any string     | Optional. A delivery id; each is accepted once (recorded for 30 days)                              |
 
-**Body:** Any content type. The raw body bytes are used for HMAC verification and forwarded as the stimulus `content`.
+**Body:** At most 1 MiB. The raw bytes are verified; the body is read as JSON for the source's `when` conditions and `inputs`.
 
-**Response `200`:**
+**Response `202`** — the delivery started the source's workflow:
 
 ```json
 {
-  "stimulus_id": "stim-uuid",
+  "workflow": "my-deploy",
   "workflow_execution_id": "wfex-uuid"
 }
 ```
 
-**Errors:**
+**Response `200`** — verified, but not a delivery the source takes (another event, a failed `when` condition, or a payload missing an input); nothing starts:
 
-| HTTP  | Code                    | Cause                                   |
-| ----- | ----------------------- | --------------------------------------- |
-| `401` | `missing_signature`     | `X-Aegis-Signature` header absent       |
-| `401` | `invalid_signature`     | HMAC digest mismatch                    |
-| `401` | `secret_not_found`      | No workspace registered this source |
-| `400` | `malformed_signature`   | Header not in `sha256=<hex>` format     |
-| `409` | `idempotent_duplicate`  | Same delivery already processed         |
-| `422` | `classification_failed` | RouterAgent confidence below threshold  |
+```json
+{
+  "ignored": "<why>"
+}
+```
+
+**Errors** (`{"error": "<code>", "message": "..."}`):
+
+| HTTP  | Code                         | Cause                                                                     |
+| ----- | ---------------------------- | ------------------------------------------------------------------------- |
+| `401` | `missing_signature`          | Neither `X-Hub-Signature-256` nor `X-Aegis-Signature` is set              |
+| `400` | `malformed_signature`        | Header not in `sha256=<hex>` format                                       |
+| `400` | `invalid_hex`                | Hex portion contains non-hex characters                                   |
+| `401` | `secret_not_found`           | No workspace registered this source (logged)                              |
+| `401` | `invalid_signature`          | HMAC digest does not match the source's secret                            |
+| `400` | `body_read_error`            | The body could not be read, for example because it exceeds 1 MiB          |
+| `409` | `replayed_delivery`          | This `X-GitHub-Delivery` was already accepted                             |
+| `503` | `delivery_store_unavailable` | The delivery could not be checked against the replay record; refused     |
+| `409` | `source_owner`               | The source's owner could not be resolved in its workspace                 |
+| `422` | `workflow_not_started`       | The source's workflow could not be started; `message` says why           |
+
+### Webhook Sources
+
+Register, read, rotate and remove the webhook sources of the active workspace. These routes take a Keycloak Bearer JWT; an `aegis_` API key is not accepted.
+
+| Method & path                                     | Does                                                                                     |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `POST /v1/webhook-sources`                        | Register a source, or update one of the same name (its secret is kept). `200`            |
+| `GET /v1/webhook-sources`                         | List the workspace's sources                                                             |
+| `GET /v1/webhook-sources/{name}`                  | Read one source                                                                          |
+| `POST /v1/webhook-sources/{name}/rotate-secret`   | Issue a new secret; the old one stops verifying at once                                  |
+| `DELETE /v1/webhook-sources/{name}`               | Remove the source and its secret. `204`                                                  |
+
+**Request body** of `POST /v1/webhook-sources`:
+
+| Field          | Type                  | Description                                                                                                  |
+| -------------- | --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `name`         | string                | 1–63 lowercase letters, digits or `-`, starting with a letter or digit. The delivery URL's `{source}`         |
+| `workflow`     | string                | The workflow a delivery starts, by name                                                                      |
+| `events`       | string[]              | The events taken. Empty takes every event                                                                    |
+| `event_header` | string                | The header the event is read from. Default `X-GitHub-Event`                                                  |
+| `when`         | `map[pointer, value]` | JSON pointer into the payload and the value it must equal; a trailing `*` makes the value a prefix           |
+| `inputs`       | object                | The workflow input: a value starting with `/` is a JSON pointer into the payload, any other value a literal; nested objects and lists are built the same way |
+
+The answer to a registration and to `rotate-secret` includes `secret` (64 hex characters, the HMAC key as text) and `secret_note`. The secret is shown only then; `GET` never returns it. Errors: `400` for an invalid source, `404` for an unknown name.
 
 ---
 

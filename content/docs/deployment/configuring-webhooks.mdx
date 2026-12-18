@@ -48,7 +48,7 @@ The answer includes the source's `secret`. This is the only time it's shown, so 
 When a delivery arrives for a registered source:
 
 1. **Verification.** AEGIS checks the signature against the source's stored secret. GitHub's `X-Hub-Signature-256` and AEGIS's own `X-Aegis-Signature` both work, whatever the source is named. A delivery signed in neither is refused.
-2. **Replay check.** Each delivery is accepted once. A replayed `X-GitHub-Delivery` gets `409`.
+2. **Replay check.** Each delivery is accepted once. A replayed `X-GitHub-Delivery` gets `409`. A delivery without that header is not checked.
 3. **Filtering.** A delivery the source doesn't take (a GitHub `ping`, another event, a failed condition, or a payload missing an input) gets `200` with `{"ignored": "<why>"}` and starts nothing.
 4. **The run.** Otherwise the workflow starts with the mapped input, **as the person who registered the source**, in the source's workspace, the same way a schedule runs as its owner. A step that waits for approval waits for that person.
 
@@ -62,7 +62,20 @@ A delivery for a source nobody registered in any workspace is refused with `401 
 
 GitHub signs deliveries itself (see [GitHub Webhooks](#github-webhooks)). Any other sender signs with the source's secret:
 
-The sender must compute an HMAC-SHA256 signature of the raw request body using the shared secret, then include it in the `X-Aegis-Signature` header with the prefix `sha256=`.
+The sender must compute an HMAC-SHA256 signature of the raw request body using the source's secret as the key, then include it in the `X-Aegis-Signature` header with the prefix `sha256=`. The key is the secret exactly as the registration returned it (64 hex characters, used as text, not decoded). The body must be under 1 MiB.
+
+The examples below post to a source named `my-ci`, registered with an empty `events` list because the sender sends no event header:
+
+```json
+{
+  "name": "my-ci",
+  "workflow": "my-ci-workflow",
+  "events": [],
+  "inputs": {
+    "ref": "/ref"
+  }
+}
+```
 
 **Example — Node.js (any sender):**
 
@@ -80,7 +93,7 @@ function signPayload(body, secret) {
 const body = JSON.stringify({ event: "push", ref: "refs/heads/main" });
 const signature = signPayload(body, process.env.WEBHOOK_SECRET);
 
-fetch("https://your-aegis-node/v1/webhooks/github", {
+fetch("https://your-aegis-node/v1/webhooks/my-ci", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
@@ -106,7 +119,7 @@ payload = json.dumps({"event": "push", "ref": "refs/heads/main"}).encode()
 signature = sign_payload(payload, WEBHOOK_SECRET)
 
 requests.post(
-    "https://your-aegis-node/v1/webhooks/github",
+    "https://your-aegis-node/v1/webhooks/my-ci",
     data=payload,
     headers={
         "Content-Type": "application/json",
@@ -121,18 +134,21 @@ requests.post(
 
 ## Testing a Source
 
+This request starts the `my-service-images` source registered above. It carries the event header the source takes (`registry_package`) and a payload that meets both `when` conditions and holds the `image_tag` input:
+
 ```bash
 SECRET="the-secret-from-registration"
-BODY='{"action":"published"}'
+BODY='{"action":"published","registry_package":{"package_version":{"container_metadata":{"tag":{"name":"sha-0180a38"}}}}}'
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $2}')"
 
 curl -X POST https://your-aegis-node/v1/webhooks/my-service-images \
   -H "Content-Type: application/json" \
+  -H "X-GitHub-Event: registry_package" \
   -H "X-Aegis-Signature: $SIG" \
   -d "$BODY"
 ```
 
-A delivery that starts its workflow is answered `202`:
+A delivery that starts its workflow is answered `202`, here with the input `{"image_tag": "sha-0180a38"}`:
 
 ```json
 {
@@ -141,7 +157,7 @@ A delivery that starts its workflow is answered `202`:
 }
 ```
 
-A delivery the source doesn't take is answered `200` with `{"ignored": "<why>"}`.
+A delivery the source doesn't take is answered `200` with `{"ignored": "<why>"}`. Without the `X-GitHub-Event` header, or with a tag such as `latest`, the same request is ignored; the `200` still shows that the secret and signature match, because a delivery that fails verification never reaches the source's filter.
 
 ---
 
@@ -154,8 +170,10 @@ A delivery the source doesn't take is answered `200` with `{"ignored": "<why>"}`
 | `400` | `invalid_hex`          | Hex portion contains non-hex characters                      |
 | `401` | `secret_not_found`     | No workspace registered this source                          |
 | `401` | `invalid_signature`    | HMAC digest does not match the source's secret               |
+| `400` | `body_read_error`      | The body could not be read, for example because it exceeds 1 MiB |
 | `409` | `replayed_delivery`    | This `X-GitHub-Delivery` was already accepted                |
-| `422` | `workflow_not_started` | The source's workflow could not be started                   |
+| `503` | `delivery_store_unavailable` | The delivery could not be checked against the replay record, so it was refused |
+| `422` | `workflow_not_started` | The source's workflow could not be started; `message` says why |
 
 ---
 
