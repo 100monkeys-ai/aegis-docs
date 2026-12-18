@@ -709,7 +709,7 @@ Use `{{STATE.consensus.score}}`, `{{STATE.consensus.confidence}}`, and `{{STATE.
 
 **Without judges.** Without `judges_for_parallel` (the state's own judge agents, distinct from its `agents`), the state's consensus combines its agents' own verdicts by `consensus.strategy`, as judges' verdicts are combined. Each agent's output is read as a verdict: the first fenced block of the output, or else the whole output, as a JSON object with a `score` from 0.0 to 1.0 and an optional `confidence` (0.8 when absent). Agents that return no verdict are listed in `consensus.metadata.agents_without_verdict` and not counted. If none returns a verdict, the consensus has no score, and its `metadata.reasoning` says there is no score to combine.
 
-**Naming a judge.** Each entry of an Agent state's `judges` and a ParallelAgents state's `judges_for_parallel` names a deployed agent in `agent_id`, by its name or by its agent id. Registration resolves each judge to its agent id, the form the workflow runs it by, and refuses a workflow that names an agent its tenant cannot see as a missing judge.
+**Naming a judge.** Each entry of an Agent state's `judges` and a ParallelAgents state's `judges_for_parallel` names a deployed agent in `agent_id`, by its name or by its agent id. Registration refuses a workflow that names an agent its tenant cannot see as a missing judge. When a run asks for a judge's verdict, the judge is looked for among the agents the run's workspace sees: its own, then the platform's. A judge of another workspace is never found, and the state fails with `Judge agent '<name>' not found`.
 
 ### `kind: ContainerRun`
 
