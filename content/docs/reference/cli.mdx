@@ -240,6 +240,41 @@ Removes the system-service installation.
 aegis daemon uninstall
 ```
 
+### `aegis daemon vault-orphans`
+
+Finds the vault entries whose owning record no longer exists, and with `--apply` deletes them. The owning records are a credential binding, a workflow run (its execution token) and a webhook source. It is a one-shot operator task. Run it on a node, with that node's configuration: it reads the owners from the node's database and walks the node's secret store.
+
+```bash
+aegis daemon vault-orphans --config /etc/aegis/config.yaml           # report only
+aegis daemon vault-orphans --config /etc/aegis/config.yaml --apply   # delete the orphaned entries
+aegis daemon vault-orphans --output json
+```
+
+| Flag      | Default | Description                                                          |
+| --------- | ------- | -------------------------------------------------------------------- |
+| `--apply` | `false` | Delete the entries whose owner is gone. Without it, nothing changes. |
+
+The report counts entries per kind, tenant and outcome. It never shows a value or a path. The outcomes are:
+
+| Outcome          | Meaning                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `orphaned`       | The owning record does not exist. The entry is deleted with `--apply`.                                |
+| `owned`          | The owning record exists. Kept.                                                                       |
+| `run_finished`   | The execution token of a finished run. Kept.                                                          |
+| `not_reconciled` | A host-state secret, workspace secret, pending write or client secret, which is its own record. Kept. |
+| `undetermined`   | The kind or the owner could not be determined, or a mount could not be listed. Kept.                  |
+| `delete_failed`  | Orphaned, but the vault refused the delete. Kept. Run the command again.                              |
+
+Run it without `--apply` first, then with it, then once more without: the last run should report no `orphaned` entries.
+
+Deletes no longer leave orphans behind:
+
+- Deleting an owning record (a credential, a webhook source, a team, or a tenant) records the vault delete it owes in the same database transaction.
+- Every node retries that delete until the vault confirms it, waiting longer between attempts each time, up to six hours.
+- Every six hours the cluster counts the orphaned entries without deleting anything. When the count is above zero, it logs an error and sets the metric `aegis_vault_orphaned_entries`. Alert on that metric being above zero.
+
+---
+
 ---
 
 ## `aegis fuse-daemon`
