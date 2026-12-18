@@ -489,7 +489,7 @@ Each AEGIS daemon exposes HTTP health endpoints on the configured REST port (def
 | --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/health/live`  | GET    | Liveness probe. Returns `200 OK` if the process is running. Does not check downstream dependencies.                                                                                                           |
 | `/health/ready` | GET    | Readiness probe. Returns `200 OK` only when all critical subsystems (database, Temporal, event bus) are initialised. Returns `503 Service Unavailable` during startup or if a dependency becomes unreachable. |
-| `/health`       | GET    | Composite health check. Returns `200 OK` with a JSON body containing `uptime_seconds` and subsystem status. Used by the `aegis status` CLI command and the daemon client library.                             |
+| `/health`       | GET    | Composite health check. Returns `200 OK` with a JSON body containing `status`, `uptime_seconds`, and `commit`, the commit CI built the running executable from (`null` for a local build). Used by the `aegis status` CLI command and the daemon client library.                             |
 
 In a clustered deployment, the controller node's **HealthSweeper** background task also monitors worker health by evaluating heartbeat freshness. If a worker misses 3 consecutive heartbeat intervals, the HealthSweeper marks its `NodePeer` status as `Unhealthy` and emits a `ClusterEvent::NodeUnhealthy` event.
 
