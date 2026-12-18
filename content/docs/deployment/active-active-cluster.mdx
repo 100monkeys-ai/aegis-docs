@@ -80,12 +80,15 @@ spec:
       # probe_failures_to_suspect: 5
       # drain_timeout_secs: 25      # under the process's stop grace period
       # max_executions: 8           # absent: never forwards, never chosen
+      # host_edge: "8b37f62b-…"   # this host's own edge daemon's node id
     tls:
       enabled: true
       cert_path: "/etc/aegis/cluster-tls/node.crt"
       key_path: "/etc/aegis/cluster-tls/node.key"
       ca_cert: "/etc/aegis/cluster-tls/ca.crt"
 ```
+
+`host_edge` is the node id of the edge daemon on the member's own host. A member refuses a host-state apply or fleet invoke that targets its own host, so a change never restarts the core that is making it; the workflow places that step on another member. On a standalone box it is left unset, and no host is refused.
 
 Each member's certificate must name the address in `vrack_address`. Members talk to each other only over mutual TLS on the private network. Nothing between members passes through the public edge.
 
