@@ -1,6 +1,6 @@
 ---
 title: Connect Zaru to Any MCP Client
-description: Set up the Zaru MCP server in Claude Code, Claude Desktop, Cursor, Windsurf, VS Code Copilot, Gemini CLI, and other MCP-compatible tools.
+description: Connect a harness to the Zaru MCP server with OAuth, or with a Bearer API key.
 ---
 
 Zaru can be activated in any MCP-compatible tool. Connect the Zaru MCP server and type `zaru init` to bring the full AEGIS agent orchestration platform into your editor or AI assistant.
@@ -10,13 +10,13 @@ Zaru can be activated in any MCP-compatible tool. Connect the Zaru MCP server an
 ## Prerequisites
 
 - A Zaru account at [ask.myzaru.com](https://ask.myzaru.com)
-- A client that can sign in to an MCP server (most current clients can), or an API key (generate one at **Settings → API Keys** in the Zaru client, or via [The Vault](/docs/zaru/vault))
+- A client that can connect with OAuth (most current clients can), or an API key (generate one at **Settings → API Keys** in the Zaru client, or via [The Vault](/docs/zaru/vault))
 
 ---
 
-## Connect by Signing In
+## Connect with OAuth
 
-A client that supports MCP sign-in needs only the server URL. Add `https://mcp.myzaru.com/mcp/v1` with no `Authorization` header; on its first request the client finds Zaru's sign-in, registers itself, and opens a Zaru sign-in page in your browser. Sign in, allow the client, and it is connected. For example, in Claude Code:
+A harness connects to `https://mcp.myzaru.com/mcp/v1` with OAuth, or with a Bearer API key. OAuth needs only that URL. Add it with no `Authorization` header. The server publishes OAuth metadata at `https://mcp.myzaru.com/.well-known/oauth-protected-resource/mcp/v1`, and a request with no credential answers 401 with that address. The client registers itself and opens Zaru's sign-in in your browser. Sign in, allow the client, and it is connected. For example, in Claude Code:
 
 ```bash
 claude mcp add zaru --transport http https://mcp.myzaru.com/mcp/v1
@@ -34,7 +34,7 @@ A signed-in client's token acts only as a connection, with the workspace and pro
 
 The server names itself **Zaru** to the client; a client lists the connection under that name.
 
-A client that cannot sign in connects with an API key instead, as the rest of this page describes.
+A client that does not use OAuth connects with a Bearer API key instead, as the rest of this page describes.
 
 ---
 
@@ -50,7 +50,7 @@ All clients connect to this single endpoint using the **StreamableHTTP** transpo
 
 ## Authentication with an API Key
 
-A client that does not sign in passes an API key as a Bearer token:
+A client that does not use OAuth passes an API key as a Bearer token:
 
 ```text
 Authorization: Bearer <your-api-key>
@@ -63,6 +63,8 @@ Every request acts as the user who owns the key: the executions it starts count 
 ---
 
 ## Client-Specific Setup
+
+The blocks below are the Bearer API key form. To connect with OAuth, add the same URL and leave the `Authorization` header off, as [Connect with OAuth](#connect-with-oauth) describes.
 
 ### Claude Code
 
