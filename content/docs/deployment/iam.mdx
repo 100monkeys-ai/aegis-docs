@@ -17,6 +17,7 @@ AEGIS uses multiple Keycloak realms:
 | --------------- | ----------------------------------------- | -------------------------- |
 | `aegis-system`  | Operator and admin identities, API access | DevOps / SRE / SDK clients |
 | `tenant-{slug}` | Per-enterprise consumer tenant (optional) | Enterprise end-users       |
+| `team-{slug}`   | Per-Enterprise-team realm (optional)      | Enterprise team members    |
 
 For most self-hosted deployments, only the `aegis-system` realm is required.
 
@@ -140,6 +141,8 @@ AEGIS then validates tokens from both `aegis-system` (operators) and `tenant-{sl
 The `GrpcIamAuthInterceptor` maintains a per-realm JWKS cache (fetched from `https://{keycloak}/realms/{realm}/protocol/openid-connect/certs`).
 
 Default cache TTL is 300 seconds (configurable via `spec.iam.jwks_cache_ttl_seconds`). When Keycloak rotates signing keys, the cache is refreshed automatically on the next TTL expiry. Key rotation completes without any AEGIS downtime.
+
+A realm family entry (`slug: "tenant-*"` or `slug: "team-*"`) trusts every Enterprise tenant's or team's realm on one Keycloak, for MCP connections only. A token names its realm in its `iss` claim, which is not verified until the realm's keys are fetched. So before fetching any keys, the orchestrator checks that the realm stands for a tenant or team in its database: a tenant that is not deleted, or a team that exists. A token of any other `tenant-*` or `team-*` realm is refused as an unknown issuer, and Keycloak gets no request. A node with no database refuses every realm family's token.
 
 If you rotate keys manually and need the cache cleared immediately, restart the daemon:
 
