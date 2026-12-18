@@ -9,7 +9,7 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 A profile is your own named set of connections (a mailbox, a calendar account, a Carbon Forge (formerly Nuclear Notes) token, a GitHub token and so on, any number of any kind) with a list of the tools they may use, and optional defaults. You choose a profile for a conversation, and every run started from it, or for a schedule, instead of choosing connections one by one.
 
-A run carries one profile or chosen connections, never both. Choosing both is refused: "Choose one profile, or choose connections without a profile; not both."
+A run or a schedule carries a profile, and may also choose some of that profile's connections to use only those. A connection the profile does not hold is refused: "This call names a connection that is not in profile '&lt;name&gt;'. Choose only connections of profile '&lt;name&gt;', or leave 'contexts' out."
 
 A run, a schedule or an API key reaches only the connections its profile names, or, for a run or a schedule, the connections chosen for it one by one. With neither, it reaches none of your connections, whatever you have connected. The Profiles page says so above the list: "A run, a schedule or an API key reaches only the connections a profile names. Without one it reaches none."
 
@@ -37,6 +37,22 @@ A profile governs the tools of its connections' families: `mail.*` for a mailbox
 - **Listing.** A run or conversation on the profile is offered only the tools the profile allows.
 - **Calling.** Every call of a governed tool is checked against the profile as it stands at that moment, after the security context's own check and before the approval gate. A tool the profile does not allow is refused `TOOL_NOT_IN_PROFILE`: "This tool is not in the profile chosen for this conversation." in a conversation, "This tool is not in the profile chosen for this run." in a run; the refusal names the profile's page, and Zaru Web shows a card with a link to it.
 - **Starting.** When a run starts, the profile's active connections become the run's chosen connections. A profile that is not yours, or was deleted, refuses the start, and any later governed call: "The profile chosen for this run no longer exists."
+
+### Several Profiles at Once
+
+More than one profile can govern the same run: the profile it was started on, the profile of the API key or MCP connection that started it, the profile of the run that started it, and the profile the agent or workflow itself names (see [An Agent's or Workflow's Own Profile](#an-agents-or-workflows-own-profile)). A run is governed by all of them together, never by one in place of another:
+
+- A tool is offered and allowed only when every one of them allows it.
+- A connection is used only when every one of them holds it. A start whose own `contexts` names a connection one of its profiles does not hold, the agent's or workflow's own profile included, is refused before anything starts, the sentence naming that profile: "This call names a connection that is not in profile '&lt;name&gt;'. Choose only connections of profile '&lt;name&gt;', or leave 'contexts' out." Connections the run takes without naming them, from the run that started it or from its schedule, are not refused: those not every profile holds are left out, and each is recorded on the run's start event as `connections_dropped`: the server, the binding id and the reason, "This connection is not in every profile this run carries."
+- A schedule made inside such a run, or by such a request, carries every one of them, and so do its runs.
+
+The run's input carries the first as `profile` and the others as `profile_bounds`, a list of profile ids. So an API key on one profile whose request names another reaches only what both allow, and a run started by another run is never wider than it.
+
+### An Agent's or Workflow's Own Profile
+
+An agent or workflow manifest may name one of your profiles as `spec.profile` (see the [agent manifest](/docs/reference/agent-manifest#spec) and the [workflow manifest](/docs/reference/workflow-manifest#spec)). Every run of it is then governed by that profile as well as by the profile it is started on, and a start or a schedule naming a connection that profile does not hold is refused with that profile named. Saving a manifest that names a profile that is not yours is refused: "The profile this definition names is not one of your profiles." A platform-wide agent or workflow names none: "A platform-wide agent or workflow cannot carry a profile."
+
+Profiles belong to one person, so a run of such an agent or workflow started by anyone else is refused: "The profile chosen for this run no longer exists."
 
 A tool the profile allows still meets the approval gate. `mail.send`, `mail.reply`, `mail.forward`, `mail.delete`, `mail.archive`, `calendar.create`, `calendar.update`, `calendar.delete` and `calendar.respond` are marked in the tool catalogue as waiting for your approval, and neither a profile, an agent nor the deployment's configuration clears that mark: each call waits for your answer unless a standing choice answers it. So a profile that allows `mail.reply` and not `mail.send` lets a run reply in a thread, each reply waiting for your approval, and refuses a new message at once, before any approval is asked.
 
@@ -90,7 +106,7 @@ Without `@profile`, the same header names connections instead: for each tool ser
 
 With a profile chosen, every call the server forwards carries it, the tools offered are the profile's, and a tool that starts a run starts it on the profile. `zaru.init` and `zaru.mode` teach the model the profile's name, its Carbon Forge workspace and its instructions.
 
-A call of a tool that starts a run (`aegis.task.execute`, `aegis.agent.generate`, `aegis.execute.intent`, `aegis.workflow.generate`, `aegis.workflow.run`) may also carry `profile`, one profile id, which the client writes from the person's choice; a call that carries none takes the request's profile, and a call made inside a run takes the run's.
+A call of a tool that starts a run (`aegis.task.execute`, `aegis.agent.generate`, `aegis.execute.intent`, `aegis.workflow.generate`, `aegis.workflow.run`) may also carry `profile`, one profile id, which the client writes from the person's choice, and `contexts` naming some of that profile's connections. A call that carries no profile takes the request's, and a call made inside a run takes the run's. A profile the call names never replaces those: the run is started on it and on them together (see [Several Profiles at Once](#several-profiles-at-once)). A `contexts` naming a connection outside any of them, or outside the agent's or workflow's own profile, is refused before anything starts, naming that profile: "This call names a connection that is not in profile '&lt;name&gt;'. Choose only connections of profile '&lt;name&gt;', or leave 'contexts' out."
 
 ---
 

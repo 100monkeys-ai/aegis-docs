@@ -26,11 +26,12 @@ Each schedule is kept by the orchestrator and fired by a Temporal Schedule of it
 | `attachments` | Files the run receives, as the starting tools take them. |
 | `repositories`| The repositories the run works in, as the starting tools take them. |
 | `contexts`    | The connections the run uses, for each tool server a binding id, a list of binding ids, or `null` for none. |
-| `profile`     | One of your [profiles](/docs/zaru/profiles) to run on, in place of `contexts`. |
+| `profile`     | One of your [profiles](/docs/zaru/profiles) to run on. With it, `contexts` may name some of its connections, to use only those. |
+| `profile_bounds` | Other profiles every run is also governed by, a list of profile ids: a run uses only the tools and connections every one of them allows. A schedule made inside a run, or with an API key, is given them; on `update`, the ones sent are added to those the schedule has, unless `profile` is sent beside them. |
 | `at`          | For one run: an RFC 3339 time. |
 | `recurrence`  | For a repeating run: `cron`, `timezone` and `jitter_seconds`. |
 
-Give exactly one of `at` or `recurrence`. A schedule carries one profile or chosen connections, never both: "Choose one profile, or choose connections without a profile; not both."
+Give exactly one of `at` or `recurrence`. A schedule on a profile whose `contexts` names a connection outside its profiles, or outside the own profile of the agent or workflow it runs, is refused, naming that profile: "This call names a connection that is not in profile '&lt;name&gt;'. Choose only connections of profile '&lt;name&gt;', or leave 'contexts' out."
 
 A schedule's runs reach only the connections its `profile` or `contexts` name; a schedule with neither reaches none of your connections. While any of your schedules has no profile, the Schedules page says "Since 2026-10-16, a schedule with no profile reaches none of your connections; choose one on its page."
 
@@ -142,6 +143,7 @@ A schedule answers its timing, its state, `paused_reason`, `next_run_at` (none w
     "input": { "mailbox": "ann@example.com" },
     "contexts": null,
     "profile_id": "0000daeb-…",
+    "profile_bounds": [],
     "at": null,
     "recurrence": { "cron": "*/30 * * * *", "timezone": "UTC", "jitter_seconds": 300 },
     "state": "active",
@@ -156,7 +158,7 @@ A schedule answers its timing, its state, `paused_reason`, `next_run_at` (none w
 
 ### MCP Tools
 
-The `aegis.schedule.*` tools do what the routes do and answer the same bodies: `aegis.schedule.create`, `.list`, `.get`, `.update`, `.pause`, `.resume`, `.run_now`, `.delete` and `.runs`, each but `create` and `list` taking `schedule_id`. None of them waits for approval: each run's own calls do. A `create` that names neither `contexts` nor `profile` takes the calling conversation's chosen profile or connections. See [Management Tools](/docs/reference/management-tools#schedule-tools).
+The `aegis.schedule.*` tools do what the routes do and answer the same bodies: `aegis.schedule.create`, `.list`, `.get`, `.update`, `.pause`, `.resume`, `.run_now`, `.delete` and `.runs`, each but `create` and `list` taking `schedule_id`. None of them waits for approval: each run's own calls do. A `create` that names neither `contexts` nor `profile` takes the calling conversation's chosen profile or connections. A schedule made or changed by a call carrying a profile (a run's, a conversation's or an API key's) carries that profile too, and one the call names is bounded by it, so the schedule is never wider than the call. See [Management Tools](/docs/reference/management-tools#schedule-tools).
 
 ### In Zaru
 
