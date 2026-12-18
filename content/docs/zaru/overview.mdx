@@ -24,20 +24,20 @@ Zaru authenticates consumer users via an Identity Provider (e.g., OAuth 2.0 or E
 The Zaru client connects to the AEGIS orchestrator as an MCP server using the Streamable HTTP transport. Identity headers are injected by the client to bridge authenticated user sessions into SEAL security contexts.
 
 ```yaml
-# zaru-client MCP configuration (myzaru.com deployment example)
+# MCP client configuration (myzaru.com)
 
 mcpServers:
-  aegis-orchestrator:
-    type: sse
-    url: "https://api.myzaru.com/mcp/v1/sse"
+  zaru:
+    type: http # Streamable HTTP; the only transport served
+    url: "https://mcp.myzaru.com/mcp/v1"
     headers:
-      # Inject Zaru user identity as a signed claim.
-      # The AEGIS ZaruAuthMiddleware validates this against the JWKS endpoint.
-      X-Zaru-User-ID: "{{ZARU_USER_ID}}"
-      X-Zaru-Tier: "{{ZARU_USER_TIER}}"
+      # Every request carries the user's token; the server verifies it against
+      # the realm's JWKS.
       Authorization: "Bearer {{ZARU_USER_TOKEN}}"
     timeout: 120000 # 2-minute tool call timeout (covers long 100monkeys iterations)
 ```
+
+See [MCP Client Setup](/docs/zaru/mcp-client-setup) for OAuth and API keys.
 
 ## Session and Swarm Management
 
