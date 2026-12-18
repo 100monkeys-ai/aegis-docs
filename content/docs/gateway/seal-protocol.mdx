@@ -82,7 +82,7 @@ Every tool call is wrapped in a `SealEnvelope`. The envelope is an immutable val
     }
   },
   "container_id": "exec-8a9f7b3c",
-  "timestamp": 1740000000
+  "timestamp": "2025-02-19T21:20:00.000Z"
 }
 ```
 
@@ -93,13 +93,7 @@ Every tool call is wrapped in a `SealEnvelope`. The envelope is an immutable val
 | `signature` | yes | Base64-encoded Ed25519 signature over the canonical message (see below). |
 | `payload` | yes | Opaque caller payload. The gateway forwards this unchanged to the upstream tool. For MCP-style usage it is a JSON-RPC `tools/call` object; for native tools it is the tool's own argument schema. |
 | `container_id` | optional | Workload / execution identifier for correlation. The gateway uses this for audit; it is not part of the signature input but the matching value is asserted against the JWT's workload claim. |
-| `timestamp` | yes | Unix epoch seconds, UTC. Used for replay prevention (±30s window). |
-
-<Callout type="warn">
-The wire shape uses an **integer Unix timestamp**, not an ISO-8601 string. Some
-older protocol drafts used ISO-8601; the canonical implementation uses
-`ts_seconds`. Clients that send ISO-8601 will fail deserialization.
-</Callout>
+| `timestamp` | yes | When the envelope was made, as an ISO 8601 UTC string: `YYYY-MM-DDTHH:MM:SS.sssZ` (an RFC 3339 offset is also read). Used for replay prevention (±30s window). An integer, or a time without its zone, is refused. |
 
 ### Canonical Message Construction
 
@@ -109,7 +103,7 @@ The signature is **not** computed over the raw JSON bytes of the envelope (which
 canonical_message = UTF8(JCS({
     "payload":        <payload object>,
     "security_token": "<JWT string>",
-    "timestamp":      <unix_integer>
+    "timestamp":      <the envelope timestamp in whole Unix seconds>
 }))
 ```
 
@@ -120,7 +114,7 @@ Construction rules — strict, byte-exact:
 3. Numbers are written as ECMAScript writes them: `1.0` is written `1`, `1e-7` stays `1e-7`, `1E30` is written `1e+30`.
 4. Strings escape only `"`, `\\` and the control characters: `\b`, `\t`, `\n`, `\f`, `\r`, and `\u00xx` in lowercase hex for the rest. Everything else is written as UTF-8, `/` included.
 5. No whitespace anywhere — no spaces, no newlines, no indentation.
-6. `timestamp` is the Unix integer, not the ISO-8601 string.
+6. `timestamp` is the envelope's timestamp as an integer count of Unix seconds, its milliseconds dropped: `2025-02-19T21:20:00.999Z` is signed as `1740000000`.
 7. UTF-8 encoding throughout.
 
 The payload must be I-JSON ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)). A number that is not finite, or whose magnitude is above 2^53 − 1, is refused when it is signed and when it is verified, with a validation error. Send larger integers as strings.
@@ -372,7 +366,7 @@ A complete envelope, multi-line for readability. Real envelopes are sent as sing
 
   "container_id": "exec-8a9f7b3c",
 
-  "timestamp": 1740000000
+  "timestamp": "2025-02-19T21:20:00.000Z"
 }
 ```
 
@@ -399,7 +393,7 @@ The setup assumes you have already obtained:
 
 ```python
 import base64
-import time
+from datetime import datetime, timezone
 import requests
 import rfc8785  # JCS (RFC 8785): pip install rfc8785
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -424,14 +418,17 @@ payload = {
     },
 }
 
-timestamp = int(time.time())
+# One instant, written two ways: ISO 8601 on the wire, Unix seconds signed.
+now = datetime.now(timezone.utc)
+timestamp_iso = now.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+timestamp_unix = int(now.timestamp())
 
 # 4. Build the canonical message: the JCS serialization the gateway will
 #    reconstruct. rfc8785.dumps refuses a number outside I-JSON.
 canonical_obj = {
     "payload":        payload,
     "security_token": security_token,
-    "timestamp":      timestamp,
+    "timestamp":      timestamp_unix,
 }
 canonical_bytes = rfc8785.dumps(canonical_obj)
 
@@ -446,7 +443,7 @@ envelope = {
     "signature":      signature_b64,
     "payload":        payload,
     "container_id":   "exec-8a9f7b3c",
-    "timestamp":      timestamp,
+    "timestamp":      timestamp_iso,
 }
 
 resp = requests.post(f"{GATEWAY}/v1/invoke", json=envelope, timeout=30)
@@ -504,12 +501,15 @@ func main() {
         },
     }
 
-    timestamp := time.Now().Unix()
+    // One instant, written two ways: ISO 8601 on the wire, Unix seconds signed.
+    now := time.Now().UTC()
+    timestampISO := now.Format("2006-01-02T15:04:05.000Z07:00")
+    timestampUnix := now.Unix()
 
     canonical := map[string]interface{}{
         "payload":        payload,
         "security_token": securityToken,
-        "timestamp":      timestamp,
+        "timestamp":      timestampUnix,
     }
     canonicalBytes, err := canonicalJSON(canonical)
     if err != nil {
@@ -524,7 +524,7 @@ func main() {
         "signature":      base64.StdEncoding.EncodeToString(signature),
         "payload":        payload,
         "container_id":   "exec-8a9f7b3c",
-        "timestamp":      timestamp,
+        "timestamp":      timestampISO,
     }
 
     body, _ := json.Marshal(envelope)
@@ -537,7 +537,7 @@ func main() {
 }
 ```
 
-The same algorithm works in any language: build the three-key canonical object, serialize it with JCS (RFC 8785), refusing a payload outside I-JSON, sign with the session's Ed25519 private key, base64-encode the signature, and send the envelope.
+The same algorithm works in any language: take one instant, write it as ISO 8601 for the envelope and as whole Unix seconds for the canonical object, build the three-key canonical object, serialize it with JCS (RFC 8785), refusing a payload outside I-JSON, sign with the session's Ed25519 private key, base64-encode the signature, and send the envelope.
 
 ---
 
