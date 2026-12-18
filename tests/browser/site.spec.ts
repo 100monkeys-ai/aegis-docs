@@ -37,6 +37,7 @@ const docsPages = [
   'concepts/provider-state',
   'guides/authentication',
   'guides/edge-key-rotation',
+  'guides/workspace-secrets',
   'architecture/overview',
   'architecture/event-bus',
   'deployment/docker',
