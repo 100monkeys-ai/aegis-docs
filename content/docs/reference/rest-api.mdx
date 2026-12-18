@@ -435,7 +435,21 @@ With `limit`, while more requests follow, the answer carries `next`, a cursor `<
 | `decided_at`, `decided_by` | When it was answered and who answered it, or `null`. |
 | `result`, `error` | What the approved call answered, or why it failed; `null` until then. |
 
+The list opens only what it shows. A request that is no longer `pending` is listed without `arguments` and `result`, which are not read for the list; read them with [`GET /v1/tool-approvals/{id}`](#get-v1tool-approvalsid). A `pending` request is listed with its `arguments`, and every request with its `summary` and `error`.
+
 A `200` to an authenticated caller carries a `Server-Timing` header: the milliseconds the request spent in each stage, `auth`, `tier` and `tenant` for the authentication layers, `decrypt` for opening the page's sealed fields (absent when nothing was opened), `query` for the rest of the listing's own work, and `total`, as in `auth;dur=1.3, tier;dur=0.4, tenant;dur=2.1, decrypt;dur=5.0, query;dur=12.0, total;dur=21.2`. It carries those labels and durations only, never an id, a name or a path.
+
+### `GET /v1/tool-approvals/{id}`
+
+One request, whole, `arguments` and `result` included, as `{"request": {...}}` with the fields above. Scope `tool_approval:read`. Only the request's own user, acting in the request's tenant, reads it.
+
+| HTTP | Body | Cause |
+|---|---|---|
+| `404` | `{"error": "Not found"}` | No such request, an id that is not one, or a request that is not yours: another person's in the same team tenant, another tenant's, or your own while you act in another tenant. Each answers exactly as a request that does not exist, and nothing of the request is opened. |
+| `403` | `{"error": "Only the request's own user may answer or manage tool approvals"}` | An operator, who reads requests only through the list. |
+| `403` | `{"error": "Consumer or tenant user identity required"}` | A service account. |
+| `403` | `{"error": "insufficient_scope", "required": "tool_approval:read"}` | A token without the scope. |
+| `503` | `{"error": "Tool approvals are not configured on this node"}` | The node has no tool approval store. |
 
 ---
 
