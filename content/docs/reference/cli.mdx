@@ -40,6 +40,7 @@ Supported structured-output commands include agent, task, workflow, node, config
 | `aegis daemon`      | Manage the background daemon process.                                           |
 | `aegis fuse-daemon` | Manage the host-side FUSE daemon for rootless volume mounts.                    |
 | `aegis auth`        | Log in and out, and show the session.                                           |
+| `aegis profile`     | Choose the profile your tool calls name.                                        |
 | `aegis workspace`   | Choose the workspace you act in: your own or a team's.                          |
 | `aegis secret`      | Write, list and delete your secrets; each change waits for your approval.       |
 | `aegis task`        | Execute agents and inspect execution records.                                   |
@@ -59,7 +60,7 @@ Supported structured-output commands include agent, task, workflow, node, config
 
 ## Authentication
 
-Manage authentication sessions and profiles.
+Sign in, sign out, and show the session. A session is stored per environment in `~/.aegis/auth.json`, encrypted.
 
 ### `aegis auth login`
 
@@ -74,12 +75,26 @@ aegis auth login [OPTIONS]
 | `--env <hostname>`  | `myzaru.com`        | Environment hostname. Auth URL is derived as `https://auth.<env>`. |
 | `--operator`        | —                   | Sign in as a platform operator (`aegis-system`).                   |
 | `--non-interactive` | —                   | Exit non-zero if not already authenticated (for CI/CD).            |
+| `--api-key`         | —                   | Sign in with an API key instead of the browser (see below).        |
 
 **Example:**
 
 ```bash
 aegis auth login --env myzaru.com
 ```
+
+#### Signing in with an API key
+
+`--api-key` signs in with an `aegis_*` API key made in Zaru, under **Settings → API keys**. The CLI reads the key from the `AEGIS_API_KEY` environment variable, or else from stdin. At a terminal it prompts for the key and does not echo it. The key is never taken as a command-line argument, and the CLI never prints it. The CLI checks the key with the environment's API, then stores it as the session.
+
+```bash
+printf '%s\n' "$KEY_FROM_YOUR_SECRET_STORE" | aegis auth login --api-key
+AEGIS_API_KEY="$KEY_FROM_YOUR_SECRET_STORE" aegis auth login --api-key
+```
+
+The key's own profile, chosen for it in Zaru, governs every call made with it. A profile chosen with `aegis profile use` only narrows it: a tool runs only when both profiles allow it. A call that starts a run or a schedule and names a different profile from the key's is refused, and the CLI prints the orchestrator's reason.
+
+An API-key session runs the commands that call tools: `aegis secret`, `aegis host-state`, `aegis provider-state`, and the `aegis edge` commands that call tools. `aegis profile use` takes a profile id on such a session. The REST API takes a device session only, so the other commands are refused before any call is made. `aegis auth logout` forgets the key on this machine. To revoke the key itself, use Zaru.
 
 ---
 
@@ -95,7 +110,7 @@ aegis auth logout
 
 ### `aegis auth status`
 
-Show the current authentication state.
+Show the current session: its environment, how it signed in (a device session or an API key), the profile your calls name, the workspace, and, for a device session, its roles and expiry.
 
 ```bash
 aegis auth status [--output <text|json|yaml>]
@@ -105,10 +120,10 @@ aegis auth status [--output <text|json|yaml>]
 
 ### `aegis auth switch`
 
-Switch to a different stored profile.
+Switch to a different stored session, by the name `aegis auth status` shows.
 
 ```bash
-aegis auth switch <profile>
+aegis auth switch <session>
 ```
 
 ---
@@ -119,6 +134,54 @@ Print the current access key to stdout. Useful for scripting:
 
 ```bash
 export AEGIS_KEY=$(aegis auth token)
+```
+
+---
+
+## `aegis profile`
+
+Choose the profile your tool calls name. You make profiles in Zaru, under **Settings → Profiles**. A profile lists the tools a caller may use. Once you choose a profile, every tool call names it, and the orchestrator runs only the tools the profile allows. With no profile chosen, your account's defaults apply. On an API-key session, the key's own profile applies.
+
+When a profile does not allow a tool, the command prints the orchestrator's reason and the Zaru page where you can grant the tool:
+
+```text
+aegis.secret.write was refused (403 Forbidden): This tool is not in the profile chosen for this conversation.
+Grant it at https://ask.myzaru.com/vault/profiles/5b0c1d2e-3f40-4152-8364-758697a8b9ca, or choose another profile with `aegis profile use`.
+```
+
+The orchestrator may refuse a stored profile, for example because it no longer exists. The command then prints the orchestrator's reason and the same line. The CLI never falls back to calling with no profile.
+
+### `aegis profile list`
+
+List your profiles in the workspace you act in, by id and name. The chosen one is marked `*`.
+
+```bash
+aegis profile list [--output <text|json|yaml>]
+```
+
+### `aegis profile use <name>`
+
+Name a profile in every tool call made in the workspace you act in, by its name or its id. Each workspace keeps its own choice, stored with the session under the workspace's tenant id (or `personal`). A call never names a profile chosen in another workspace. A name that is not one of your profiles is refused, and the refusal lists the profiles you have. An API-key session cannot read your profiles, so it takes a profile's id only.
+
+```bash
+aegis profile use Fundraising
+aegis profile use --none
+```
+
+### `aegis profile clear`
+
+Name no profile in the workspace you act in. Other workspaces keep their choices. This is the same as `aegis profile use --none`.
+
+```bash
+aegis profile clear
+```
+
+### `aegis profile show`
+
+Show the profile your calls name in the workspace you act in, or `none (the account's defaults)`.
+
+```bash
+aegis profile show [--output <text|json|yaml>]
 ```
 
 ---
@@ -145,6 +208,12 @@ Act in a workspace from now on: `personal`, or a team's name or tenant id (a tea
 
 ```bash
 aegis workspace use 100monkeys
+```
+
+The profile chosen in that workspace applies from then on. If no profile is chosen there, the command prints one more line:
+
+```text
+No profile chosen for the team workspace 100monkeys.ai; the account's defaults apply. Choose one with `aegis profile use`.
 ```
 
 ---
@@ -409,6 +478,14 @@ aegis update --output json
 ### `aegis status`
 
 Reports health for the local stack by default. With `--cluster`, it queries the cluster controller for peer status and probes each node's orchestrator health.
+
+Above the local stack, it shows the session:
+
+- **Login:** how you signed in, as a device session or with an API key, and the environment.
+- **Profile:** the profile your calls name in the workspace you act in, by name and id, or `none (the account's defaults)`.
+- **Key's profile:** on an API-key session only. This is the key's own profile as the orchestrator reports it. That profile governs every call. If the orchestrator cannot be reached, the line says that the key's stored profile applies.
+
+When you are signed in and have no local stack, `aegis status` shows the session alone.
 
 ```bash
 aegis status

@@ -71,7 +71,9 @@ aegis auth status
 ```
 
 ```text
-Profile:       myzaru.com
+Session:       myzaru.com
+Login:         device session
+Profile:       none (the account's defaults)
 Environment:   myzaru.com
 Realm:         zaru-consumer
 Workspace:     personal
@@ -102,6 +104,20 @@ In a team workspace, every call names the team's tenant (`X-Tenant-Id`), and the
 
 ---
 
+## Profiles
+
+A profile, made in Zaru under **Settings → Profiles**, lists the tools a caller may use. Choose one for the CLI, and every tool call names it. The orchestrator then runs only the tools the profile allows:
+
+```bash
+aegis profile list
+aegis profile use Fundraising     # a profile's name or id
+aegis profile clear               # name none: the account's defaults apply
+```
+
+Each workspace keeps its own choice, stored with the session under the workspace's tenant id (or `personal`), and the choices are kept when you sign in again. `aegis profile use` and `aegis profile clear` act on the workspace you act in. When `aegis workspace use` switches to a workspace with no profile chosen, it says so in one line, and the account's defaults apply there. `aegis status` and `aegis auth status` show it. When a profile does not allow a tool, the command prints the orchestrator's reason and the Zaru page where you can grant the tool.
+
+---
+
 ## Logout
 
 Revoke the current session and clear local credentials:
@@ -112,9 +128,9 @@ aegis auth logout
 
 ---
 
-## Multiple Profiles
+## Multiple Sessions
 
-Each `aegis auth login --env <hostname>` creates a named profile. Switch between profiles with:
+Each `aegis auth login --env <hostname>` creates a session named for its environment. Switch between sessions with:
 
 ```bash
 aegis auth switch aegis.example.com
@@ -128,14 +144,16 @@ For CI/CD pipelines, use one of these approaches:
 
 ### Option 1: API Key (recommended)
 
-Generate an API key in the Zaru UI at `/settings/api-keys` (see [API Keys](#api-keys) below), then set it as an environment variable:
+Generate an API key in the Zaru UI at `/settings/api-keys` (see [API Keys](#api-keys) below). Then sign in with it. The CLI reads the key from `AEGIS_API_KEY`, or else from stdin. It never takes the key as an argument and never prints it:
 
 ```bash
-export AEGIS_KEY=aegis_a1b2c3d4...
-aegis agent list
+AEGIS_API_KEY="$KEY_FROM_YOUR_SECRET_STORE" aegis auth login --api-key
+aegis secret list
 ```
 
-`AEGIS_KEY` takes precedence over any stored profile and bypasses all interactive flows.
+The key's own profile governs every call made with it. A profile chosen with `aegis profile use` only narrows it. An API-key session runs the commands that call tools: `aegis secret`, `aegis host-state`, `aegis provider-state`, and the `aegis edge` commands that call tools. `aegis profile use` takes a profile id on such a session. The REST API takes a device session only.
+
+`AEGIS_KEY` takes precedence over any stored session and bypasses all interactive flows.
 
 ### Option 2: Non-interactive flag
 
@@ -159,7 +177,8 @@ Prints the current access key to stdout. Useful for passing to other tools.
 
 | Variable         | Description                                                                                      |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
-| `AEGIS_KEY`      | Bearer key used for all CLI commands. Bypasses stored profiles.                                  |
+| `AEGIS_KEY`      | Bearer key used for all CLI commands. Bypasses stored sessions.                                  |
+| `AEGIS_API_KEY`  | The API key `aegis auth login --api-key` signs in with. If unset, the key is read from stdin.     |
 | `AEGIS_ENV`      | Default environment hostname (e.g. `myzaru.com`).                                                |
 | `AEGIS_WORKSPACE`| The workspace to act in for this invocation, as `--workspace`: a team's tenant id, or `personal`. |
 | `AEGIS_AUTH_KEY` | Encryption key for `~/.aegis/auth.json`. Falls back to system keyring, then a machine-local key. |
