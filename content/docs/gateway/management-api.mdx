@@ -35,7 +35,19 @@ The Web UI (`GET /`) and the OpenAPI surface (`GET /openapi.json`, `GET /api-doc
 
 ### Tenant Identity
 
-Tenant identity is derived from the operator JWT — there is **no `X-Tenant-Id` header**. List endpoints automatically filter by the caller's tenant; create endpoints stamp the new resource with the caller's tenant.
+Tenant identity is derived from the operator JWT (its `tenant_id` claim): there is **no `X-Tenant-Id` header**. List endpoints automatically filter by the caller's tenant; create endpoints stamp the new resource with the caller's tenant.
+
+A resource with no tenant is **global**: every tenant sees it. The built-in security contexts are global. By id or by name, a caller reaches what its list shows, and the gRPC workflow service keeps the same rules:
+
+| Access | Allowed | Otherwise |
+| --- | --- | --- |
+| **Read** | the caller's own tenant's resources and the global ones. An operator token with no tenant sees the global ones (SEAL sessions: all of them). | `404` for another tenant's resource, the same answer as for one that does not exist |
+| **Change** (update or delete) | only the caller's own resources | `403` for a tenant changing a global resource: only an operator with no tenant changes global ones |
+| **Create** under a name or id | a name that is free, or one the caller already owns | `409` if another tenant holds the name; `403` if a global resource holds it |
+
+The original resource is left unchanged by every refusal. Names are unique across all tenants.
+
+A spec registered with a `source_url` deduplicates only onto a spec the caller can see. A workflow can be built only on a spec the caller can see.
 
 ### Content-Type
 
@@ -162,7 +174,7 @@ Fetch a single spec by UUID.
 
 **Response (200):** the full spec record (same shape as list elements above).
 
-**Errors:** `400` (invalid UUID), `404` (not found).
+**Errors:** `400` (invalid UUID), `404` (not found, or another tenant's).
 
 ```bash
 curl http://gateway:8089/v1/specs/1c4f2a8e-... \
@@ -171,13 +183,15 @@ curl http://gateway:8089/v1/specs/1c4f2a8e-... \
 
 ### `DELETE /v1/specs/{id}`
 
-Delete a spec. Workflows that reference this spec will subsequently fail to invoke; deletion does **not** cascade to workflows — clean those up first.
+Delete one of the caller's specs. Workflows that reference this spec will subsequently fail to invoke; deletion does **not** cascade to workflows — clean those up first.
 
 **Response (200):**
 
 ```json
 { "deleted": true }
 ```
+
+**Errors:** `403` (a global spec, to a tenant's operator), `404` (not found, or another tenant's).
 
 ```bash
 curl -X DELETE http://gateway:8089/v1/specs/1c4f2a8e-... \
@@ -268,11 +282,11 @@ curl http://gateway:8089/v1/workflows -H "Authorization: Bearer $OPERATOR_JWT"
 
 Fetch one workflow by UUID.
 
-**Errors:** `400` (invalid UUID), `404` (not found).
+**Errors:** `400` (invalid UUID), `404` (not found, or another tenant's).
 
 ### `DELETE /v1/workflows/{id}`
 
-Delete a workflow.
+Delete one of the caller's workflows.
 
 **Response (200):**
 
@@ -280,23 +294,19 @@ Delete a workflow.
 { "deleted": true }
 ```
 
-### Workflows Are Immutable
+**Errors:** `403` (a global workflow, to a tenant's operator), `404` (not found, or another tenant's).
 
-> **There is no `PUT /v1/workflows/{id}`.** The REST control plane does not support in-place workflow updates.
+### `PUT /v1/workflows/{id}`
 
-To change a workflow, **delete and re-register**:
+Replace one of the caller's workflows with a new definition, in the body shape `POST /v1/workflows` takes. The workflow keeps its id and its tenant.
 
-```bash
-# 1. Delete the existing workflow.
-curl -X DELETE http://gateway:8089/v1/workflows/9a7b3c1f-... \
-  -H "Authorization: Bearer $OPERATOR_JWT"
+**Response (200):**
 
-# 2. Register the new definition.
-curl -X POST http://gateway:8089/v1/workflows \
-  -H "Authorization: Bearer $OPERATOR_JWT" \
-  -H "Content-Type: application/json" \
-  -d @workflow.v2.json
+```json
+{ "updated": true }
 ```
+
+**Errors:** `400` (as for `POST`, including a spec the caller cannot see), `403` (a global workflow, to a tenant's operator), `404` (not found, or another tenant's).
 
 The replacement receives a new UUID. Update any caller that references the workflow by id; callers that reference by `name` (the unified tool catalog uses names) continue to work transparently after the re-registration.
 
@@ -360,7 +370,9 @@ List CLI tools scoped to the caller's tenant.
 
 ### `DELETE /v1/cli-tools/{name}`
 
-Delete a CLI tool by **name** (not UUID — CLI tools are addressed by name).
+Delete one of the caller's CLI tools by **name** (not UUID — CLI tools are addressed by name).
+
+**Errors:** `403` (a global tool, to a tenant's operator), `404` (not found, or another tenant's).
 
 **Response (200):**
 
@@ -495,7 +507,7 @@ Create or update a security context (upsert by `name`).
 { "saved": true }
 ```
 
-**Errors:** `400` (empty name, invalid capability shape).
+**Errors:** `400` (empty name, invalid capability shape), `403` (the name is a global context's, to a tenant's operator), `409` (another tenant holds the name).
 
 ### `GET /v1/security-contexts`
 

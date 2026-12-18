@@ -215,7 +215,12 @@ This example demonstrates `registry_credential_path`. The image lives in a priva
 | `/v1/cli-tools` | `GET` | List tools visible to the caller's tenant. |
 | `/v1/cli-tools/{name}` | `DELETE` | Remove a tool. |
 
-There is no `GET /v1/cli-tools/{name}` and no `PUT` endpoint. To change a tool definition, delete and re-register. Tool names are unique per tenant, so the second registration with the same name overwrites the first only if the previous record has been deleted; otherwise the database constraint rejects the duplicate.
+There is no `GET /v1/cli-tools/{name}` and no `PUT` endpoint. Registering a name you already hold replaces your tool's definition. Tool names are unique across all tenants:
+
+- A name another tenant holds is refused with `409`.
+- A global tool's name is refused with `403` unless the operator token has no tenant.
+
+In both cases the existing tool is left unchanged.
 
 ---
 
