@@ -1,6 +1,6 @@
 ---
 title: Managing Host State
-description: Register a HostState, store its secrets, plan in check mode, and apply. Includes the chrony and api.env examples.
+description: Register a HostState, store its secrets, plan in check mode, and apply. What each resource takes, guarded commands, a firewall, a VM's root baseline, and Google Compute Engine's SSH keys.
 ---
 
 # Managing Host State
@@ -130,6 +130,210 @@ Each host in the answer has:
 The answer also carries an `apply_id`.
 
 Every apply is a new apply with its own `apply_id`. A second apply of the same version still changes nothing on a host that already matches.
+
+## What each resource takes
+
+Every resource has an `id`, unique in the state, and a `kind`. A missing field is refused at registration and names the resource, as in `spec.resources[2] (sysctl) needs value`.
+
+| Kind | Fields | Notes |
+| --- | --- | --- |
+| `file` | `path`; `content`, or `state: absent`; optional `owner`, `group`, `mode` | `mode` is an octal string such as `"0640"`. A changed file is written to a temporary file and renamed into place. |
+| `directory` | `path`; optional `owner`, `group`, `mode` | Created with its parents. |
+| `package` | `name`; optional `state: absent` | Installed with `apt-get install --no-install-recommends`, removed with `apt-get remove`. |
+| `service` | `name`; optional `enabled`, `running`, `watch` | `watch` lists the ids of earlier resources. When one of them changed, systemd reloads its units and the service restarts. Only a service may watch. |
+| `user` | `name`; optional `uid`, `shell`, `groups`, `linger` | Created with a home directory. `groups` are joined, never left. `linger: true` keeps the user's services running without a login. |
+| `group` | `name`; optional `gid` | |
+| `sysctl` | `key`, `value` | Set live and persisted in `/etc/sysctl.d/90-aegis-<key>.conf`. |
+| `firewall` | `rule`; optional `state: absent` | A `ufw` rule, as you would type it after `ufw`. |
+| `command` | `run`; at least one of `creates`, `unless`, `onlyif` | See [Guarded commands](#guarded-commands). |
+| `pod` | `name`, `spec`, `user`; optional `network` | A Podman `kube play` as `user`, replaced only when the spec or network changed. |
+
+`run`, `unless` and `onlyif` take either a list, run as it is (`["systemctl", "daemon-reload"]`), or a string, run with `sh -c`.
+
+## Guarded commands
+
+A `command` is the one resource that does not read the host first, so AEGIS makes you say when it has already been done. A command with none of these guards is refused at registration, and again on the edge:
+
+| Guard | The command runs when |
+| --- | --- |
+| `creates: <path>` | `<path>` does not exist |
+| `unless: <command>` | `<command>` fails |
+| `onlyif: <command>` | `<command>` succeeds |
+
+A guard that holds answers `ok` with the reason (`/opt/example/.installed exists`, `unless guard held`). Otherwise the command runs and answers `changed`, or `failed` with the last line of its error output.
+
+A plan runs the guards, never the command. Write guards that only read.
+
+**Run an installer once.** The installer leaves a marker file:
+
+```yaml
+- id: install-agent
+  kind: command
+  run: ["sh", "-c", "curl -fsSL https://downloads.example.com/agent/install.sh | sh"]
+  creates: /opt/example-agent/bin/agent
+```
+
+**Mount a disk, and keep it in fstab.** See [A VM's root baseline](#a-vms-root-baseline), which mounts a data disk and adds its fstab line, each guarded by what it changes.
+
+**Act only when something is true.** Reload a firewall only when it is active:
+
+```yaml
+- id: ufw-reload
+  kind: command
+  run: ["ufw", "reload"]
+  onlyif: ["sh", "-c", "ufw status | grep -q '^Status: active'"]
+```
+
+What you see when a guard is missing:
+
+```json
+{ "valid": false, "problems": ["spec.resources[1] (command) needs creates, unless or onlyif, so it is idempotent"] }
+```
+
+## A firewall
+
+A `firewall` resource is one `ufw` rule. AEGIS compares it with `ufw show added`, so write each rule exactly as `ufw` would print it after `ufw `. Install and enable `ufw` in the same state, allowing SSH before the firewall is enabled:
+
+```yaml
+spec:
+  target: { Selector: { tags: [ { Has: web } ] } }
+  resources:
+    - { id: ufw, kind: package, name: ufw }
+    - { id: ssh, kind: firewall, rule: "allow 22/tcp" }
+    - { id: https, kind: firewall, rule: "allow 443/tcp" }
+    - { id: http, kind: firewall, rule: "allow 80/tcp" }
+    - { id: old-admin, kind: firewall, rule: "allow 8080/tcp", state: absent }
+    - id: ufw-on
+      kind: command
+      run: ["ufw", "--force", "enable"]
+      unless: ["sh", "-c", "ufw status | grep -q '^Status: active'"]
+```
+
+Plan it first. A rule that would lock out the edge's own connection to the hub is yours to catch in the plan: AEGIS applies what the state says. The edge daemon opens no inbound port and connects outward to its controller, so an inbound rule does not cut it off, but your own SSH access depends on the rules you write.
+
+## A VM's root baseline
+
+One state can carry everything a fresh VM needs from root: the packages it keeps, a tool from a vendor's apt repository, an operator's user and SSH key, rootless Podman's storage, and a data disk. This one targets every edge tagged `vm`:
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: HostState
+metadata:
+  name: vm-baseline
+  description: The operator's user, its one SSH key, the data disk, and the tools the VM keeps
+spec:
+  target: { Selector: { tags: [ { Has: vm } ] } }
+  resources:
+    # Packages the VM keeps, and one it must not have.
+    - { id: git, kind: package, name: git }
+    - { id: restic, kind: package, name: restic }
+    - { id: gnupg, kind: package, name: gnupg }
+    - { id: ca-certificates, kind: package, name: ca-certificates }
+    - { id: telnet, kind: package, name: telnet, state: absent }
+
+    # A tool from its vendor's apt repository: the keyring once, the source,
+    # one apt-get update while the package is missing, then the package.
+    - id: tool-keyring
+      kind: command
+      run: ["curl", "-fsSL", "-o", "/usr/share/keyrings/example-tool.gpg", "https://apt.example.com/example-tool.gpg"]
+      creates: /usr/share/keyrings/example-tool.gpg
+    - id: tool-source
+      kind: file
+      path: /etc/apt/sources.list.d/example-tool.list
+      content: "deb [arch=amd64 signed-by=/usr/share/keyrings/example-tool.gpg] https://apt.example.com stable main\n"
+      mode: "0644"
+    - id: tool-apt-update
+      kind: command
+      run: ["apt-get", "update", "-q"]
+      unless: ["sh", "-c", "dpkg-query -W -f='${Status}' example-tool 2>/dev/null | grep -q 'install ok installed'"]
+    - { id: tool, kind: package, name: example-tool }
+
+    # The operator's user: sudo without a password, lingering for its pods,
+    # and exactly one SSH key.
+    - id: ops
+      kind: user
+      name: ops
+      shell: /bin/bash
+      groups: [sudo]
+      linger: true
+    - id: ops-sudoers
+      kind: file
+      path: /etc/sudoers.d/90-ops
+      content: "ops ALL=(ALL) NOPASSWD:ALL\n"
+      owner: root
+      group: root
+      mode: "0440"
+    - id: ops-ssh-dir
+      kind: directory
+      path: /home/ops/.ssh
+      owner: ops
+      group: ops
+      mode: "0700"
+    - id: ops-authorized-keys
+      kind: file
+      path: /home/ops/.ssh/authorized_keys
+      content: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEXAMPLEKEYEXAMPLEKEYEXAMPLEKEYEXAMPLEKEY ops@laptop.example.com\n"
+      owner: ops
+      group: ops
+      mode: "0600"
+
+    # Rootless Podman's storage for ops (uid 1001 here).
+    - { id: ops-config, kind: directory, path: /home/ops/.config, owner: ops, group: ops }
+    - { id: ops-containers-config, kind: directory, path: /home/ops/.config/containers, owner: ops, group: ops }
+    - id: ops-storage-conf
+      kind: file
+      path: /home/ops/.config/containers/storage.conf
+      content: |
+        [storage]
+        driver = "overlay"
+        graphroot = "/home/ops/.local/share/containers/storage"
+        runroot = "/run/user/1001/containers"
+      owner: ops
+      group: ops
+      mode: "0644"
+
+    # The data disk, already formatted: mounted when it is not, its fstab
+    # line added when missing, then the directories on it.
+    - id: data-mount
+      kind: command
+      run: ["sh", "-c", "mkdir -p /srv/appdata && mount /dev/disk/by-id/google-appdata /srv/appdata"]
+      unless: ["mountpoint", "-q", "/srv/appdata"]
+    - id: data-fstab
+      kind: command
+      run: ["sh", "-c", "echo '/dev/disk/by-id/google-appdata  /srv/appdata  ext4  defaults,nofail,noatime  0  2' >> /etc/fstab"]
+      unless: ["grep", "-q", "google-appdata", "/etc/fstab"]
+    - { id: data-root, kind: directory, path: /srv/appdata, owner: ops, group: ops }
+    - { id: data-pgdata, kind: directory, path: /srv/appdata/pgdata, owner: ops, group: ops }
+    - { id: data-backups, kind: directory, path: /srv/appdata/backups, owner: ops, group: ops }
+```
+
+Resources run in the order they are written, so each depends only on what comes before it:
+
+- **The keyring before the source, the source before the update, the update before the package.** The update's `unless` holds once the package is installed, so later applies do not run it.
+- **`authorized_keys` holds exactly the keys in `content`.** A key added on the host by hand or by another tool is removed at the next apply; a plan shows it as a change first.
+- **The directories on the disk come after the mount.** Before it, they would be made on the root filesystem and hidden under the mount.
+- **Nothing formats the disk.** A filesystem check cannot tell a damaged filesystem from a blank disk, so a state never runs `mkfs`. Format a new disk by hand once, `sudo mkfs.ext4 -L appdata /dev/disk/by-id/google-appdata`, then apply. On a disk with no filesystem the mount fails, the apply stops there, and nothing on the disk changes.
+
+The second apply of this state answers `ok` on every resource.
+
+## On Google Compute Engine
+
+The guest agent on a GCE instance manages SSH keys too, and it can undo a state's `authorized_keys`:
+
+- **`gcloud compute ssh` adds a key to the instance's metadata** when it finds its own key missing, even when the instance sets `block-project-ssh-keys=TRUE`. The guest agent writes that key into the user's `authorized_keys` under a `# Added by Google` line.
+- **When that metadata key is removed, the guest agent removes every key it ever added for that user**, not only the lines it marked. That includes a key the state declares, so SSH is refused until the state is applied again. The edge daemon needs no SSH to apply, so the apply is your way back in.
+
+So connect with plain `ssh` through an IAP tunnel, which adds no key to the instance:
+
+```bash
+ssh -o ProxyCommand='gcloud compute start-iap-tunnel INSTANCE 22 --listen-on-stdin --zone=ZONE' \
+    -o HostKeyAlias=compute.INSTANCE \
+    -o UserKnownHostsFile=~/.ssh/google_compute_known_hosts \
+    -o StrictHostKeyChecking=yes \
+    ops@INSTANCE
+```
+
+The first time, record the host key with `StrictHostKeyChecking=accept-new` in place of `yes`: an instance whose guest attributes and serial console publish no host key gives you nothing to compare it against beforehand.
 
 ## From the CLI
 
