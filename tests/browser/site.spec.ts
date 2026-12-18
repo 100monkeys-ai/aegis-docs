@@ -38,6 +38,7 @@ const docsPages = [
   'concepts/tool-approvals',
   'concepts/provider-state',
   'guides/authentication',
+  'guides/team-workspaces-cli',
   'guides/edge-key-rotation',
   'guides/workspace-secrets',
   'guides/provider-state',

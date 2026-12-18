@@ -1,0 +1,127 @@
+---
+title: Team Workspaces from the CLI
+description: Act in a team's workspace from the aegis CLI and from CI. Choose a workspace for a session or for one command, keep a profile per workspace, use an API key bound to a workspace, and read the refusals.
+---
+
+# Team Workspaces from the CLI
+
+Everything you do with AEGIS happens in a workspace: your own (`personal`), or the workspace of a team you belong to. A team's workspace holds the team's agents, workflows, host states, provider states, and vault, and its members share them. This guide covers acting in a team's workspace from the `aegis` CLI, on your own machine and in CI.
+
+Every value below is an example. Your own team ids come from `aegis workspace list`.
+
+## See where you can act
+
+```bash
+aegis workspace list
+```
+
+```text
+  WORKSPACE     TENANT                                        ROLE
+* personal      your own                                      owner
+  Example Team  t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c        admin
+```
+
+The `*` marks the workspace your commands act in. A team is named by its tenant id, `t-` and a UUID. That id is the team's only stable name: a team's display name can change.
+
+## Choose a workspace for the session
+
+```bash
+aegis workspace use "Example Team"
+```
+
+```text
+✓ Acting in the team workspace Example Team.
+```
+
+From then on, every command names the team in `X-Tenant-Id`, and the orchestrator checks on each call that you are still an active member. The choice is stored with your session, so it lasts until you choose again. `aegis workspace use personal` returns to your own.
+
+This suits interactive work. In a script it is fragile: the stored choice belongs to whoever last changed it, and a script does not see it.
+
+## Choose a workspace for one command
+
+`--workspace` acts in a workspace for one command and leaves the stored choice alone. It takes `personal` or a team's tenant id:
+
+```bash
+aegis --workspace t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c secret list
+aegis --workspace personal workflow list
+```
+
+`AEGIS_WORKSPACE` does the same for every command in a shell or a CI job:
+
+```bash
+export AEGIS_WORKSPACE=t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c
+aegis workflow list
+aegis secret list deploy
+```
+
+Anything else is refused before a call is made:
+
+```text
+--workspace (or AEGIS_WORKSPACE) takes `personal` or a team's tenant id (t-...), as `aegis workspace list` shows it; `Example Team` is neither.
+```
+
+**Commands that change hosts take only an explicit workspace.** `aegis host-state apply`, `aegis provider-state apply`, and the `aegis edge` commands that change hosts (`fleet run`, `daemon release`, `spoke register`, and others) never fall back to the stored choice. Without `--workspace` or `AEGIS_WORKSPACE`, they refuse:
+
+```text
+aegis host-state apply changes a workspace's hosts: name the workspace with --workspace (`personal`, or a team's tenant id t-...).
+```
+
+So an apply never lands in a workspace you chose for something else an hour ago.
+
+## Keep a profile per workspace
+
+A [profile](/docs/zaru/profiles) lists the tools your calls may use. Each workspace keeps its own choice of profile, so choosing one in the team's workspace does not change your personal one:
+
+```bash
+aegis --workspace t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c profile use "Deploys"
+aegis --workspace t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c profile show
+aegis --workspace personal profile show
+```
+
+When a profile does not allow a tool, the command prints the orchestrator's reason and the Zaru page where you can grant it. The CLI never retries the call with no profile.
+
+A narrow profile per job is the safest way to run scripts. A job that only reads workflow status gets a profile with only the read tools. A job that deploys gets one that can run workflows, and no more.
+
+## In CI: an API key bound to a workspace
+
+An API key acts in one workspace, the one chosen for it on the **API Keys** page in Zaru (**Settings → API Keys**). Sign the job in with it:
+
+```bash
+AEGIS_API_KEY="$KEY_FROM_YOUR_SECRET_STORE" aegis auth login --api-key
+aegis workflow run deploy-site --input '{"target": "production"}'
+```
+
+The key's workspace applies to every call, with no `--workspace`. If the job names a workspace, it must be the key's own. Naming any other is refused, and the key never acts elsewhere:
+
+```text
+403 key_workspace_mismatch: This key acts in the team workspace Example Team. To act in another, change its workspace on the API keys page in Zaru.
+```
+
+A job that works in two workspaces uses two keys, one for each.
+
+The key's own profile applies to its calls. Choose the key's workspace and profile when you create it, and give the job only what it needs.
+
+## When you are no longer a member
+
+Membership is checked on every call, not when you choose the workspace. After you leave a team, or are removed:
+
+- **A signed-in session** acting in the team's workspace is refused with `not_a_team_member`: "You are not an active member of this team." The CLI does not move you to another workspace. Choose one yourself with `aegis workspace use`.
+- **An API key** bound to the team's workspace is refused with `key_workspace_not_member`: "This key acts in the team workspace Example Team, which you are no longer a member of. Choose another workspace for it on the API keys page in Zaru."
+
+Nothing is ever done in another workspace instead.
+
+## Troubleshooting
+
+| You see | Cause | Do this |
+| --- | --- | --- |
+| `--workspace … is neither` | A name was given where a tenant id is needed | Use the `t-…` id from `aegis workspace list`, or `personal` |
+| `… changes a workspace's hosts: name the workspace with --workspace` | An apply with no explicit workspace | Add `--workspace` |
+| `key_workspace_mismatch` | The job named a workspace other than its key's | Drop `--workspace`, or use the other workspace's key |
+| `not_a_team_member` or `key_workspace_not_member` | You are no longer an active member | Ask a team admin, or choose another workspace |
+| `… is not in the profile chosen …` | The workspace's profile does not allow the tool | Grant it at the link printed, or choose another profile |
+
+## Reference
+
+- [`aegis workspace`](/docs/reference/cli#aegis-workspace) and [`aegis profile`](/docs/reference/cli#aegis-profile)
+- [Authentication](/docs/guides/authentication): sessions, API keys, and environment variables
+- [Profiles](/docs/zaru/profiles) and [API Keys](/docs/zaru/api-keys) in Zaru
