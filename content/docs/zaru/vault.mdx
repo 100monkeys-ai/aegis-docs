@@ -102,6 +102,21 @@ An OAuth connection's access token is refreshed when it is within 60 seconds of 
 
 ---
 
+## Secrets
+
+**Secrets** (`/vault/secrets`) manages the secrets of the workspace you have open: your personal workspace, or a team's. In a team workspace, what you can change is what the team lets you change. When you switch workspace, the page switches with it. Every person sees the page.
+
+- **Two stores, in tabs.**
+  - **Workspace** holds `secrets/<path>`. A workflow step names one of its fields as `((secret.PATH#FIELD))`.
+  - **Host states** holds `host-states/<path>`. A host state or a spoke names one of its fields as `path#field`.
+- **Browse.** Each store is a folder tree by path. Open a secret to see the names of its fields. Beside each field is its reference, with a button to copy it. Zaru never shows a value, and nothing reads one back.
+- **Add secret.** Enter a path, a field and the value. The value goes in a password field. Saving sends the value once, as `aegis.secret.write`, and keeps the secret's other fields. The page then shows the value's length in bytes and its SHA-256 fingerprint, which are what your approval card shows. Check that they match before you approve on **Approvals**. Once you approve, the page says the field was saved. The value can't be viewed afterwards.
+- **Delete.** Each field has its own delete button, and **Delete secret** removes the whole secret. Each one asks you to confirm, then waits for your approval on its card. Anything that names the field stops resolving once it is gone.
+
+If you decline the card, or let it expire, nothing is saved or deleted. The approval card, the stored request and the logs carry the value's length and fingerprint, never the value. See [Secret Tools](/docs/reference/builtin-tools#secret-tools).
+
+---
+
 ## State Providers and Provider States
 
 **State Providers**, after Profiles, lists the providers a provider state can name, each mapped onto the tools of an MCP server. Platform providers such as Cloudflare are shown read-only. **Provider States** lists the workspace's provider states. From there you can check each state's drift, plan it, and apply it after your approval. See [Provider States in the Vault](/docs/zaru/provider-states).

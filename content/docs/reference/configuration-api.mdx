@@ -1,6 +1,6 @@
 ---
 title: Configuration API
-description: HTTP reference for host states, host-state secrets, provider states, and provider registrations.
+description: HTTP reference for host states, host-state secrets, the workspace's vault, provider states, and provider registrations.
 ---
 
 # Configuration API
@@ -43,6 +43,9 @@ Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as 
 | `POST /v1/provider-registrations` | `aegis.provider_state.provider.put` | — |
 | `PUT /v1/provider-registrations/{name}` | `aegis.provider_state.provider.put` | `registration.name` |
 | `DELETE /v1/provider-registrations/{name}` | `aegis.provider_state.provider.delete` | `name` |
+| `POST /v1/vault/secrets/list` | `aegis.secret.list` | — |
+| `POST /v1/vault/secrets` | `aegis.secret.write` | — |
+| `POST /v1/vault/secrets/delete` | `aegis.secret.delete` | — |
 
 The envelope is the credential: a sealed request needs no `Authorization` header. A request without an envelope, a bearer token alone included, is refused `401` with `seal_envelope_required` before anything runs. The bodies described below are the arguments of the route's tool, carried in the envelope's `tools/call`.
 
@@ -144,6 +147,39 @@ Answers the names stored at that path, never the values.
 ```
 
 `404` when nothing is stored there.
+
+## The workspace's vault
+
+The secrets of the workspace you act in, in two stores:
+
+- `workspace`, stored at `secrets/<path>`. A workflow step names a field as `((secret.PATH#FIELD))`.
+- `host_state`, stored at `host-states/<path>`. A host state or a spoke names a field as `path#field`.
+
+These three routes are sealed calls of the [secret tools](/docs/reference/builtin-tools#secret-tools), and they share the tools' handling: the same approval card and the same audit. No route answers a value. `/v1/secrets` is a different store, the operator's platform store (see [REST API](/docs/reference/rest-api#platform-secret-paths)).
+
+### `POST /v1/vault/secrets/list`
+
+Arguments: `store`, and optionally `path`. The answer lists the entries one level under `path` (the store's top when it is omitted). A folder ends with `/`. When `path` names a secret, the answer also gives its field names:
+
+```json
+{ "store": "workspace", "path": "github", "entries": [], "fields": ["app_id", "token"] }
+```
+
+`fields` is null when no secret is stored at `path`. Listing does not wait for approval.
+
+### `POST /v1/vault/secrets`
+
+Arguments: `store`, `path`, `field`, `value`. Sets one field and keeps the secret's other fields.
+
+- **The value.** At most 64 KiB. It is taken out of the call as soon as the call arrives, before anything records it.
+- **Approval.** Every write waits on your approval card, so the route answers `202` with `{ "status": "approval_pending", "approval_id": "…" }`. The card shows the path, the field, the value's length in bytes and its SHA-256 fingerprint, never the value.
+- **The result.** Once you approve, the card's record holds `{ "written": true, "store", "path", "field", "length", "sha256" }`. Read it with `GET /v1/tool-approvals/{id}`; don't send the write a second time.
+
+"Always allow" is refused for this tool.
+
+### `POST /v1/vault/secrets/delete`
+
+Arguments: `store` and `path`, and optionally `field`. Removes that one field, or the whole secret when no `field` is given. Every delete waits on your approval card (`202`). Once you approve, the card's record holds `{ "deleted": true, "store", "path", "field" }`.
 
 ## Provider states
 
