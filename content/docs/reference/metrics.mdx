@@ -28,6 +28,7 @@ All metric names are prefixed with `aegis_`.
 | `aegis_execution_duration_seconds` | Histogram | `status` | Wall-clock duration from start to terminal event. |
 | `aegis_iteration_count` | Histogram | `final_status` | Number of iterations performed per execution. |
 | `aegis_iterations_total` | Counter | `status` | Cumulative iterations by outcome (`success`, `failed`, `refining`). |
+| `aegis_judge_start_failures_total` | Counter | `judge` | Judge executions that could not start, by judge agent name. Each one is also logged at `ERROR` as `a judge could not start`, with the judge and the start's own error. |
 
 ---
 
@@ -202,4 +203,14 @@ groups:
         annotations:
           summary: "Elevated SEAL attestation failures"
           description: "Attestation is failing at a rate of {{ $value }}/sec. Check node clock skew or expired NodeSecurityTokens."
+
+      # Alert on a judge that cannot start: every validation it gives fails
+      - alert: JudgeStartFailures
+        expr: increase(aegis_judge_start_failures_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Judge {{ $labels.judge }} could not start"
+          description: "Validations that use {{ $labels.judge }} fail until it starts again. The orchestrator's ERROR log line names the start's own error."
 ```
