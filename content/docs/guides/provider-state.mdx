@@ -1,13 +1,15 @@
 ---
 title: Managing Provider State
-description: Register a Cloudflare ProviderState and converge it with the built-in provider-apply workflow.
+description: Register a ProviderState and converge it with provider-apply. Cloudflare is the first provider.
 ---
 
 # Managing Provider State
 
-This page registers a [ProviderState](/docs/concepts/provider-state) and applies it. The HTTP routes that store the manifest are [Configuration API](/docs/reference/configuration-api). Plan and apply are not those routes. They are actions in the built-in workflow `provider-apply`.
+This page registers a [ProviderState](/docs/concepts/provider-state) and applies it. A state names objects at a provider. Plan reads each object and compares it with what you declared. Apply writes only the difference. The HTTP routes that store the manifest are [Configuration API](/docs/reference/configuration-api). Plan and apply are not those routes. They are actions in the built-in workflow `provider-apply`.
 
-Put the Cloudflare token in your Vault first. The run uses the binding its contexts chose for Cloudflare. The token is not written into the manifest.
+The calls go through that provider's tools on the SEAL gateway, as the run's person, with the Vault binding the run's contexts chose. The credential stays out of the manifest. Each resource becomes one generated call, in the order you listed them. Its declared values are data, and a model does not write the call. Adding a provider is a registration of its server and the resource kinds that map onto its tools.
+
+Cloudflare is the first provider this implements. A manifest that names any other provider is refused. Put the Cloudflare token in your Vault first. The run uses the binding its contexts chose for Cloudflare.
 
 ## Register
 
@@ -26,7 +28,8 @@ spec:
     - { id: lb, kind: load_balancer, zone: example.com, name: www.example.com, default_pools: [pool], fallback_pool: pool, proxied: true }
 ```
 
-- **Kinds** are `dns_record`, `lb_monitor`, `lb_pool`, and `load_balancer`.
+- **Provider.** `spec.provider` names the provider. The name implemented today is `cloudflare`.
+- **Kinds** for Cloudflare are `dns_record`, `lb_monitor`, `lb_pool`, and `load_balancer`.
 - **References.** A resource refers to another resource of the same state by its `id`. Here the pool's `monitor` is `ready`, and the load balancer's pools are `pool`.
 - **Compared fields.** Only the fields you declare are compared. A property you leave out is not overwritten to empty.
 
@@ -47,7 +50,7 @@ Register it with `POST /v1/provider-states` and `{"manifest_yaml": "<the yaml>"}
 
 Run it with input `{"name": "api-dns"}`. A plan changes nothing and does not wait. The apply waits for the run's person, unless they have set "always allow".
 
-Each resource is one Cloudflare call, in the order you listed them. Declared values are sent as data. The call is generated for that resource. You do not write it, and a model does not write it.
+For Cloudflare, each of those calls is `cloudflare.execute`. Declared values are sent as data.
 
 The result of a plan or an apply counts `changed` and `failed`, and lists each resource as `ok`, `changed`, or `failed` with a short diff. `failed` above zero fails the action, so the workflow takes `on_failure`.
 
@@ -55,4 +58,4 @@ The result of a plan or an apply counts `changed` and `failed`, and lists each r
 
 The same sources that start any workflow: a person in Zaru, an MCP call, another workflow, a schedule, or a signed webhook. See [Configuring Webhooks](/docs/deployment/configuring-webhooks). The run acts as the person who started it, or as the person who registered the webhook source, and the approval step waits for them.
 
-The state and the Cloudflare binding belong to the active workspace. Switch to a team's workspace to manage the team's provider states.
+The state belongs to the active workspace, and so does the binding the run uses. Switch to a team's workspace to manage the team's provider states.
