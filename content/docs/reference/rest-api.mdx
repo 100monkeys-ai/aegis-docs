@@ -851,6 +851,72 @@ Registering a new source adds `secret` (64 hex characters, the HMAC key as text)
 
 ---
 
+## Stimuli
+
+### `POST /v1/stimuli`
+
+Starts a workflow from a stimulus sent with a person's token. The run starts in the token's workspace and acts as the token's person; the body names no person and cannot. The caller names the workflow: there is no routing table and no classifier.
+
+**Request headers:**
+
+| Header          | Required | Description                                       |
+| --------------- | -------- | ------------------------------------------------- |
+| `Authorization` | ✓        | Bearer JWT with the scope `stimulus:ingest`       |
+
+**Request body:**
+
+```json
+{
+  "source": "carbon-forge",
+  "idempotency_key": "9f2c…",
+  "route": { "workflow": "deploy-site@1.2.0" },
+  "content": {
+    "event": { "kind": "cut", "cut": "c-1" },
+    "input": { "target": "production" },
+    "trees": { "site": "tree-1" },
+    "proposed": false
+  }
+}
+```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `source` | ✓ | Who sends the stimulus: 1 to 64 lowercase letters, digits and `-`. |
+| `idempotency_key` | ✓ | 1 to 128 characters. A key is accepted once per (workspace, source, key) for 24 hours. |
+| `route.workflow` | ✓ | The workflow to start, `<name>` or `<name>@<version>`, in the token's workspace. |
+| `content.event`, `content.input`, `content.trees` | No | Become the run's input, as `{"event": …, "input": …, "trees": …}`. |
+| `content.proposed` | No | `true` is refused: a proposed change is not run. |
+
+A field not listed here is refused.
+
+**Response `202`** (with `Location: /v1/workflows/executions/{workflow_execution_id}`):
+
+```json
+{
+  "stimulus_id": "5b0e…",
+  "workflow_execution_id": "c41a…",
+  "html_url": "https://myzaru.com/dashboard/executions/c41a…?type=workflow"
+}
+```
+
+`html_url` is the run's page in Zaru, and `null` on a node with no Zaru configured.
+
+**Response `200`:** the key was accepted in the last 24 hours. The body is the first answer, and nothing new is started.
+
+**Errors** (each body is `{"error": …, "reason": …}`):
+
+| HTTP  | `error` | Cause |
+| ----- | ------- | ----- |
+| `400` | `invalid_stimulus` | The body is not a stimulus, or its source, key or workflow is missing or malformed |
+| `401` | `unauthenticated` | No person's token |
+| `403` | `insufficient_scope` | The token lacks `stimulus:ingest` |
+| `409` | `in_flight` | A stimulus with this key is still starting its run; send it again in a moment |
+| `422` | `proposed_run_not_supported` | `content.proposed` is `true` |
+| `422` | `workflow_not_started` | The workflow does not exist in the workspace, or could not start; the key is free again |
+| `503` | `receipts_unavailable` | The key could not be checked; send it again |
+
+---
+
 ## Workflow Definitions and Executions
 
 Workflow definition and execution management endpoints are available under `/v1/workflows`. The key response fields related to output schemas are documented below.

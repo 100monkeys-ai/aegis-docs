@@ -22,6 +22,39 @@ The run acts as the person who registered the source, in the source's workspace,
 
 Senders retry. A delivery that carries `X-GitHub-Delivery` is accepted once; a replay is answered `409` and starts nothing.
 
+## Stimuli sent with a person's token
+
+A system that holds a person's token, such as Carbon Forge running a pipeline, sends `POST /v1/stimuli` instead of a signed delivery. It names the workflow to start, and the run acts as the token's person in the token's workspace. Each stimulus carries an idempotency key: the first answer is `202` with the run, a repeat within 24 hours is answered `200` with that same run, and nothing new starts. A stimulus for a proposed change is refused. See the [REST API reference](/docs/reference/rest-api#post-v1stimuli).
+
+### Example: deploy when a release is cut
+
+A release pipeline holds a token for the person who owns the deploy, with the scope `stimulus:ingest`. When a release is cut, it starts the workflow `deploy-site` in that person's workspace:
+
+```bash
+curl -s -X POST https://aegis.example.com/v1/stimuli \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{
+    "source": "release-pipeline",
+    "idempotency_key": "release-2026.12.1",
+    "route": { "workflow": "deploy-site" },
+    "content": {
+      "event": { "kind": "cut", "cut": "2026.12.1" },
+      "input": { "target": "production" }
+    }
+  }'
+```
+
+The answer is `202` with the run's id and its page. The workflow reads the stimulus as its input:
+
+```yaml
+DEPLOY:
+  kind: ContainerRun
+  image: "node:24"
+  command: ["sh", "-c", "./deploy.sh {{input.input.target}} {{input.event.cut}}"]
+```
+
+The pipeline can send the same stimulus again whenever it is unsure the first one arrived, for example after a timeout. Within 24 hours the same `idempotency_key` answers `200` with the first run, and no second deploy starts. Use a key that names the event, here the release, so that two different releases never share one.
+
 ## See Also
 
 - [Configuring Webhooks](/docs/deployment/configuring-webhooks) — register a source, sign deliveries, test with curl
