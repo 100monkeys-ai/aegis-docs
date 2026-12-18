@@ -22,7 +22,7 @@ The gRPC service definitions live in [`aegis-proto/proto/seal_gateway.proto`](ht
 | Curl-debuggable | yes | no |
 | Powers the Web UI | yes | no |
 | Schema-typed clients in compiled languages | through OpenAPI codegen | natively |
-| Streaming | no | available (no streaming RPCs are defined today, but the transport supports it) |
+| Streaming | no | available (no streaming RPCs are defined, but the transport supports it) |
 | Workflow updates | not available — REST is delete + re-register | `UpdateWorkflow` RPC available |
 | Authentication | `Authorization: Bearer <jwt>` header | `authorization: Bearer <jwt>` metadata, or SEAL envelope fields for invocation |
 | Default bind | `0.0.0.0:8089` | `0.0.0.0:50055` |
@@ -375,7 +375,7 @@ Pool starvation, validation failures, and internal errors are logged with `handl
 ## Limitations
 
 - **No SEAL envelope variant on gRPC.** SEAL signed envelopes are a REST-only authentication mechanism. The gRPC `Invoke*` calls authenticate the orchestrator by its operator token, not by an envelope.
-- **No streaming RPCs today.** All RPCs are unary. Long-running workflows return a single response when complete.
+- **No streaming RPCs.** All RPCs are unary. Long-running workflows return a single response when complete.
 - **Web UI is REST-only.** The gateway's bundled Web UI talks exclusively to REST. There is no gRPC-Web bridge in the default deployment.
 - **API spec management is REST-only.** There is no gRPC service for `ApiSpec`, `SealSession`, `SecurityContext`, or `EphemeralCliTool` CRUD. Use the REST control plane for those.
 - **No `GET` for individual CLI tools** is exposed in either surface; list and filter client-side, or use the unified tool catalog (REST `GET /v1/tools`, gRPC `ListTools`).

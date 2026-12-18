@@ -1,6 +1,6 @@
 ---
 title: Observability
-description: Structured logs, audit events, and the telemetry surfaces the SEAL Gateway exposes today — plus the gaps you need to know about.
+description: Structured logs, audit events, and the telemetry surfaces the SEAL Gateway exposes — plus the gaps you need to know about.
 ---
 
 # Observability
@@ -12,9 +12,9 @@ emitted by `tracing` and **audit events** persisted to the
 `gateway_events` table. Between them you can answer most "what happened
 when, and why" questions without instrumenting anything else.
 
-What you do not get — yet — is a Prometheus scrape endpoint or an OTLP
-trace exporter. Both are on the roadmap; today the gateway is observable
-through logs and the audit table only. Plan accordingly.
+What you do not get is a Prometheus scrape endpoint or an OTLP trace
+exporter: the gateway is observable through logs and the audit table only.
+Plan accordingly.
 
 ---
 
@@ -115,7 +115,7 @@ is the variant tag below.
 
 ### Querying the audit table
 
-There is no REST endpoint for audit history yet — read directly from the
+There is no REST endpoint for audit history — read directly from the
 database. The most useful starting query:
 
 ```sql
@@ -182,26 +182,24 @@ database before it grows large enough to slow operator queries.
 ## Honest Gaps
 
 <Callout type="warn">
-The gateway does not yet expose a Prometheus <code>/metrics</code>
+The gateway does not expose a Prometheus <code>/metrics</code>
 endpoint. There is no built-in way to scrape request counts, latency
-histograms, or pool stats. If you need numeric SLO tracking today, derive
+histograms, or pool stats. If you need numeric SLO tracking, derive
 it from logs (count log lines matching specific patterns) or from the
-audit table (aggregate over <code>gateway_events</code>). A native metrics
-endpoint is on the roadmap.
+audit table (aggregate over <code>gateway_events</code>).
 </Callout>
 
 <Callout type="warn">
-The gateway does not yet emit OpenTelemetry traces. There is no OTLP
-exporter configured; <code>tracing</code> spans stay local to the process.
+The gateway does not emit OpenTelemetry traces. There is no OTLP
+exporter; <code>tracing</code> spans stay local to the process.
 Distributed tracing (correlating an invocation across the gateway and the
 upstream tool server) requires you to propagate trace headers manually
-through the workflow's HTTP calls until OTLP export ships.
+through the workflow's HTTP calls.
 </Callout>
 
 <Callout type="warn">
 There is no REST endpoint for querying audit events. The web UI's Audit
 tab reads directly from the database; external consumers must do the same.
-A read API for <code>gateway_events</code> is on the roadmap.
 </Callout>
 
 ---
