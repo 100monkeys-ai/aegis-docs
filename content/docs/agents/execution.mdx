@@ -281,7 +281,7 @@ Four independent timeout boundaries apply to every execution. They nest from out
 |---|---|---|---|
 | Overall execution | `spec.security.resources.timeout` | 1800 s (30 min) | `ExecutionSupervisor` outer `tokio::time::timeout` |
 | Per iteration | `spec.execution.iteration_timeout` | 600 s | `ExecutionSupervisor` per-iteration `tokio::time::timeout`, terminating the container |
-| One model call | `spec.execution.llm_timeout_seconds` | 300 s | The orchestrator's inner loop; the call fails with an error naming `llm_timeout_seconds` |
+| One model call | `spec.execution.llm_timeout_seconds` | the model alias's `attempt_timeout_secs` | The orchestrator's inner loop; the call fails with an error naming `llm_timeout_seconds` |
 | Inner loop tool calls | `MAX_INNER_LOOP_ITERATIONS` constant | 50 calls | `InnerLoopService` loop bail |
 
 The outer timeout is a hard wall: if the total execution time exceeds `spec.security.resources.timeout`, the orchestrator cancels the execution regardless of which iteration is in progress. The per-iteration timeout is reset for each new iteration, so a long-running first iteration does not consume the per-iteration budget of subsequent attempts.
