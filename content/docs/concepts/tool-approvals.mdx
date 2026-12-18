@@ -1,6 +1,6 @@
 ---
 title: Tool Approvals
-description: Which tool calls wait for a person's answer, how to answer them from Zaru, the REST API or an MCP client, what a standing choice covers, and which calls always need a fresh decision.
+description: Which tool calls wait for a person's answer, how to answer them from Zaru, the REST API or an MCP client, what a standing choice covers, and which standing allows warn before they are granted.
 ---
 
 # Tool Approvals
@@ -122,17 +122,48 @@ curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
   "https://aegis.example.com/v1/tool-approval-policies/7d2e9b4a-1c6f-4a3e-8b5d-0e9f2c4a6b8d"
 ```
 
-## What always needs a fresh decision
+## A standing allow that warns
 
-Two tools take no standing allow: **`aegis.secret.write`** and **`aegis.secret.delete`**.
+Every gated tool takes **Always allow**. How autonomous your agents run is your choice, and AEGIS does not refuse it. For nine tools it warns you first, because a standing allow lets every later call through unasked:
 
-- **Always allow** is refused for them: "aegis.secret.write is answered on every call; it takes no standing allow". The request stays pending for you to answer once or decline.
-- A standing allow stored for either tool by any other route lets no call through. Each call still waits.
-- **Always deny** works for them as for any tool.
+| Tools | What a call changes |
+| --- | --- |
+| `aegis.host_state.apply`, `aegis.provider_state.apply`, `aegis.edge.fleet.invoke` | Real infrastructure: a host's packages, users and firewall, a cloud account's resources, or every node a fleet command reaches. Its allow covers the calls a schedule or a workflow run makes while you are away. |
+| `aegis.secret.write`, `aegis.secret.delete` | What every later run reads from your vault. |
+| `aegis.identity.issuer.put`, `aegis.identity.issuer.delete`, `aegis.identity.binding.put`, `aegis.identity.binding.delete` | Which outside workloads may act in your workspace without a person, and what they may read. |
 
-The card for a secret write shows the path, the field, and the value's length and SHA-256 fingerprint, never the value. Compare the fingerprint before you approve: see [Storing and using secrets](/docs/guides/workspace-secrets).
+A mistaken plan, a changed host state or a prompt-injected agent then changes your infrastructure, your secrets or who may act in your workspace with no one asked. Approving each call keeps you in front of every change.
 
-Beyond those two, the product enforces this floor:
+The warning for an infrastructure tool, for a call made in a profile, reads:
+
+> This lets every future aegis.host_state.apply call in this profile run without asking you, including scheduled and workflow runs. It changes real infrastructure. We strongly advise approving each call.
+
+For a secret tool, it reads (with "delete secrets" for `aegis.secret.delete`):
+
+> This lets every future aegis.secret.write call in this profile write secrets without asking you, from any conversation or connected client of yours. We strongly advise approving each call.
+
+For a workload identity tool, it reads:
+
+> This lets every future aegis.identity.binding.put call in this profile change which outside workloads may act in your workspace, and what they may read, without asking you. We strongly advise approving each call.
+
+For a call on raw connections, "in this profile" is left out.
+
+- Every request carries its warning in `standing_allow_warning`, so every client shows the same words. For any other tool it is `null`.
+- **Always allow** for one of these tools is granted only once you have seen the warning. Over REST, send `"acknowledged_warning": true` with the decision:
+
+  ```bash
+  curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+    -d '{"decision": "always", "acknowledged_warning": true}' \
+    "https://aegis.example.com/v1/tool-approvals/0f3a6c2e-5b1d-4e8a-9c7f-2d4b6a8e1c3f/decision"
+  ```
+
+- Without it, the answer is `409` with `{"error": "standing_allow_warning", "message": "<the warning>"}`. Nothing is decided, nothing runs, and the request stays pending for you to answer.
+- **Approve**, **Decline** and **Always deny** need no acknowledgement.
+- A standing allow you grant works as any other, and you can revoke it in The Vault.
+
+The card for a secret write shows the path, the field, and the value's length and SHA-256 fingerprint, never the value. Compare the fingerprint before you approve: see [Storing and using secrets](/docs/guides/workspace-secrets). A write let through by your standing allow stores the value its call sent, with no card to compare.
+
+The product enforces this floor:
 
 - **A mark cannot be cleared.** A catalogue mark holds on every deployment, and nothing in a profile, an agent, or a configuration takes it away.
 - **Only the person answers.** A request is answered by its own person only. An agent, a workflow, or another member of the team cannot answer it.
