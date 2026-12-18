@@ -74,21 +74,34 @@ SEAL is the protocol-level security layer that governs all MCP tool calls. Every
 | **`SealEnvelope`**    | Every tool call is wrapped in an envelope containing the `SecurityToken`, an Ed25519 signature, and the inner MCP payload.                              |
 | **`PolicyEngine`**    | Cedar-based rule evaluator that checks each tool call against the `SecurityContext` capabilities.                                                       |
 
-### Attestation Flow
+### The Session a Run Is Issued
 
-At agent startup, `bootstrap.py` performs a one-time attestation:
+When the orchestrator starts an agent's container, it issues the run a SEAL session:
 
-1. Bootstrap generates an **Ed25519 keypair**. The private key exists only in process memory and is never written to disk.
-2. Bootstrap sends an `AttestationRequest` (public key + container ID) to the orchestrator.
-3. The orchestrator verifies the container ID is a known live execution, then issues a `SecurityToken` (JWT signed by the orchestrator's root key via OpenBao) scoped to the agent's `security_context` from the manifest.
-4. Bootstrap receives the `SecurityToken` and uses it + the private key to sign all subsequent tool call envelopes.
+1. It generates an **Ed25519 keypair** for the run.
+2. It issues a `SecurityToken` scoped to the run's `SecurityContext`, which lives `spec.seal.token_ttl_seconds`.
+3. It records the session (the public key, the token, the context and the expiry) in its own store and on the SEAL gateway.
+4. It starts the container with the token as `AEGIS_SEAL_TOKEN` and the private key, base64, as `AEGIS_SEAL_PRIVATE_KEY`.
+
+A process in the container signs each tool call's envelope with that key and sends it, with the token, to the orchestrator's `POST /v1/seal/invoke`. A container reaches the orchestrator and nothing else, so that is where its calls go.
+
+### Attestation
+
+A process may also attest for itself with `POST /v1/seal/attest`:
+
+1. It generates an Ed25519 keypair. The private key stays in process memory and is never written to disk.
+2. It sends an `AttestationRequest` (the public key and its container ID) to the orchestrator.
+3. The orchestrator checks that the container is a known live execution, then issues a `SecurityToken` scoped to the run's `SecurityContext`.
+4. The process signs its tool-call envelopes with its private key and the token it was given.
+
+`bootstrap.py` attests this way when `AEGIS_SEAL_ENABLED` is set.
 
 ### Per-Call Authorization
 
 On every tool call:
 
 1. `SealMiddleware` in the orchestrator receives the `SealEnvelope`.
-2. It verifies the Ed25519 signature against the public key registered at attestation.
+2. It verifies the Ed25519 signature against the session's public key: the one issued with the run, or the one registered at attestation.
 3. It decodes the `SecurityToken` and verifies it is not expired and matches the current `execution_id`.
 4. It passes the tool name and parameters to the `PolicyEngine`.
 5. The `PolicyEngine` evaluates Cedar rules for the tool pattern against the `SecurityContext` capabilities:

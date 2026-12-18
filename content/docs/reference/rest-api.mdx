@@ -647,7 +647,7 @@ Each of these acts appends one row to the orchestrator's audit log: a value read
 
 ### `POST /v1/seal/attest`
 
-Attestation handshake — used by `bootstrap.py` at the start of each agent execution to establish an SEAL session.
+Attestation handshake: a process establishes its own SEAL session (`bootstrap.py` does when `AEGIS_SEAL_ENABLED` is set). A run's container already holds the session it was issued at start, as `AEGIS_SEAL_TOKEN` and `AEGIS_SEAL_PRIVATE_KEY` ([Security Model](/docs/concepts/security-model#the-session-a-run-is-issued)).
 
 **Request:**
 
@@ -678,7 +678,7 @@ See [SEAL Protocol](/docs/gateway/seal-protocol) for the full attestation flow.
 
 ### `POST /v1/seal/invoke`
 
-SEAL-wrapped tool invocation. Called by `bootstrap.py` to invoke a tool through the orchestrator proxy. The body is a `SealEnvelope` containing a signed MCP tool call.
+SEAL-wrapped tool invocation through the orchestrator. The body is a `SealEnvelope` containing a signed MCP tool call, carrying the token and signed with the key of a session: the one a run's container is issued at start, or one from `POST /v1/seal/attest`.
 
 The orchestrator registers this path only; it has no `/v1/invoke` alias. (The standalone SEAL Gateway serves both `/v1/invoke` and `/v1/seal/invoke` on its own port.)
 
