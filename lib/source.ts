@@ -1,6 +1,19 @@
-import { docs } from 'fumadocs-mdx:collections/server';
 import { type InferPageType, loader } from 'fumadocs-core/source';
 import { lucideIconsPlugin } from 'fumadocs-core/source/lucide-icons';
+import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
+import { defineDocs } from 'fumadocs-mdx/macro';
+
+// Fumadocs MDX 16 defines collections with the Macro API; processed Markdown, which the
+// llms routes read through getText('processed'), is on by default.
+const docs = defineDocs({
+  dir: 'content/docs',
+  docs: {
+    schema: pageSchema,
+  },
+  meta: {
+    schema: metaSchema,
+  },
+});
 
 // See https://fumadocs.dev/docs/headless/source-api for more info
 export const source = loader({
