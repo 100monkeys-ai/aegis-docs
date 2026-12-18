@@ -5,7 +5,7 @@ description: Declarative finite state machine workflows backed by Temporal. Stat
 
 # Workflows
 
-A **Workflow** in AEGIS is a declarative finite state machine (FSM) defined in YAML. It coordinates multiple agent executions, system commands, and human approval gates into a durable, restartable sequence. Workflows are executed by the Temporal-backed workflow engine, which guarantees that execution state survives orchestrator restarts.
+A **Workflow** in AEGIS is a declarative finite state machine (FSM) defined in YAML. It coordinates multiple agent executions, container steps, the workflow's own operations, and human approval gates into a durable, restartable sequence. Workflows are executed by the Temporal-backed workflow engine, which guarantees that execution state survives orchestrator restarts.
 
 ---
 
@@ -117,8 +117,11 @@ spec:
           feedback: "{{human.feedback}}"
 
     MERGE:
-      kind: System
-      command: "aegis-merge-tool --pr-id {{input.pr_id}}"
+      kind: ContainerRun
+      name: merge
+      image: "ghcr.io/example/merge-tool:1.0"
+      command: ["merge-tool", "--pr-id", "{{input.pr_id}}"]
+      network_mode: egress
       transitions:
         - condition: exit_code_zero
           target: DONE
@@ -126,18 +129,24 @@ spec:
           target: FAILED
 
     DONE:
-      kind: System
-      command: "echo done"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "done"
       transitions: []
 
     FAILED:
-      kind: System
-      command: "echo failed"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "failed"
       transitions: []
 
     REJECTED:
-      kind: System
-      command: "echo rejected"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "rejected"
       transitions: []
 ```
 
@@ -165,20 +174,20 @@ ANALYZE:
 
 The agent's final output is available as `{{ANALYZE.output}}`. Status is available as `{{ANALYZE.status}}`.
 
-### `System`
+### `Action`
 
-Runs a shell command on the orchestrator host. Useful for triggering external processes, sending notifications, or performing cleanup.
+One of the workflow's own operations, run by the state machine itself: no agent chooses or calls it, and no shell runs. `update_blackboard` writes each rendered argument onto the Blackboard; the other actions work on the run's repository or Carbon Forge tree, host states and provider states, and are listed in the [manifest reference](/docs/reference/workflow-manifest#kind-action). A command runs in a container, in a `ContainerRun` state (below): the orchestrator runs no shell command of a workflow's.
 
 ```yaml
-NOTIFY:
-  kind: System
-  command: "curl -X POST https://hooks.example.com/notify -d '{\"status\": \"done\"}'"
-  timeout: 30s
+RECORD:
+  kind: Action
+  action: update_blackboard
+  args:
+    outcome: "approved"
+    reviewer_note: "{{human.feedback}}"
   transitions:
-    - condition: exit_code_zero
+    - condition: on_success
       target: DONE
-    - condition: exit_code_non_zero
-      target: FAILED
 ```
 
 ### `Human`
@@ -450,9 +459,9 @@ Available template variables:
 | `{{workflow.task}}` | `task` key from the workflow start `--input` payload. |
 | `{{workflow.context.KEY}}` | Value from `spec.context`. |
 | `{{STATE.output}}` | Final text output of an Agent state. |
-| `{{STATE.output.stdout}}` | stdout of a System or ContainerRun state. |
-| `{{STATE.output.stderr}}` | stderr of a System or ContainerRun state. |
-| `{{STATE.output.exit_code}}` | Exit code of a System or ContainerRun state. |
+| `{{STATE.output.stdout}}` | stdout of a ContainerRun state. |
+| `{{STATE.output.stderr}}` | stderr of a ContainerRun state. |
+| `{{STATE.output.exit_code}}` | Exit code of a ContainerRun state. |
 | `{{STATE.output.STEPNAME.stdout}}` | Per-step stdout of a ParallelContainerRun state. |
 | `{{STATE.output.STEPNAME.stderr}}` | Per-step stderr of a ParallelContainerRun state. |
 | `{{STATE.output.STEPNAME.exit_code}}` | Per-step exit code of a ParallelContainerRun state. |
@@ -491,7 +500,7 @@ transitions:
     max: 0.95
     target: GOOD
 
-  # Exit-code routing (System states)
+  # Exit-code routing (ContainerRun states)
   - condition: exit_code_zero
     target: SUCCESS
   - condition: exit_code_non_zero

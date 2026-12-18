@@ -5,7 +5,7 @@ description: Step-by-step guide to creating, editing, and managing workflows usi
 
 # Creating Workflows via the UI
 
-The Zaru web interface provides structured forms and a YAML editor for creating and managing workflows. Workflows define finite state machines (FSMs) that coordinate agents, system commands, container steps, and human approval gates into durable, restartable sequences.
+The Zaru web interface provides structured forms and a YAML editor for creating and managing workflows. Workflows define finite state machines (FSMs) that coordinate agents, container steps, the workflow's own operations, and human approval gates into durable, restartable sequences.
 
 Two surfaces are available:
 
@@ -65,14 +65,14 @@ Each state in the FSM has:
   | Kind | Purpose |
   |---|---|
   | `Agent` | Run a deployed agent with templated input |
-  | `System` | Execute a shell command |
+  | `Action` | Run one of the workflow's own operations, such as `update_blackboard` |
   | `Human` | Wait for human approval or input |
   | `ContainerRun` | Run a Docker container (CI/CD step) |
   | `ParallelAgents` | Run multiple agents concurrently with consensus |
   | `ParallelContainerRun` | Run multiple containers concurrently |
   | `Subworkflow` | Invoke another workflow as a nested FSM |
 
-- **Kind-specific fields** — e.g., `agent` name for Agent kind, `command` for System kind, `prompt` for Human kind
+- **Kind-specific fields** — e.g., `agent` name for Agent kind, `action` and `args` for Action kind, `prompt` for Human kind
 - **Transitions** — ordered list of condition/target pairs defining where the FSM moves next
 
 #### Transitions
@@ -202,8 +202,10 @@ spec:
           target: GENERATE
           feedback: "{{VALIDATE.output.reasoning}}"
     COMPLETE:
-      kind: System
-      command: "echo done"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "done"
       transitions: []
 ```
 

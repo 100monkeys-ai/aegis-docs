@@ -62,7 +62,7 @@ The AEGIS Workflow manifest maps to Temporal as follows:
 | `Workflow` | Temporal Workflow Definition |
 | `WorkflowExecution` | Temporal Workflow Run |
 | `WorkflowState` (Agent) | Temporal Activity |
-| `WorkflowState` (System) | Temporal Activity |
+| `WorkflowState` (Action) | Run in the workflow, or a runtime call (`RunRepositoryAction`, `RunHostAction`, `RunImageGenerate`) |
 | `WorkflowState` (Human) | Temporal Signal Handler |
 | `WorkflowState` (ParallelAgents) | Parallel Temporal Activities + aggregation |
 | `WorkflowState` (ContainerRun) | Temporal Activity (`executeContainerRunActivity`) |
@@ -127,10 +127,9 @@ enum StateKind {
         input: String,                          // Handlebars input template
         isolation: Option<IsolationMode>,
     },
-    System {
-        command: String,                        // shell command (Handlebars-rendered)
-        env: HashMap<String, String>,
-        workdir: Option<String>,
+    Action {
+        action: ActionName,                     // the workflow's own operation, a literal
+        args: HashMap<String, String>,          // Handlebars-rendered arguments
     },
     Human {
         prompt: String,                         // shown to operator (Handlebars-rendered)
@@ -292,9 +291,9 @@ Key variables:
 | Variable | Description |
 |---|---|
 | `{{STATE.output}}` | Final output text of an Agent state. |
-| `{{STATE.output.stdout}}` | stdout of a System or ContainerRun state. |
-| `{{STATE.output.stderr}}` | stderr of a System or ContainerRun state. |
-| `{{STATE.output.exit_code}}` | Exit code of a System or ContainerRun state. |
+| `{{STATE.output.stdout}}` | stdout of a ContainerRun state. |
+| `{{STATE.output.stderr}}` | stderr of a ContainerRun state. |
+| `{{STATE.output.exit_code}}` | Exit code of a ContainerRun state. |
 | `{{STATE.output.duration_ms}}` | Wall-clock duration in ms (ContainerRun states). |
 | `{{STATE.output.STEPNAME.stdout}}` | Per-step stdout (ParallelContainerRun states). |
 | `{{STATE.output.STEPNAME.stderr}}` | Per-step stderr (ParallelContainerRun states). |
@@ -304,7 +303,7 @@ Key variables:
 | `{{STATE.consensus.score}}` | Aggregated score of a ParallelAgents state. |
 | `{{STATE.agents.N.output}}` | Individual judge output (ParallelAgents, 0-indexed). |
 | `{{workflow.context.KEY}}` | Value from `spec.context`. |
-| `{{blackboard.KEY}}` | Any key set in `spec.context` or by a prior `System` state. |
+| `{{blackboard.KEY}}` | Any key set in `spec.context` or by a prior `update_blackboard` action. |
 | `{{state.feedback}}` | `feedback` string from the incoming transition. |
 | `{{input.KEY}}` | Key from the workflow start `--input` payload. |
 

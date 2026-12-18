@@ -208,16 +208,15 @@ spec:
       storage_class: persistent
 ```
 
-After the writer completes, a system state in the workflow writes the volume ID to the blackboard:
+After the writer completes, an `update_blackboard` action in the workflow writes the volume ID to the blackboard:
 
 ```yaml
 states:
   - name: write-output-id
-    kind: system
-    action: blackboard.set
-    params:
-      key: output_volume_id
-      value: "{{executions.writer.volumes.output.id}}"
+    kind: Action
+    action: update_blackboard
+    args:
+      output_volume_id: "{{executions.writer.volumes.output.id}}"
 ```
 
 **Reader agent manifest** (subsequent workflow state):

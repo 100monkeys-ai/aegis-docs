@@ -7,7 +7,7 @@ description: Complete specification for the WorkflowManifest YAML format — sch
 
 **API Version:** `100monkeys.ai/v1` | **Kind:** `Workflow` | **Status:** Canonical
 
-A **Workflow Manifest** is a declarative YAML document defining a finite state machine (FSM) that coordinates agent executions, container-based CI/CD steps, system commands, and human approval gates into a durable, restartable sequence. It uses the same Kubernetes-style `apiVersion`/`kind`/`metadata`/`spec` format as the [Agent Manifest](/docs/reference/agent-manifest).
+A **Workflow Manifest** is a declarative YAML document defining a finite state machine (FSM) that coordinates agent executions, container-based CI/CD steps, the workflow's own operations, and human approval gates into a durable, restartable sequence. It uses the same Kubernetes-style `apiVersion`/`kind`/`metadata`/`spec` format as the [Agent Manifest](/docs/reference/agent-manifest).
 
 ---
 
@@ -67,7 +67,7 @@ spec:
   states:
 
     GENERATE:
-      kind: Agent                  # StateKind: Agent | System | Action | Human | ParallelAgents | ContainerRun | ParallelContainerRun | Subworkflow
+      kind: Agent                  # StateKind: Agent | Action | Human | ParallelAgents | ContainerRun | ParallelContainerRun | Subworkflow
       agent: coder-v1              # required for Agent kind; deployed agent name or UUID
       input: |                     # Handlebars template rendered as the agent's task input
         {{#if blackboard.iteration_number}}
@@ -86,11 +86,16 @@ spec:
           target: EXECUTE
 
     EXECUTE:
-      kind: System
-      command: python main.py      # required for System kind; shell command (Handlebars supported)
+      kind: ContainerRun
+      name: run-code
+      image: "python:3.12-slim"    # required for ContainerRun kind; the command runs in this image
+      command: ["python", "main.py"]
       env:
         CODE: "{{GENERATE.output}}"
         PYTHONPATH: /workspace
+      volumes:
+        - name: code-artifacts
+          mount_path: /workspace
       transitions:
         - condition: exit_code_zero
           target: VALIDATE
@@ -159,9 +164,9 @@ spec:
           feedback: "Audit failed (score: {{AUDIT.consensus.score}}): {{AUDIT.agents.0.output}}"
 
     REFINE:
-      kind: System
-      command: update_context
-      env:
+      kind: Action
+      action: update_blackboard
+      args:
         ITERATION: "{{blackboard.iteration_number + 1}}"
         ERRORS: "{{state.feedback}}"
       transitions:
@@ -173,13 +178,17 @@ spec:
           target: FAILED
 
     COMPLETE:
-      kind: System
-      command: finalize
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "complete"
       transitions: []              # empty transitions list = terminal state
 
     FAILED:
-      kind: System
-      command: "echo 'Max iterations reached'"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "Max iterations reached"
       transitions: []              # terminal state
 ```
 
@@ -509,7 +518,7 @@ A run that starts from a trunk revision is minted without an attestation, becaus
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `kind` | string | ✓ | | `Agent` \| `System` \| `Action` \| `Human` \| `ParallelAgents` \| `ContainerRun` \| `ParallelContainerRun` \| `Subworkflow` |
+| `kind` | string | ✓ | | `Agent` \| `Action` \| `Human` \| `ParallelAgents` \| `ContainerRun` \| `ParallelContainerRun` \| `Subworkflow` |
 | `max_state_visits` | integer | | `5` | Maximum times this state can be entered before the workflow terminates. Ceiling: `20`. |
 | `timeout` | string | | `300s` | Maximum time in this state. Human-readable: `"300s"`, `"5m"`, `"1h"`. |
 | `volumes` | `object[]` | | | Volume mounts for this state (`Agent` kind). |
@@ -546,21 +555,9 @@ An Agent state starts its agent's run once. The Temporal worker gives the run th
 
 When the state's agent run fails, or judging its output ends in an error, the worker records the iteration's failure (`WorkflowIterationFailed`). A state that declares an `on_failure` transition then takes it, and its Blackboard entry is `{"status": "failed", "error": "<the failure's message>"}`; a state that declares none fails the run.
 
-### `kind: System`
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `command` | string | ✓ | Shell command to run. Handlebars templates supported. |
-| `env` | `map[string]string` | | Environment variables. Values support Handlebars. |
-| `workdir` | string | | Working directory. Default: `/workspace`. |
-
-Output is written to the Blackboard as `{state_name}.output.stdout`, `{state_name}.output.stderr`, and `{state_name}.output.exit_code`.
-
-Use `condition: exit_code_zero`, `condition: exit_code_non_zero`, or `condition: exit_code` with a `value` to branch on exit status.
-
 ### `kind: Action`
 
-An `Action` state is one of the workflow's own operations. The state machine runs it itself: no agent chooses or calls it, and no shell runs. A `System` state runs a shell command; an `Action` state names its operation.
+An `Action` state is one of the workflow's own operations. The state machine runs it itself: no agent chooses or calls it, and no shell runs. A command runs in a container, in a `ContainerRun` state.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -822,8 +819,10 @@ The check holds for any workflow: an `input_schema` property that carries `x-aeg
 
 ```yaml
 ROUTE:
-  kind: System
-  command: "echo routed"
+  kind: Action
+  action: update_blackboard
+  args:
+    speakers: "{{default input.speakers false}}"
   transitions:
     - condition: custom
       expression: "(default input.speakers false)"
@@ -1005,11 +1004,11 @@ Use `{{STATE.result}}` in downstream states to reference the child's output (blo
 |---|---|---|
 | *(absent)* | All | Unconditional fallback. Always matches. Place last. |
 | `always` | All | Explicit unconditional. Equivalent to absent condition. |
-| `on_success` | Agent, System, Action, ContainerRun, ParallelContainerRun, Subworkflow | State succeeded (exit code 0, agent returned success, or child workflow completed). |
-| `on_failure` | Agent, System, Action, ContainerRun, ParallelContainerRun, Subworkflow | State failed. |
-| `exit_code_zero` | System, ContainerRun | Exit code was 0. |
-| `exit_code_non_zero` | System, ContainerRun | Exit code was non-zero. |
-| `exit_code` | System, ContainerRun | Exit code equals `value`. |
+| `on_success` | Agent, Action, ContainerRun, ParallelContainerRun, Subworkflow | State succeeded (exit code 0, agent returned success, or child workflow completed). |
+| `on_failure` | Agent, Action, ContainerRun, ParallelContainerRun, Subworkflow | State failed. |
+| `exit_code_zero` | ContainerRun | Exit code was 0. |
+| `exit_code_non_zero` | ContainerRun | Exit code was non-zero. |
+| `exit_code` | ContainerRun | Exit code equals `value`. |
 | `score_above` | Agent, ParallelAgents | The state's score is strictly greater than `threshold`. |
 | `score_below` | Agent, ParallelAgents | The state's score is strictly less than `threshold`. |
 | `score_between` | Agent | Score between `min` and `max` (inclusive). |
@@ -1059,9 +1058,9 @@ All `input`, `command`, `env`, `prompt`, `expression`, and `feedback` fields sup
 | `{{workflow.storage.workspace}}` | `volumes[].volume` | Reference to the shared workspace volume. |
 | `{{workflow.storage.shared_volumes.NAME}}` | `volumes[].volume` | Reference to a named shared volume. |
 | `{{STATE.output}}` | States after STATE | Final output text of an Agent state. |
-| `{{STATE.output.stdout}}` | States after STATE | stdout of a System or ContainerRun state. |
-| `{{STATE.output.stderr}}` | States after STATE | stderr of a System or ContainerRun state. |
-| `{{STATE.output.exit_code}}` | States after STATE | Exit code of a System or ContainerRun state. |
+| `{{STATE.output.stdout}}` | States after STATE | stdout of a ContainerRun state. |
+| `{{STATE.output.stderr}}` | States after STATE | stderr of a ContainerRun state. |
+| `{{STATE.output.exit_code}}` | States after STATE | Exit code of a ContainerRun state. |
 | `{{STATE.output.duration_ms}}` | States after STATE | Wall-clock duration in milliseconds (ContainerRun states). |
 | `{{STATE.output.STEPNAME.stdout}}` | States after STATE | Per-step stdout (ParallelContainerRun states). |
 | `{{STATE.output.STEPNAME.stderr}}` | States after STATE | Per-step stderr (ParallelContainerRun states). |
@@ -1086,7 +1085,7 @@ The Blackboard is a live `string → JSON value` map shared across all states in
 **Lifecycle:**
 
 1. **Seed:** Before the first state runs, the Blackboard is seeded with all `spec.context` constants. Callers may additionally supply `--blackboard` key-value pairs at invocation time; these merge in at the same moment.
-2. **Mutation:** As each state completes, its output is written to the Blackboard under the state name key. `System` states, `Action` states, `ContainerRun` states, and the `update_context` built-in all write structured JSON into the Blackboard.
+2. **Mutation:** As each state completes, its output is written to the Blackboard under the state name key. `Action` states, `ContainerRun` states, and the `update_context` built-in all write structured JSON into the Blackboard.
 3. **Snapshot:** When the workflow completes, the final Blackboard state is captured and stored in PostgreSQL for audit and debugging.
 
 **Template access:**
@@ -1118,8 +1117,10 @@ spec:
         - on: success
           next: complete
     complete:
-      kind: system
-      command: "echo done"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "done"
 ```
 
 In this example, `{{input.document_text}}` is the caller-supplied input (immutable); `{{blackboard.extract}}` is the output written by the `extract` state (mutable, grows with each state).
@@ -1233,8 +1234,10 @@ spec:
           target: EXECUTE
 
     EXECUTE:
-      kind: System
-      command: "{{input.command}}"
+      kind: ContainerRun
+      name: run-code
+      image: "{{input.container_image}}"
+      command: ["{{input.runner}}", "/workspace/solution"]
       env:
         CODE: "{{GENERATE.output}}"
       transitions:
@@ -1278,16 +1281,16 @@ spec:
           target: FAILED
 
     COMPLETE:
-      kind: System
-      command: echo
-      env:
+      kind: Action
+      action: update_blackboard
+      args:
         RESULT: "{{EXECUTE.output.stdout}}"
       transitions: []
 
     FAILED:
-      kind: System
-      command: echo
-      env:
+      kind: Action
+      action: update_blackboard
+      args:
         REASON: "Max iterations ({{workflow.context.max_iterations}}) reached"
       transitions: []
 ```
@@ -1662,13 +1665,17 @@ spec:
           target: FAILED
 
     DONE:
-      kind: System
-      command: "echo done"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "done"
       transitions: []
 
     FAILED:
-      kind: System
-      command: "echo failed"
+      kind: Action
+      action: update_blackboard
+      args:
+        outcome: "failed"
       transitions: []
 ```
 

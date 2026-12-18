@@ -7,24 +7,30 @@ description: "Use the built-in skill-import workflow to convert community SKILL.
 
 The `skill-import` workflow automates the process of importing behavioral definitions from the [agentskills.io](https://agentskills.io) community ecosystem and converting them into fully configured AEGIS agent manifests.
 
-Rather than coupling agent definitions directly to an external registry at runtime, AEGIS treats skill import as an explicit, auditable pipeline with human review.
+Rather than coupling agent definitions directly to an external registry at runtime, AEGIS treats skill import as an explicit, auditable pipeline whose result you read before you register it.
 
 ## How It Works
 
-The workflow follows a six-state pipeline:
+The workflow follows a four-state pipeline:
 
 ```text
-FETCH → PARSE_AND_VALIDATE → COMPOSE_MANIFEST → REVIEW → REGISTER → COMPLETE
+FETCH → PARSE_AND_VALIDATE → COMPOSE_MANIFEST → COMPLETE
 ```
 
 | State | Type | Purpose |
 |-------|------|---------|
-| **FETCH** | System | Downloads the SKILL.md from a URL |
+| **FETCH** | ContainerRun | Downloads the SKILL.md from its URL, in a container with egress |
 | **PARSE_AND_VALIDATE** | Agent | Extracts frontmatter, validates safety and coherence |
 | **COMPOSE_MANIFEST** | Agent | Generates a complete AEGIS agent manifest |
-| **REVIEW** | Human | Approval gate before registration |
-| **REGISTER** | System | Deploys the composed agent manifest |
-| **COMPLETE** | System | Confirms successful registration |
+| **COMPLETE** | Action | Puts the composed manifest in the run's output |
+
+A fetch that fails, or a skill that fails validation, ends in **FAILED**, whose output says why.
+
+The run registers nothing. Its output carries the composed `manifest`; read it, save it to a file and register it yourself:
+
+```bash
+aegis agent deploy doc-writer.yaml
+```
 
 ## Running the Workflow
 
@@ -69,7 +75,7 @@ The workflow produces a complete AEGIS agent manifest with:
 
 ## Safety Validation
 
-The `skill-validator` agent performs automated safety checks before the human review gate:
+The `skill-validator` agent performs automated safety checks before a manifest is composed:
 
 - Detects prompt injection and jailbreak attempts
 - Flags instructions that request bypassing security controls
@@ -77,7 +83,7 @@ The `skill-validator` agent performs automated safety checks before the human re
 - Checks for references to internal system paths
 - Rates instruction quality and coherence (must score above 0.7)
 
-Skills that fail safety validation are rejected before reaching the human review stage.
+Skills that fail safety validation end the run in FAILED, and no manifest is composed.
 
 ## Examples
 
@@ -99,16 +105,3 @@ aegis workflow run skill-import --input '{
 }'
 ```
 
-### Approve or Reject During Review
-
-When the workflow reaches the REVIEW state, you will be prompted to approve or reject:
-
-```bash
-aegis workflow signal <execution-id> --response "approve"
-```
-
-Or reject with feedback:
-
-```bash
-aegis workflow signal <execution-id> --response "reject"
-```
