@@ -425,7 +425,9 @@ Registers a spoke. The body has `name`, `hub`, `address`, `user`, `host_key`, `s
 
 Status codes:
 
-- `400`: the registration is invalid. For example, the host key is unpinned, `ssh_key` is not `path#field`, or the hub is not one of your edges or does not declare `ssh-hub`. The body lists every problem.
+- `400`: the registration is invalid. For example, the host key is unpinned, `ssh_key` is not `path#field`, the hub is not one of your edges or does not declare `ssh-hub`, the same hub already reaches `daemon` through another entry, or another entry for `daemon` pins a different host key. The body lists every problem.
+
+A host that runs a daemon may be a spoke of several hubs: one entry per hub, each naming the same `daemon`.
 - `409`: a spoke with that name already exists in this tenant.
 
 ### `GET /v1/edge/spokes`
@@ -450,17 +452,47 @@ The spoke's hub installs a daemon there and enrolls it in your tenant. Requires 
 
 - `release.url` must be `https`, and `release.sha256` must be 64 hex digits.
 - With `ssh_hub: true`, the new daemon comes up as a hub.
+- When the spoke names a `daemon`, the bootstrap goes through the hub that reaches that host now.
 - The answer is the host's result: `node_id`, `ok`, and a `report` with `install` and `ssh_session`.
 
 ### `POST /v1/edge/daemon-releases`
 
-Installs a release as the edge daemon of every host the target names. Each host is handled by a hub that is not itself, one host at a time, stopping at the first failure. Requires a bearer token.
+Installs a release as the edge daemon of every host the target names. Each host is handled by a hub that is not itself (for a hub ring member, the hub that reaches it now), one host at a time, stopping at the first failure. Requires a bearer token.
 
 ```json
 { "target": { "Node": "<id>" }, "release": { "url": "https://…", "sha256": "<64 hex digits>" } }
 ```
 
-The answer has `hosts` (each host's result, in run order) and `failed_hosts`.
+A target of one `Node` releases that host even while its daemon is down. A group, selector or `All` releases only connected daemons.
+
+The answer has `hosts` (each host's result, in run order), `failed_hosts`, and, when the target named hosts that were not run, `skipped`: pairs of `[node id, reason]`.
+
+### `POST /v1/edge/rings`
+
+Declares a hub ring. The body has `name`, `members` (2 to 64 node ids in ring order) and optionally `grace_seconds` (default `120`, at least `10`) and `hold_seconds` (default `600`, longer than the grace). Unknown fields are refused. The guide is [Hub rings](/docs/guides/hubs-and-spokes#hub-rings).
+
+Status codes:
+
+- `400`: the ring is invalid. For example, a member is not one of your edges or does not declare `ssh-hub`, a member is not yet a spoke of another member's hub, or a member's entries pin different host keys. The body lists every problem.
+- `409`: a ring with that name exists in this tenant, or a member is already in a ring.
+
+The answer is the ring: `id`, `name`, `members`, `grace_seconds`, `hold_seconds`, `health`, `created_by`, `created_at`. Each `health` entry has `node_id`, `live`, `settled`, `declared_hub`, `hub` (or `null`) and `hub_since`.
+
+### `GET /v1/edge/rings`
+
+Lists your tenant's rings.
+
+### `GET /v1/edge/rings/:id`
+
+Reads one ring with each member's health. Answers `404` for a ring that is not in your tenant.
+
+### `DELETE /v1/edge/rings/:id`
+
+Removes a ring. Its moves are kept. Answers `204 No Content`.
+
+### `GET /v1/edge/rings/:id/moves`
+
+Lists the ring's moves, oldest first. Each has `ring_id`, `ring`, `member`, `from`, `to` (or `null`), `reason` (`rehome`, `restore` or `isolated`), `at`, `spoke_id`, `prev_digest` and `digest`. Answers `404` for a ring that is not in your tenant.
 
 ---
 
