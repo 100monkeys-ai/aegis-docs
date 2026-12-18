@@ -367,6 +367,78 @@ Reject a pending request and transition the workflow to the rejection path.
 
 ---
 
+## Tool Approvals
+
+A tool call that needs its person's approval is held as a request until that person answers it. These are the requests of a person's runs and what became of each.
+
+### `GET /v1/tool-approvals`
+
+Lists tool approval requests, newest first by `created_at`, ties broken by `id`, both descending. Scope `tool_approval:read`.
+
+| Caller | Lists |
+|---|---|
+| A consumer or tenant user | Their own requests in the tenant they act in. |
+| An operator | Every user's requests. |
+| A service account | Refused `403` `{"error": "Consumer or tenant user identity required"}`. |
+
+| Parameter | Meaning |
+|---|---|
+| `status` | Only the requests in this status: `pending`, `approved_once`, `approved_always`, `denied`, `expired`, `auto_allowed` or `auto_denied`. Absent, every status. Any other answers `400` "Unknown status '&lt;status&gt;'". |
+| `limit` | At most this many requests, a whole number from 1 to 200; any other answers `400` "limit must be a whole number from 1 to 200". Absent, every request comes back. |
+| `before` | The `next` of the page before: the requests after it. Anything else answers `400` "before must be a cursor from a page's next". |
+
+With `limit`, while more requests follow, the answer carries `next`, a cursor `<created_at in microseconds>,<id>`; pass it as `before` for the page after. `next` is absent on the last page. Only the page asked for is read, so a long history costs what one page does.
+
+```json
+{
+  "count": 1,
+  "next": "1797238953000000,0b6f3a52-4f1e-4c55-9d0e-2b1c7c1c9a10",
+  "requests": [
+    {
+      "id": "0b6f3a52-4f1e-4c55-9d0e-2b1c7c1c9a10",
+      "tenant_id": "zaru-consumer",
+      "user_sub": "f1c2…",
+      "execution_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+      "agent_id": "a9d1…",
+      "tool_name": "mail.send",
+      "arguments": { "mailbox": "b-1", "to": "x@example.com", "subject": "Hi" },
+      "summary": "mail.send\nmailbox: b-1\nsubject: Hi",
+      "binding_id": "b-1",
+      "conversation_id": null,
+      "schedule_id": null,
+      "schedule_name": null,
+      "profile_id": null,
+      "status": "pending",
+      "created_at": "2026-12-14T09:02:33Z",
+      "decided_at": null,
+      "decided_by": null,
+      "result": null,
+      "error": null
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `id` | The request. |
+| `tenant_id`, `user_sub` | The tenant and the person whose run made the call; only that person may answer it. |
+| `execution_id`, `agent_id` | The run that made the call and its agent. |
+| `tool_name`, `arguments` | The tool and the exact arguments the agent passed; an approved call runs with these. |
+| `summary` | The call as the person deciding reads it: the tool's name, then the arguments its contract names, one per line, or else the arguments as JSON. |
+| `binding_id` | The connection the call acts on, or `null`. |
+| `conversation_id` | The Zaru conversation the call was made in, or `null`. |
+| `schedule_id`, `schedule_name` | The schedule whose run made the call, or `null`. |
+| `profile_id` | The profile the call carried, or `null` for a call on raw connections. |
+| `status` | `pending`, waiting for its person; `approved_once` or `approved_always`, approved and run; `denied`, refused and not run; `expired`, not answered within 72 hours and not run; `auto_allowed` or `auto_denied`, settled at once by the person's standing "always allow" or "always deny". |
+| `created_at` | When the call was held. |
+| `decided_at`, `decided_by` | When it was answered and who answered it, or `null`. |
+| `result`, `error` | What the approved call answered, or why it failed; `null` until then. |
+
+A `200` to an authenticated caller carries a `Server-Timing` header: the milliseconds the request spent in each stage, `auth`, `tier` and `tenant` for the authentication layers, `decrypt` for opening the page's sealed fields (absent when nothing was opened), `query` for the rest of the listing's own work, and `total`, as in `auth;dur=1.3, tier;dur=0.4, tenant;dur=2.1, decrypt;dur=5.0, query;dur=12.0, total;dur=21.2`. It carries those labels and durations only, never an id, a name or a path.
+
+---
+
 ## Schedules
 
 A person's [schedules](/docs/workflows/schedules): an agent or workflow started as its owner, once (`at`) or on a recurrence (`cron`, `timezone`, `jitter_seconds`). The routes need the scopes `schedule:read` and `schedule:write`; every change is the owner's, and an operator only reads the tenant's.
@@ -412,13 +484,14 @@ Both take the caller's own access token and count under the key every writer cha
 | `window_seconds` | The window's length. |
 | `resets_at` | The open window's close, fixed from the moment it opened; `null` when the bucket has no open window. |
 
-`POST` takes `{"llm_calls": <n>, "llm_tokens": <m>}`, each a non-negative integer, at most 1,000 calls and 50,000,000 tokens per request, and no other field. It charges the calls as `llm_call` and the tokens as `llm_token`, in the stored windows only, under the limits the writers resolve for you; a zero is not charged. A charge that a window refuses is stored in no window of its resource and is named in `refused` as `{"resource_type", "bucket"}`, the window that refused it; the answer is still `200`, `{"usage": [...], "count": n, "refused": [...]}`, the usage read after the write.
+`POST` takes `{"llm_calls": <n>, "llm_tokens": <m>}`, each a non-negative integer, at most 1,000 calls and 50,000,000 tokens per request, and no other field, with an `Idempotency-Key` header of 1 to 200 visible ASCII characters naming the report. It charges the calls as `llm_call` and the tokens as `llm_token`, in the stored windows only, under the limits the writers resolve for you; a zero is not charged. The usage was already spent, so it is recorded past any limit: no window refuses it, and `refused` is always `[]`. The two charges and the report's key are stored together, all or none. A report under a key you already used is not charged again, whatever its body, so a client can resend a report it got no answer for. Either way the answer is `200`, `{"usage": [...], "count": n, "refused": []}`, the usage read after the write.
 
 | Status | When |
 | ------ | ---- |
+| `400` `{"error": "an Idempotency-Key of 1 to 200 visible characters is required"}` | No `Idempotency-Key` header, or one that is empty, longer than 200 characters, or holds a space or a character outside visible ASCII. |
 | `400` `{"error": "usage over the request bound"}` | More than 1,000 calls or 50,000,000 tokens in one request. |
 | `401` `{"error": "Authentication required"}` | No identity, or one with an empty subject. |
-| `503` | The node has no database for rate limits. |
+| `503` `{"error": "Rate-limit override repository not configured"}` | The node has no database for rate limits. |
 
 A body that is not that object is refused before anything is charged.
 
@@ -809,11 +882,16 @@ Lists the `Human` gates of your own workflow executions. Scope `workflow:read`. 
 | `answered` | The gates of your executions, running or ended, that closed: answered, or closed on the gate's timeout. A gate the run left with no answer recorded (it was cancelled with the gate open, for example) is not listed. |
 | `any` | Both, each in its own listing's shape. |
 
-Any other status answers `400` "Unknown status '&lt;status&gt;': the status is pending, answered or any". Gates are listed newest first: a pending gate by its post, an answered gate by its answer. The `answered` and `any` listings are paged by `limit` (default 50, from 1 to 200; any other answers `400` "limit must be from 1 to 200") and `offset` (default 0); the pending listing is not paged.
+Any other status answers `400` "Unknown status '&lt;status&gt;': the status is pending, answered or any". Every listing is newest first by `requested_at`, the gate's latest post, ties broken by `execution_id` then `sequence`, both descending.
+
+Without `limit` the whole listing comes back. With `limit`, from 1 to 200 (any other answers `400` "limit must be from 1 to 200"), at most that many gates come back, and while more follow the answer carries `next`, a cursor `<requested_at in microseconds>,<execution_id>,<sequence>`. Pass it as `before` for the gates after the page's last; `next` is absent on the last page. A `before` that is not such a cursor answers `400` "before must be a cursor from a listing's next". There is no `offset`: it is ignored. A `200` carries a `Server-Timing` header, as [`GET /v1/tool-approvals`](#get-v1tool-approvals) does, with no `decrypt` stage.
+
+`GET /v1/workflow-gates?limit=1`, with older gates to follow:
 
 ```json
 {
   "count": 1,
+  "next": "1791866314000000,6ba7b810-9dad-11d1-80b4-00c04fd430c8,7",
   "gates": [
     {
       "execution_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
@@ -856,54 +934,7 @@ An answered gate carries `execution_id`, `workflow_name`, `state_name`, `prompt`
 | `response` | The word chosen; `null` for a gate that closed on its timeout. |
 | `feedback` | The feedback sent with the answer, or `null`. |
 | `answered_at` | When the gate closed. |
-| `answered_by` | Always `null`: the run's events do not record who answered. |
-| `outcome` | `went_on` when the run entered another state after the answer, `ended` when the run ended on it, `timed_out` when the gate closed on its timeout. |
-
-### `GET /v1/workflows/executions/{id}/logs`
-
-A page of a workflow run's events, in sequence order. Scope `workflow:read`; the run must be in the caller's tenant, else `404` with `{"error": "workflow execution not found"}`. `limit` is the most events answered (default 50, at most 200; a larger value answers 200) and `offset` the number of events skipped from the run's first (default 0).
-
-```json
-{
-  "execution_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
-  "events": [ … ],
-  "count": 50,
-  "total": 73,
-  "limit": 50,
-  "offset": 0,
-  "has_more": true
-}
-```
-
-`count` is the page's length, `total` the run's number of events, and `has_more` whether events follow the page; `limit` and `offset` are the values applied.
-
-A run's repository rows are among its events: the `repository_prepared` row of each repository the run prepared, also when an agent state prepared it, with `event_type` `repository_prepared`, the orchestrator's line as `message`, for example "Prepared repository aegis-examples at /workspace/aegis-examples: branch aegis/6ba7b810 created from &lt;sha&gt;; removed 1 paths (test/)", and the stored row as `details`.
-
-An answered gate carries `execution_id`, `workflow_name`, `state_name`, `prompt` (its latest post's), `responses` and `sequence` as a pending one does, with `requested_at`, and in place of the deadline:
-
-```json
-{
-  "execution_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
-  "workflow_name": "the-forge",
-  "state_name": "AWAIT_REQUIREMENTS_APPROVAL",
-  "prompt": "Approve these requirements? …",
-  "responses": ["yes", "no"],
-  "response": "yes",
-  "feedback": "Keep the flag name short.",
-  "answered_at": "2026-10-13T04:52:10+00:00",
-  "answered_by": null,
-  "sequence": 7,
-  "requested_at": "2026-10-13T04:38:34+00:00",
-  "outcome": "went_on"
-}
-```
-
-| Field | Meaning |
-|---|---|
-| `response` | The word chosen; `null` for a gate that closed on its timeout. |
-| `feedback` | The feedback sent with the answer, or `null`. |
-| `answered_at` | When the gate closed. |
-| `answered_by` | Always `null`: the run's events do not record who answered. |
+| `answered_by` | Who answered, as the run's exit from the gate's state records it: a person's subject or a service account's client id. `null` when the exit names nobody, and for a gate that closed on its timeout. |
 | `outcome` | `went_on` when the run entered another state after the answer, `ended` when the run ended on it, `timed_out` when the gate closed on its timeout. |
 
 ### `GET /v1/workflows/executions/{id}/logs`
