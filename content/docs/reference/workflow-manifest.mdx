@@ -466,6 +466,20 @@ When the run starts, the tree at that revision is materialized, before the run's
 
 A run started on a lane is pinned to the lane's composition. Before its execution token is minted, the start checks, through your Carbon Forge connection, that the lane is open and reads its composition hash with `lanes.export`. The token is minted for that lane, the tree is read as the trunk composed with the lane's patches, and the composition is read again: if anyone changed the lane in between, the start is refused and its token revoked. The run's record keeps the lane and its `composition_hash` beside the tree's volume and blobs. The run's writes go onto that lane, and its landing lands it; a run started from a revision writes to a lane of its own, `carbon-forge-<run id>`, instead.
 
+A run started on a lane also proves to Carbon Forge which run its token is for. With the mint request, the node sends a SEAL mint attestation: a compact JWS of type `seal-mint+jwt`, signed with the node's SEAL key, the key published at the SEAL JWKS under the same `kid`. Carbon Forge verifies it against that JWKS. Its claims:
+
+| Claim | Value |
+|---|---|
+| `iss` | The node's SEAL issuer, its `spec.workload_identity.api_origin`. |
+| `aud` | The `origin` the Carbon Forge server answers from `cortex.ground`, read over the same connection the token is minted on, never from configuration. |
+| `iat`, `exp` | Issued now, valid for 300 seconds. |
+| `jti` | A unique id for this attestation. |
+| `tenant_id`, `exec_id` | The run's tenant and execution. |
+| `workflow_id`, `workflow_version` | The run's workflow, by id and version. |
+| `tree`, `lane`, `composition_hash` | The tree, and the lane and composition the run is pinned to. |
+
+A run that starts from a trunk revision is minted without an attestation, because its lane does not exist yet and there is no composition to attest. A run is also minted without one when the Carbon Forge server's `cortex.ground` answers no `origin` (servers before Carbon MCP API 1.13.0), which the node logs once, or when the node holds no SEAL key. The mint is otherwise the same.
+
 | Refusal | When |
 |---|---|
 | "trees must be [\{workspace, path, revision \| lane\}]: one tree, naming its Carbon Forge workspace, its path, and either the trunk revision the run starts from or the open lane it starts on, never both" | Any other shape: more than one entry, an unknown field, an empty workspace, path or lane, a revision that is not a number, or both a revision and a lane, or neither. |
