@@ -488,8 +488,32 @@ Each AEGIS daemon exposes HTTP health endpoints on the configured REST port (def
 | Endpoint        | Method | Description                                                                                                                                                                                                   |
 | --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/health/live`  | GET    | Liveness probe. Returns `200 OK` if the process is running. Does not check downstream dependencies.                                                                                                           |
-| `/health/ready` | GET    | Readiness probe. Returns `200 OK` only when all critical subsystems (database, Temporal, event bus) are initialised. Returns `503 Service Unavailable` during startup or if a dependency becomes unreachable. |
+| `/health/ready` | GET    | Readiness probe. Answers `200 OK` with a JSON body saying whether the daemon's database and Temporal answer; see [Readiness](#readiness).                                                                         |
 | `/health`       | GET    | Composite health check. Returns `200 OK` with a JSON body containing `status`, `uptime_seconds`, and `commit`, the commit CI built the running executable from (`null` for a local build). Used by the `aegis status` CLI command and the daemon client library.                             |
+
+### Readiness
+
+`GET /health/ready` answers `200 OK` with a body like this one (the values are an example):
+
+```json
+{
+  "status": "degraded",
+  "uptime_seconds": 5120,
+  "dependencies": {
+    "database": false,
+    "temporal": true,
+    "cluster_repository": true
+  }
+}
+```
+
+- `status` is `ready` when `database` and `temporal` are both true, and `degraded` otherwise. `cluster_repository` does not enter it.
+- `dependencies.database` is true when `spec.database` is not set. When it is set, it is whether `SELECT 1` on the daemon's connection pool completes within 2 seconds, and false when the daemon holds no pool, because it could not connect at startup and runs on in-memory repositories. The daemon reuses one answer for 5 seconds, so however often the endpoint is polled, the database sees at most one `SELECT 1` per 5 seconds from it.
+- `dependencies.temporal` is true when `spec.temporal` is not set, and otherwise whether the daemon holds a Temporal client.
+- `dependencies.cluster_repository` is whether the daemon holds the PostgreSQL cluster repository: true on a node with `spec.cluster.enabled` and a database.
+- `uptime_seconds` is the time since the daemon started.
+
+The status code is `200 OK` whether the daemon is ready or degraded, so a load balancer monitor that expects `200` keeps a degraded member in its pool, and a fault every member shares, such as an unreachable database, never empties the pool. To act on a degraded member, read `status` or `dependencies`.
 
 In a clustered deployment, the controller node's **HealthSweeper** background task also monitors worker health by evaluating heartbeat freshness. If a worker misses 3 consecutive heartbeat intervals, the HealthSweeper marks its `NodePeer` status as `Unhealthy` and emits a `ClusterEvent::NodeUnhealthy` event.
 
