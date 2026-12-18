@@ -31,8 +31,8 @@ WARN signature verification failed: invalid signature for payload
 
 **Likely causes.**
 
-- The configured `seal_jwt_public_key_pem` does not match the issuer's
-  private key.
+- The security token names a `kid` the orchestrator's JWKS
+  (`seal_jwt_jwks_uri`) does not publish, or the token names no `kid`.
 - The payload was modified between signing and submission (proxy rewrites
   bodies, JSON keys reordered after canonicalization, character encoding
   drift).
@@ -43,22 +43,17 @@ WARN signature verification failed: invalid signature for payload
 **Diagnose.**
 
 ```bash
-# Confirm the gateway is loaded with the public key you expect
-curl -s http://localhost:8089/health   # gateway up
+# The kid the token names (its header, base64url-decoded)
+echo "$SECURITY_TOKEN" | cut -d. -f1 | tr '_-' '/+' | base64 -d 2>/dev/null; echo
 
-# Print the public key derivable from the signer's private key,
-# from the signer's host:
-openssl pkey -in /path/to/signer-private.pem -pubout
-
-# Compare byte-for-byte with the gateway's seal_jwt_public_key_pem
-# (PEM, including BEGIN/END lines).
+# The kids the orchestrator publishes, from the gateway's host
+curl -s "$SEAL_GATEWAY_SEAL_JWT_JWKS_URI" | jq -r '.keys[].kid'
 ```
 
 **Fix.**
 
-- If the public keys differ, redeploy the gateway with the correct PEM in
-  `SEAL_GATEWAY_SEAL_JWT_PUBLIC_KEY_PEM` or
-  `spec.auth.seal_jwt_public_key_pem`.
+- If the token's `kid` is not published, point `seal_jwt_jwks_uri` at the
+  orchestrator that issued the token, and confirm the gateway can reach it.
 - If they match, capture the raw bytes the client signed and the raw bytes
   the gateway received and diff them. Body mutation by a reverse proxy is
   the most common culprit — disable response/request rewriting on the

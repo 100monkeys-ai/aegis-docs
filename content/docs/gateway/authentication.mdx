@@ -117,7 +117,7 @@ If either layer fails, the request is rejected before any policy evaluation, cre
 
 | Claim | Meaning |
 |-------|---------|
-| `iss` | Must match `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` for a token whose header carries a `kid`, else `SEAL_GATEWAY_SEAL_JWT_ISSUER` |
+| `iss` | Must match `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` |
 | `aud` | Must match `SEAL_GATEWAY_SEAL_JWT_AUDIENCE` |
 | `jti` | Unique token identifier; used for replay detection |
 | `scp` | The name of the `SecurityContext` to apply on this call |
@@ -129,7 +129,7 @@ If either layer fails, the request is rejected before any policy evaluation, cre
 
 The orchestrator publishes the key it signs security tokens with as a JWKS at `GET /v1/seal/jwks` (unauthenticated: public keys only), and names that key in every token's header by `kid`, the key's RFC 7638 thumbprint. Its tokens name the deployment's public API origin, `spec.workload_identity.api_origin`, as `iss`.
 
-With `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` and `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` set, a token whose header carries a `kid` is verified against the published key of that `kid` (the JWKS is cached and refetched once for a `kid` it does not hold) and must name that issuer; it is never tried against the pinned key. A token without a `kid` is verified against `SEAL_GATEWAY_SEAL_JWT_PUBLIC_KEY_PEM` and must name `SEAL_GATEWAY_SEAL_JWT_ISSUER`.
+The gateway reads that JWKS from `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` and verifies a token against the published key its header's `kid` names (the JWKS is cached and refetched once for a `kid` it does not hold). The token must name `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` as `iss`. A token without a `kid`, or with one the JWKS does not publish, is refused.
 
 The envelope's outer `timestamp` field must also fall within a **30-second freshness window** of the gateway's clock. The `jti` is deduplicated within that same window — replays are dropped, not just rejected.
 
@@ -147,8 +147,6 @@ openssl pkey -in seal-session.key -pubout -out seal-session.pub
 # Inspect to confirm.
 openssl pkey -in seal-session.key -text -noout
 ```
-
-For `seal_jwt_public_key_pem` (used when the gateway must verify SEAL JWTs signed with an EdDSA key it owns directly), pass the contents of `seal-session.pub` verbatim — keep the `-----BEGIN PUBLIC KEY-----` / `-----END PUBLIC KEY-----` boundary intact.
 
 For session registration, the gateway expects the **base64-encoded raw 32-byte public key** in `public_key_b64`, not the PEM. Extract it from the PEM once:
 
@@ -277,7 +275,7 @@ If the `public_key_b64` registered with the session does not match the private k
 
 `401 invalid token` with no other detail almost always means `iss` or `aud` does not match the gateway's expectation. Double-check:
 
-- The JWT's `iss` matches `SEAL_GATEWAY_OPERATOR_JWT_ISSUER` (or `SEAL_GATEWAY_SEAL_JWT_ISSUER`) **character-for-character**, including the trailing slash. `https://kc.example.com/realms/aegis` and `https://kc.example.com/realms/aegis/` are different issuers.
+- The JWT's `iss` matches `SEAL_GATEWAY_OPERATOR_JWT_ISSUER` (or, for a SEAL security token, `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER`) **character-for-character**, including the trailing slash. `https://kc.example.com/realms/aegis` and `https://kc.example.com/realms/aegis/` are different issuers.
 - The JWT's `aud` is a string equal to `SEAL_GATEWAY_OPERATOR_JWT_AUDIENCE`, or an array containing it. Some IdPs default to setting `aud` to the client ID, which often is not what you want — add an audience mapper.
 
 ### Missing or wrong role

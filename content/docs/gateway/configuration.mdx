@@ -114,25 +114,15 @@ spec:
     # "platform-admin" for control-plane writes.
     operator_role_claim: "aegis_role"
 
-    # PEM-encoded Ed25519 public key used to verify SEAL envelopes on
-    # /v1/invoke. This is the public half of the agent issuer's key.
-    seal_jwt_public_key_pem: |
-      -----BEGIN PUBLIC KEY-----
-      ...
-      -----END PUBLIC KEY-----
-
-    # Expected `iss` claim on SEAL security tokens.
-    seal_jwt_issuer: "aegis-orchestrator"
-
     # Expected `aud` claim on SEAL security tokens.
     seal_jwt_audience: "aegis-agents"
 
     # The orchestrator's published SEAL signing keys (GET /v1/seal/jwks on
     # the orchestrator), and the issuer a token verified against them must
     # name: the orchestrator's public API origin,
-    # spec.workload_identity.api_origin. Set both, or neither. A token whose
-    # header carries a `kid` is verified against the published key of that
-    # `kid` and never against seal_jwt_public_key_pem.
+    # spec.workload_identity.api_origin. Both are required. A token is
+    # verified against the published key its header's `kid` names; a token
+    # without a `kid` is refused.
     seal_jwt_jwks_uri: "http://aegis-core:8088/v1/seal/jwks"
     seal_jwt_jwks_issuer: "https://api.example.com"
 
@@ -228,11 +218,9 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_JWKS_CACHE_TTL_SECS` | `300` | Always optional | `spec.auth.jwks_cache_ttl_secs` |
 | `SEAL_GATEWAY_OPERATOR_JWT_ISSUER` | `aegis-keycloak` | Always optional | `spec.auth.operator_jwt_issuer` |
 | `SEAL_GATEWAY_OPERATOR_JWT_AUDIENCE` | `aegis-seal-gateway` | Always optional | `spec.auth.operator_jwt_audience` |
-| `SEAL_GATEWAY_SEAL_JWT_PUBLIC_KEY_PEM` | empty | `auth.disabled: false` | `spec.auth.seal_jwt_public_key_pem`. The Ed25519 public key that signs SEAL envelopes. |
-| `SEAL_GATEWAY_SEAL_JWT_ISSUER` | `aegis-orchestrator` | Always optional | `spec.auth.seal_jwt_issuer` |
 | `SEAL_GATEWAY_SEAL_JWT_AUDIENCE` | `aegis-agents` | Always optional | `spec.auth.seal_jwt_audience` |
-| `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` | — | Optional; with `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` | `spec.auth.seal_jwt_jwks_uri` |
-| `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` | — | Optional; with `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` | `spec.auth.seal_jwt_jwks_issuer` |
+| `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` | — | Always | `spec.auth.seal_jwt_jwks_uri`. The orchestrator's published SEAL signing keys. |
+| `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` | — | Always | `spec.auth.seal_jwt_jwks_issuer`. The `iss` a SEAL security token must name: the orchestrator's origin. |
 | `SEAL_GATEWAY_AUTH_DISABLED` | `false` | Never (dev only) | `spec.auth.disabled`. Set to `true` to let operator routes answer without a token. Only a gateway built with the cargo feature `dev-auth-disabled` starts this way; any other build refuses to start. |
 | `SEAL_GATEWAY_OPENBAO_ADDR` | unset | `SystemJit` / `StaticRef` paths | `spec.credentials.openbao_addr` |
 | `SEAL_GATEWAY_OPENBAO_TOKEN` | unset | OpenBao addr is set | `spec.credentials.openbao_token` |
@@ -327,9 +315,9 @@ spec:
     jwks_cache_ttl_secs: 300
     operator_jwt_issuer: "dev"
     operator_jwt_audience: "dev"
-    seal_jwt_public_key_pem: ""
-    seal_jwt_issuer: "dev"
     seal_jwt_audience: "dev"
+    seal_jwt_jwks_uri: "http://localhost:8088/v1/seal/jwks"
+    seal_jwt_jwks_issuer: "http://localhost:8088"
   credentials:
     openbao_kv_mount: "secret"
   cli:
@@ -375,12 +363,9 @@ spec:
     jwks_cache_ttl_secs: 300
     operator_jwt_issuer: "https://keycloak.internal/realms/aegis"
     operator_jwt_audience: "aegis-seal-gateway"
-    seal_jwt_public_key_pem: |
-      -----BEGIN PUBLIC KEY-----
-      MCowBQYDK2VwAyEA...REPLACE_WITH_ISSUER_PUBKEY...
-      -----END PUBLIC KEY-----
-    seal_jwt_issuer: "aegis-orchestrator"
     seal_jwt_audience: "aegis-agents"
+    seal_jwt_jwks_uri: "http://aegis-core.internal:8088/v1/seal/jwks"
+    seal_jwt_jwks_issuer: "https://api.example.com"
   credentials:
     openbao_addr: "http://openbao.internal:8200"
     openbao_kv_mount: "secret"
@@ -430,12 +415,9 @@ spec:
     operator_jwt_issuer: "https://id.example.com/realms/aegis"
     operator_jwt_audience: "aegis-seal-gateway"
     operator_role_claim: "aegis_role"
-    seal_jwt_public_key_pem: |
-      -----BEGIN PUBLIC KEY-----
-      MCowBQYDK2VwAyEA...REPLACE...
-      -----END PUBLIC KEY-----
-    seal_jwt_issuer: "aegis-orchestrator"
     seal_jwt_audience: "aegis-agents"
+    seal_jwt_jwks_uri: "http://aegis-core.internal:8088/v1/seal/jwks"
+    seal_jwt_jwks_issuer: "https://api.example.com"
   credentials:
     openbao_addr: "https://openbao.internal:8200"
     openbao_kv_mount: "tenant-secrets"
