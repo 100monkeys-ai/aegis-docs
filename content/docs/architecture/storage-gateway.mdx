@@ -297,6 +297,8 @@ Another mount of the same volume (a `ReadOnly` mount by another execution, or a 
 - Each mount's kernel holds a file's attributes (such as its size) and directory entries for up to 1 second, so another mount can see the old size or listing for up to a second after a change is stored.
 - File contents are read again from the orchestrator each time the file is opened; a file kept open can serve pages its kernel already read.
 
+Each orchestrator keeps a cache, in memory only, of the file and directory entries it has looked up in SeaweedFS (sizes, attributes, listings) and answers repeated lookups from it. The cache is kept current by SeaweedFS's own metadata events: a change stored through any orchestrator in the cluster removes the entries it affects from every orchestrator's cache as soon as its event arrives, typically within milliseconds. The cache answers only while that event stream is connected. If it drops, the cache is emptied and every lookup goes to SeaweedFS until the stream is back. A write always checks the file's stored entry, never the cache.
+
 ### What a crash loses
 
 - **The FUSE daemon or the host stops mid-step:** the bytes gathered for files not yet passed on are lost: for each file being written, at most what was written since it was last closed, synced or passed 2 MiB of writes. Every file closed or synced before the crash is stored whole.
