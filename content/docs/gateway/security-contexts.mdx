@@ -177,6 +177,31 @@ The request body schema in full, with every field commented:
 
 ---
 
+## Declaring contexts in the configuration
+
+A context can also be declared as data in the gateway's configuration file, under `spec.security_contexts`. Every declared context is global (no tenant):
+
+```yaml
+spec:
+  security_contexts:
+    - name: pages-deploy
+      description: "A run that deploys a static site"
+      capabilities:
+        - tool_pattern: wrangler-pages-deploy
+      cli_egress:
+        mode: open
+```
+
+Each entry takes `name`, `description`, `capabilities`, `deny_list` (default `[]`) and `cli_egress` (default `{"mode": "none"}`), with the same meaning as on the API.
+
+A declared context belongs to the configuration, and is read back with `"source": "config"` (an API-made one has `"source": "api"`):
+
+- **The API cannot change it.** A `POST /v1/security-contexts` of a declared name is refused `409` and told to change the configuration instead. This holds for the operator and for a tenant, who cannot shadow the name with a context of their own.
+- **Startup applies the configuration.** Each declared context is upserted. A context that was declared and no longer is gets removed. Contexts made through the API are never touched.
+- **Built-in names are reserved.** Declaring `internal`, `aegis-system-default`, `zaru-free` or any other built-in name refuses startup, as do an empty name and a name declared twice.
+
+---
+
 ## Worked examples
 
 ### Example 1: Read-only AWS
