@@ -43,6 +43,7 @@ Supported structured-output commands include agent, task, workflow, node, config
 | `aegis profile`        | Choose the profile your tool calls name.                                        |
 | `aegis workspace`      | Choose the workspace you act in: your own or a team's.                          |
 | `aegis secret`         | Write, list and delete your secrets; each change waits for your approval.       |
+| `aegis db`             | Run a read-only SQL file against your team workspace's database.                 |
 | `aegis host-state`     | List, show, plan and apply the declared state of your edge hosts.               |
 | `aegis provider-state` | List, show, plan and apply declared objects at a provider.                      |
 | `aegis seal`           | Call one tool over a SEAL session, or send a signed envelope from a file.       |
@@ -258,6 +259,18 @@ aegis secret delete github/deploy --field token
 ```
 
 ---
+
+## `aegis db`
+
+### `aegis db query --file <FILE>`
+
+Runs a read-only SQL file in the team workspace you act in, as its owner or an admin, against the database whose read-only URL the team's store holds at `planetscale/pgq-reader`, field `url` (the path `aegis secret write` names). It prints the rows as `psql -At` does: each row's values joined by `|`, with NULL printed as nothing. `--output json` prints the answer whole.
+
+```bash
+aegis db query --workspace t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c --file q.sql
+```
+
+The query runs inside the orchestrator ([`POST /v1/db/query`](/docs/reference/rest-api#database-query)). Each statement runs read-only, with a 30-second timeout, and at most 5000 rows are printed. The CLI never holds the database URL. A refusal is printed with its sentence, such as "This workspace's store holds no planetscale/pgq-reader with a field url.", and no refusal names any part of the URL.
 
 ## `aegis host-state` and `aegis provider-state`
 

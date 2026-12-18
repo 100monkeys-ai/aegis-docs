@@ -643,7 +643,51 @@ A service account is refused every row but the last.
 
 ### The audit record
 
-Each of these acts appends one row to the orchestrator's audit log: a value read or its refusal; storing a key, a mailbox or a calendar account; a rotation; a revoke; a grant added or removed; a secret path written or deleted; and a client secret written, read or deleted. No row carries a value or anything derived from one. A row names the caller's `sub`, the action (`vault.value_read`, `vault.value_refused`, `vault.binding_stored`, `vault.binding_rotated`, `vault.binding_revoked`, `vault.grant_added`, `vault.grant_revoked`, `vault.secret_written`, `vault.secret_deleted`, `vault.client_secret_written`, `vault.client_secret_read` or `vault.client_secret_deleted`) and the target (`credential:<id>`, `secret:<engine>/<path>` or `client-secret:<client_id>/<kind>/<id>`). For a connection or a secret path it also records the caller kind (`session`, `operator` or `other`), the tenant, the provider, the connection type, a read's purpose and the outcome; for a client secret, the client, the kind, the person it is kept for, a read's purpose and the outcome. The outcome is `answered`, or the refusal's code. A value is never answered without its row: a read writes its row first, and a row that cannot be written refuses the read with `503` `vault_unavailable`. For every other act the row is written after the act, and a row that cannot be written is logged without undoing the act.
+Each of these acts appends one row to the orchestrator's audit log: a value read or its refusal; storing a key, a mailbox or a calendar account; a rotation; a revoke; a grant added or removed; a secret path written or deleted; a client secret written, read or deleted; and a [database query](#database-query), answered or refused. No row carries a value or anything derived from one. A row names the caller's `sub`, the action (`vault.value_read`, `vault.value_refused`, `vault.binding_stored`, `vault.binding_rotated`, `vault.binding_revoked`, `vault.grant_added`, `vault.grant_revoked`, `vault.secret_written`, `vault.secret_deleted`, `vault.client_secret_written`, `vault.client_secret_read`, `vault.client_secret_deleted` or `vault.workspace_secret_used`) and the target (`credential:<id>`, `secret:<engine>/<path>` or `client-secret:<client_id>/<kind>/<id>`). For a connection or a secret path it also records the caller kind (`session`, `operator` or `other`), the tenant, the provider, the connection type, a read's purpose and the outcome; for a client secret, the client, the kind, the person it is kept for, a read's purpose and the outcome. The outcome is `answered`, or the refusal's code. A value is never answered without its row: a read writes its row first, and a row that cannot be written refuses the read with `503` `vault_unavailable`. For every other act the row is written after the act, and a row that cannot be written is logged without undoing the act.
+
+---
+
+## Database Query
+
+### `POST /v1/db/query`
+
+Runs a read-only SQL file in a [team workspace](#team-workspaces) against the database whose URL the team's store holds at `planetscale/pgq-reader`, field `url` (the path `aegis secret write` names). The query runs inside the orchestrator, and the answer carries only rows. The URL is never answered: not in rows, errors or logs.
+
+Send `X-Tenant-Id` naming the team and the body `{"sql": "<the file>"}`, 1 byte to 64 KiB. Only the team's owner or one of its admins may query; a plain member is refused, since the database can hold every table of the platform.
+
+The query runs only under these conditions:
+
+- **The role cannot write.** The stored URL must name a role that cannot write. The orchestrator refuses a superuser, a member of `pg_write_all_data` or `postgres`, and a role that owns a table. Create it with only `pg_read_all_data`.
+- **The session is read-only.** It runs with `default_transaction_read_only=on`, and each statement has a 30-second timeout.
+- **The answer is capped.** At most 5000 rows are answered.
+- **TLS.** The URL's `sslmode` applies. `sslrootcert=system` means the orchestrator's own trust roots; any other `sslrootcert` names a certificate.
+
+**Response `200`:** each statement that answered rows, in order. Values are in the database's text form, and `null` is NULL. `truncated` is true when rows were cut at 5000.
+
+```json
+{
+  "results": [{ "columns": ["name", "version"], "rows": [["builtin-workflow-create", "1.0.0"]] }],
+  "truncated": false
+}
+```
+
+**Refusals**, each `{"error": "<code>", "message": "<sentence>"}`:
+
+| Status | `error`                | When                                                                                                                          |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `401`  | —                      | No session.                                                                                                                   |
+| `403`  | `not_a_team_member`    | `X-Tenant-Id` names a team you are not an active member of.                                                                   |
+| `403`  | `not_a_team_workspace` | The request acts in no team workspace.                                                                                        |
+| `403`  | `not_a_team_admin`     | You are not the team's owner or an admin; the sentence says which (a member, or no active member).                         |
+| `403`  | `role_may_write`       | The stored role can write, so it is not used.                                                                                 |
+| `400`  | `bad_sql`              | The SQL is empty or over 64 KiB.                                                                                              |
+| `400`  | `query_refused`        | The database refused the query, for example a write. The message is the database's own, with the URL's user, password and host removed. |
+| `404`  | `no_database`          | The team's store holds no `planetscale/pgq-reader` with a field `url`.                                                               |
+| `502`  | `database_unreachable` | The database could not be reached with the stored URL. The sentence is fixed and names no part of the URL.                  |
+| `503`  | `store_unavailable`    | The workspace's store could not be read.                                                                                      |
+| `503`  | `membership_unavailable` | Your role in the team could not be read; the query is refused rather than run.                                            |
+
+Every query, answered or refused once the team is known, writes an [audit row](#the-audit-record), `vault.workspace_secret_used`. Its target is the secret's path and its purpose is `db-query`. The CLI's `aegis db query` calls this route.
 
 ---
 
