@@ -23,7 +23,7 @@ These flags are parsed at the top level and can be combined with subcommands whe
 | `--output <format>`   | —                    | `text`          | Render supported command results as `text`, `table`, `json`, or `yaml`. |
 | `--daemon`            | —                    | `false`         | Run the process in daemon mode instead of executing a CLI subcommand.   |
 
-When no host is given, the management commands (`agent`, `workflow`, `task`, `credential`, `secret`, `workspace`, `host-state`, `provider-state`) call the logged-in environment's API, `https://api.<env>` on port 443. With no session they call the local daemon at `127.0.0.1:8088`. The `daemon`, `node` and `status` commands always default to the local daemon. No management command requires a local daemon.
+When no host is given, the management commands (`agent`, `workflow`, `task`, `credential`, `secret`, `workspace`, `host-state`, `provider-state`, `seal`) call the logged-in environment's API, `https://api.<env>` on port 443. With no session they call the local daemon at `127.0.0.1:8088`. The `daemon`, `node` and `status` commands always default to the local daemon. No management command requires a local daemon.
 
 ## Output Formats
 
@@ -45,6 +45,7 @@ Supported structured-output commands include agent, task, workflow, node, config
 | `aegis secret`         | Write, list and delete your secrets; each change waits for your approval.       |
 | `aegis host-state`     | List, show, plan and apply the declared state of your edge hosts.               |
 | `aegis provider-state` | List, show, plan and apply declared objects at a provider.                      |
+| `aegis seal`           | Call one tool over a SEAL session, or send a signed envelope from a file.       |
 | `aegis task`           | Execute agents and inspect execution records.                                   |
 | `aegis node`           | Perform cluster node bootstrap and peer operations.                             |
 | `aegis config`         | Show, validate, or generate config files.                                       |
@@ -96,7 +97,7 @@ AEGIS_API_KEY="$KEY_FROM_YOUR_SECRET_STORE" aegis auth login --api-key
 
 The key's own profile, chosen for it in Zaru, governs every call made with it. A profile chosen with `aegis profile use` only narrows it: a tool runs only when both profiles allow it. A call that starts a run or a schedule and names a different profile from the key's is refused, and the CLI prints the orchestrator's reason.
 
-An API-key session runs the commands that call tools: `aegis secret`, `aegis host-state`, `aegis provider-state`, and the `aegis edge` commands that call tools. `aegis profile use` takes a profile id on such a session. The REST API takes a device session only, so the other commands are refused before any call is made. `aegis auth logout` forgets the key on this machine. To revoke the key itself, use Zaru.
+An API-key session runs the commands that call tools: `aegis secret`, `aegis host-state`, `aegis provider-state`, `aegis seal`, and the `aegis edge` commands that call tools. `aegis profile use` takes a profile id on such a session. The REST API takes a device session only, so the other commands are refused before any call is made. `aegis auth logout` forgets the key on this machine. To revoke the key itself, use Zaru.
 
 ---
 
@@ -287,6 +288,47 @@ The global `--output` flag applies: `json` or `yaml` prints the tool's answer as
 - **Approval.** When the orchestrator gates the call, the command prints `Waiting for your answer in Zaru, under Approvals (request <id>)...` and waits. A request you decline or that expires changes nothing, and the command exits non-zero. If `--wait-seconds` passes first, the command exits non-zero; the request still waits in Zaru and runs when you answer it there.
 - **Exit status.** A plan or an apply in which any host or resource failed exits non-zero, with `<n> of <m> hosts failed` or `<n> of <m> resources failed`.
 - **Session.** A device session or an API-key session runs these commands. See [Signing in with an API key](#signing-in-with-an-api-key).
+
+---
+
+## `aegis seal`
+
+One tool call over a SEAL session, by the tool's name. `aegis seal invoke` attests a session at the orchestrator as you, in the workspace you act in, signs the call's envelope and sends it. `aegis seal send` sends an envelope from a file. Use them to call a tool no other command covers, and to see what a SEAL endpoint answers to an envelope: one it accepts, or one changed after it was signed.
+
+```bash
+aegis seal invoke aegis.agent.list
+aegis seal invoke aegis.host_state.get --arguments '{"name": "api-host"}'
+aegis seal invoke aegis.agent.list --url https://seal.example.com
+aegis seal invoke aegis.agent.list --envelope-out envelope.json
+aegis seal send envelope.json --url https://seal.example.com
+```
+
+### `aegis seal invoke <tool>`
+
+| Flag                    | Default          | Description                                                                                     |
+| ----------------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
+| `--arguments <json>`    | `{}`             | The tool's arguments, a JSON object. Anything else is refused before any call is made.          |
+| `--url <url>`           | the orchestrator | The base URL of another SEAL endpoint (a SEAL gateway) to send the call to.                     |
+| `--envelope-out <file>` | none             | Write the signed envelope to this file and send nothing.                                        |
+
+The command prints the endpoint's answer as JSON; `--output yaml` prints it as YAML.
+
+- **The session.** The session is always attested at the orchestrator, and its signing key is made for this one command and never stored. A device session or an API-key session runs the command. See [Signing in with an API key](#signing-in-with-an-api-key).
+- **Profile and approval.** The call names the profile chosen with `aegis profile use`, and the same gates apply as in Zaru and over MCP. A call the orchestrator gates answers `approval_pending` with the request's id, and the command prints that answer and exits; it does not wait. Answer the request in Zaru, under Approvals.
+- **Another endpoint.** With `--url`, the envelope goes to `<url>/v1/seal/invoke`. That endpoint is sent the envelope and nothing else: not your session's key and not the workspace header.
+- **`--envelope-out`.** The file holds the session's token, so it is created readable and writable by you alone. Nothing is sent. An endpoint refuses an envelope once its timestamp is no longer fresh (30 seconds at a SEAL gateway), so send it straight away.
+
+### `aegis seal send <file>`
+
+Sends the envelope the file holds, as the file gives it, and prints the answer. Nothing is signed again, so an envelope edited after `aegis seal invoke --envelope-out` wrote it is sent as edited.
+
+| Flag          | Default          | Description                                                                 |
+| ------------- | ---------------- | --------------------------------------------------------------------------- |
+| `--url <url>` | the orchestrator | The base URL of another SEAL endpoint (a SEAL gateway) to send it to.       |
+
+Without `--url` the envelope goes to the orchestrator with your session's key and workspace, as `invoke` sends it. With `--url` it goes to that endpoint alone, and no sign-in is needed.
+
+**Exit status.** When the endpoint refuses an envelope, both commands exit non-zero and print its status and its whole body, for example `The envelope was refused (401 Unauthorized): {"error":{...}}`. An envelope whose signature does not match what was signed is refused this way.
 
 ---
 
