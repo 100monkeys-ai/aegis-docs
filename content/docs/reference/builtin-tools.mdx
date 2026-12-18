@@ -604,3 +604,24 @@ Six tools manage spokes (hosts a hub edge reaches over SSH) and replace edge dae
 - `aegis.edge.spoke.bootstrap` obtains its enrollment token on the orchestrator's SEAL attestation of the call; its answer names that attestation in `enrollment_attestation`.
 - `aegis.edge.daemon.release` answers `hosts`, `failed_hosts` and, when hosts were not run, `skipped`.
 - A refusal is answered `{ "tool": "<name>", "error": "<sentence>" }`.
+
+---
+
+## Secret Tools
+
+Three tools let an agent working for you store secrets in your workspace's vault: the same two stores the workspace-secret and host-state-secret routes write. Each acts in the tenant of your session, which is your team's when your conversation is in your team's workspace. No tool reads a value back.
+
+| Tool | Arguments | Waits for approval |
+| --- | --- | --- |
+| `aegis.secret.write` | `store`, `path`, `field`, `value` | yes, on every call |
+| `aegis.secret.list` | `store`; optional `path` | no |
+| `aegis.secret.delete` | `store`, `path`; optional `field` | yes, on every call |
+
+- `store` is `workspace` (`secrets/<path>`, which a workflow step names as `((secret.PATH#FIELD))`) or `host_state` (`host-states/<path>`, which a host state or a spoke names as `path#field`).
+- A write keeps the secret's other fields. A value is at most 64 KiB.
+- **The value never leaves the call.** It is taken out of the arguments as the call arrives, before anything records them, and held in the orchestrator's memory only until you answer. Your approval card, the stored request, its events, logs and the tool's answer carry the path, the field, the value's length in bytes and its SHA-256 fingerprint (`sha256`), never the value. Compare the fingerprint with your own (`printf %s "$VALUE" | sha256sum`) before you approve.
+- **You answer every write.** "Always allow" is refused for these two tools, and no standing allow lets one through. A denied or expired request drops the held value, and nothing is written.
+- If the node that took the write restarts before you answer, or another node takes your answer, the value is gone: the approved write answers that nothing was written, and the agent sends it again.
+- An agent running in a workflow or task cannot call `aegis.secret.write` or `aegis.secret.delete`: its arguments are kept with the run. They are a person's session's calls, such as a conversation's or a connected MCP client's.
+- `aegis.secret.list` answers the paths one level under `path` (the store's top when omitted) and, when `path` names a secret, its field names.
+- AEGIS keeps no copy of the value, but the client that sends the write may keep it in its own transcript. Send secrets only from a client you trust with them.
