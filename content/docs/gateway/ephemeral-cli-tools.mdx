@@ -159,22 +159,33 @@ A tool that talks to an external API (`wrangler` to Cloudflare, `kubectl` to a c
    ```
 
 2. The call runs under a [security context](/docs/gateway/security-contexts) whose `cli_egress` is `{"mode": "open"}`. A context's default is `{"mode": "none"}`. An orchestrator call runs under the security context of the run it belongs to. A call that names no context runs under the gateway's built-in `internal` context, which allows no egress.
-3. The gateway names a container network for such tools: `spec.cli.egress_network` (`SEAL_GATEWAY_CLI_EGRESS_NETWORK`). The operator creates this network with the container runtime.
+3. The gateway is configured for it: `spec.cli.egress_network` (`SEAL_GATEWAY_CLI_EGRESS_NETWORK`), the network the way out is on; `spec.cli.egress_internal_network` (`SEAL_GATEWAY_CLI_EGRESS_INTERNAL_NETWORK`), a network the operator creates internal and with DNS disabled (`podman network create --internal --disable-dns`); and `spec.cli.egress_proxy_image` (`SEAL_GATEWAY_CLI_EGRESS_PROXY_IMAGE`), the gateway's own image.
 
-The container then runs with `--network <egress_network>` in place of `--network none`. A tool that declares no hosts runs with no network under every context.
+The tool's container then runs on the internal network, with no resolver. It reaches the world only through an egress proxy the gateway starts for that one call, from its own image, on both networks. The tool is given the proxy's address in `HTTPS_PROXY`, so the tool never resolves a name. A tool that declares no hosts runs with no network under every context.
 
-<Callout type="warn">
-**Egress is not yet restricted to the declared hosts.** `egress_hosts` is stored, returned when the tool is read, and recorded in each invocation's `CliToolInvocationStarted` event, but nothing enforces it yet. A tool on the egress network can reach any host the network can. An egress proxy that admits only the declared hosts is planned. Until it lands, open a context's egress only for tools you trust with the whole network.
+The proxy admits a connection only when all of these hold:
+
+- It is `CONNECT` to port 443, of a host the tool declares, matched exactly (case aside). No other method, no other port, no wildcard, no subdomain.
+- The proxy resolves the host itself, and the address is public, IPv4 or IPv6: no private, loopback, link-local, shared or reserved range. It connects to that one address and does not resolve again.
+- The TLS ClientHello names the same host as its server name (SNI).
+- It carries the call's own proxy credential.
+
+The proxy holds no other credential and mounts nothing. Each tunnel is closed after a period with no traffic and after a total time limit, and the number of tunnels open at once is capped. The proxy is stopped and removed when the call ends.
+
+Every decision is recorded in the audit trail (see [Audit events](#audit-events)). The invocation's answer adds `egress_allowed`, the number of connections admitted, and `egress_denied`, each refused connection as `{"host", "port", "reason"}`. When the proxy refuses more connections than it logs one by one, the answer also carries `egress_unlogged`, the number it counted without logging.
+
+The tool's container also runs with `WRANGLER_SEND_METRICS=false`, so wrangler sends no telemetry to a host it does not declare.
+
+<Callout type="info">
+**What the proxy does not stop.** It matches the host a client names, in `CONNECT` and in SNI. A host behind a shared front, such as a CDN, can be reached under a declared name (domain fronting). A tool's credential is scoped to the account it acts on, so a fronted connection reaches nothing that credential reaches elsewhere.
 </Callout>
-
-Narrow the egress network itself with a firewall rule. The AEGIS platform deployment uses its guarded step network, `aegis-step-network`, which admits TCP 443 and 22 to public addresses only: no private or link-local ranges, so no internal service and no metadata server.
 
 If the tool declares hosts, the call is refused before any container starts in two cases:
 
 | Refusal | When |
 |---|---|
 | `EGRESS_NOT_ALLOWED` | The call's security context has `cli_egress` `none`. Over gRPC this is `PermissionDenied`. |
-| `EGRESS_NOT_CONFIGURED` | The gateway has no `egress_network`. Over gRPC this is `FailedPrecondition`. |
+| `EGRESS_NOT_CONFIGURED` | The gateway lacks `egress_network`, `egress_internal_network` or `egress_proxy_image`. Over gRPC this is `FailedPrecondition`. |
 
 ---
 
@@ -308,6 +319,8 @@ Like API specs and workflows, every CLI tool is registered against the caller's 
 |---|---|
 | `CliToolRegistered` | After a successful `POST /v1/cli-tools`. Records the tool name and image. |
 | `CliToolInvocationStarted` | When the container is about to be launched, after the allowlist and judge have passed. Records the tool's declared `egress_hosts`. |
+| `CliToolEgressAllowed` / `CliToolEgressDenied` | For each connection the call's egress proxy admitted or refused: `execution_id`, `tool_name`, `host`, `port`, and for a refusal its `reason` (`host_not_declared`, `port_not_443`, `not_connect`, `address_not_public`, `no_client_hello`, `sni_mismatch`, `too_many_tunnels`, `proxy_auth`, `malformed_request`, `resolve_failed`, `connect_failed`). |
+| `CliToolEgressSummary` | Once per call behind a proxy: the counts `allowed`, `denied`, and `unlogged` (decisions past the proxy's logging cap, counted rather than logged). |
 | `CliToolInvocationCompleted` | When the container exits (success or failure). Records the exit code, captured `stdout`/`stderr` byte lengths, and total duration. |
 | `CliToolSemanticRejected` | When either the allowlist or the semantic judge rejects an invocation. The container is **never started** for a rejected event. |
 | `CredentialExchangeCompleted` / `CredentialExchangeFailed` | Once per invocation that requires a registry credential exchange. |

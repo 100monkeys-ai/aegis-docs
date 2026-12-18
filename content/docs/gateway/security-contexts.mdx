@@ -46,7 +46,7 @@ A `SecurityContext` is a flat object made up of capabilities, an explicit deny l
 | `deny_list` | string[] | Tool name patterns explicitly denied, in the same forms as `tool_pattern`. Evaluated **before** capabilities. |
 | `capabilities` | Capability[] | Ordered list of permissive rules. First match wins. |
 | `tenant_id` | string \| null | Tenant slug derived from the operator JWT at registration. Not user-settable on the request. |
-| `cli_egress` | `{"mode": "none" \| "open"}` | Whether the containers of CLI tools run under this context may reach the network. Defaults to `{"mode": "none"}`. With `open`, a tool that declares `egress_hosts` runs on the gateway's CLI egress network, with access to any host. See [Network egress](/docs/gateway/ephemeral-cli-tools#network-egress). |
+| `cli_egress` | `{"mode": "none" \| "open"}` | Whether the containers of CLI tools run under this context may reach the network. Defaults to `{"mode": "none"}`. With `open`, a tool that declares `egress_hosts` reaches those hosts, and only those, through an egress proxy started for the call. See [Network egress](/docs/gateway/ephemeral-cli-tools#network-egress). |
 
 ### Capability fields
 
@@ -132,8 +132,8 @@ The request body schema in full, with every field commented:
   "description": "string",
 
   // Optional. Whether CLI tools run under this context may reach the
-  // network: "none" (the default) or "open". Open is unrestricted until
-  // egress to declared hosts is enforced.
+  // network: "none" (the default) or "open", through a proxy that admits
+  // only each tool's declared hosts.
   "cli_egress": { "mode": "none" },
 
   // Tool name patterns explicitly denied. Evaluated first; deny wins.

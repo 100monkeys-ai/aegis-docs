@@ -171,11 +171,15 @@ spec:
     nfs_port: 2049
     nfs_mount_port: 20048
 
-    # The container network a CLI tool that declares egress_hosts runs on,
-    # under a security context whose cli_egress is open. Unset: such a
-    # tool is refused EGRESS_NOT_CONFIGURED. Egress is not yet limited to
-    # the declared hosts.
+    # How a CLI tool that declares egress_hosts reaches the network, under
+    # a security context whose cli_egress is open: it runs on the internal
+    # network (created --internal --disable-dns) behind a proxy started for
+    # the call from egress_proxy_image, which is on both networks and
+    # admits only the tool's declared hosts. Any of the three unset: such a
+    # tool is refused EGRESS_NOT_CONFIGURED.
     egress_network: null
+    egress_internal_network: null
+    egress_proxy_image: null
 
     # Optional aegis-orchestrator base URL for native tools that proxy
     # volume / file operations through the orchestrator. Leave null
@@ -231,6 +235,8 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_NFS_PORT` | `2049` | Tools mount NFS | `spec.cli.nfs_port` |
 | `SEAL_GATEWAY_NFS_MOUNT_PORT` | `20048` | Tools mount NFS | `spec.cli.nfs_mount_port` |
 | `SEAL_GATEWAY_CLI_EGRESS_NETWORK` | unset | CLI tools that reach the network | `spec.cli.egress_network` |
+| `SEAL_GATEWAY_CLI_EGRESS_INTERNAL_NETWORK` | unset | CLI tools that reach the network | `spec.cli.egress_internal_network` |
+| `SEAL_GATEWAY_CLI_EGRESS_PROXY_IMAGE` | unset | CLI tools that reach the network | `spec.cli.egress_proxy_image` |
 | `RUST_LOG` | `info` | Always optional | `tracing-subscriber` filter directive. See [Observability](/docs/gateway/observability). |
 
 The YAML manifest also accepts the literal string `env:SEAL_GATEWAY_OPERATOR_JWKS_URI`
