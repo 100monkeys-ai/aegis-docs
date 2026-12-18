@@ -9,6 +9,55 @@ Webhooks let external systems — CI/CD pipelines, GitHub, Stripe, any HTTP-capa
 
 ---
 
+## Registered Webhook Sources
+
+The recommended way to let a sender start a workflow is to register a **webhook source** in your workspace. AEGIS keeps everything the source needs:
+
+- **The secret:** AEGIS generates it, keeps it in your workspace's own secret store, and shows it once.
+- **The workflow:** the one a delivery starts.
+- **The events and conditions** a delivery must match.
+- **The inputs:** how the delivery's payload becomes the workflow's input.
+
+You don't set environment variables or edit routing configuration. Register a source with `POST /v1/webhook-sources`:
+
+```json
+{
+  "name": "my-service-images",
+  "workflow": "my-deploy",
+  "events": ["registry_package"],
+  "when": {
+    "/action": "published",
+    "/registry_package/package_version/container_metadata/tag/name": "sha-*"
+  },
+  "inputs": {
+    "image_tag": "/registry_package/package_version/container_metadata/tag/name"
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The source's name, and its URL: `POST /v1/webhooks/{name}`. Lowercase letters, digits and `-`. |
+| `workflow` | The workflow a delivery starts, by name. |
+| `events` | The events the source takes, read from the `event_header` (default `X-GitHub-Event`). Empty takes every event. |
+| `when` | Conditions on the payload: a JSON pointer and the value it must equal. A value ending in `*` is a prefix: `sha-*` matches `sha-0180a38` but not `latest`. |
+| `inputs` | The workflow's input: each key taken from a JSON pointer into the payload. |
+
+The answer includes the source's `secret`. This is the only time it's shown, so set it in the sender's webhook settings straight away. `POST /v1/webhook-sources/{name}/rotate-secret` issues a new one, and the old one stops verifying. `GET` lists or reads sources, and `DELETE` removes one along with its secret. Sources belong to the active workspace, so a source registered in a team's workspace starts that team's workflow.
+
+When a delivery arrives for a registered source:
+
+1. **Verification.** AEGIS checks the signature against the source's stored secret. GitHub's `X-Hub-Signature-256` and AEGIS's own `X-Aegis-Signature` both work, whatever the source is named. A delivery signed in neither is refused.
+2. **Replay check.** Each delivery is accepted once. A replayed `X-GitHub-Delivery` gets `409`.
+3. **Filtering.** A delivery the source doesn't take (a GitHub `ping`, another event, a failed condition, or a payload missing an input) gets `200` with `{"ignored": "<why>"}` and starts nothing.
+4. **The run.** Otherwise the workflow starts with the mapped input, **as the person who registered the source**, in the source's workspace, the same way a schedule runs as its owner. A step that waits for approval waits for that person.
+
+The sender only asks for a run. Every credential the run needs is the workflow's own, so a leaked sender token can request a deploy but cannot perform one.
+
+The rest of this page describes the older route: a secret set in the orchestrator's environment and a direct route in its configuration. Use a registered source unless you operate the orchestrator yourself.
+
+---
+
 ## How It Works
 
 Each webhook source has a secret shared between AEGIS and the sender. When a request arrives at `POST /v1/webhooks/{source}`, the orchestrator verifies the `X-Aegis-Signature` header before passing the payload to the routing pipeline.
@@ -254,13 +303,15 @@ See [Zaru Overview — Subscription Billing](/docs/zaru/overview#subscription-bi
 
 ## GitHub Webhooks
 
-GitHub signs each delivery with the same HMAC-SHA256 `sha256=<hex>` scheme, in its own header, `X-Hub-Signature-256`. For the source `github`, AEGIS verifies that header instead of `X-Aegis-Signature`. A delivery signed only in `X-Aegis-Signature` is refused.
+GitHub signs each delivery with the same HMAC-SHA256 `sha256=<hex>` scheme, in its own header, `X-Hub-Signature-256`. AEGIS reads that header for a source of any name, and `X-Aegis-Signature` otherwise.
 
-To set it up:
+To set it up with a registered source (see above):
 
-1. In the repository's **Settings → Webhooks**, set the payload URL to `https://<your-aegis-node>/v1/webhooks/github`.
-2. Choose the content type `application/json`.
-3. Set the secret to the one you configured in Step 1.
+1. Register the source in your workspace. Keep the `secret` from the answer.
+2. In the repository's **Settings → Webhooks**, set the payload URL to `https://<your-aegis-node>/v1/webhooks/<name>` and the content type to `application/json`.
+3. Paste the secret, and choose the events the source takes. For an image deploy, that's **Packages** (`registry_package`).
+
+GitHub's first delivery is a `ping`. A registered source answers it `200` with `ignored`, which shows the signature verified.
 
 Each delivery is accepted once. AEGIS records each delivery's `X-GitHub-Delivery` id for 30 days, and a replayed delivery is answered with `409 Conflict` and starts no run. A delivery that cannot be checked against that record is answered with `503`, and GitHub retries it later.
 
