@@ -127,6 +127,15 @@ spec:
     # Expected `aud` claim on SEAL security tokens.
     seal_jwt_audience: "aegis-agents"
 
+    # The orchestrator's published SEAL signing keys (GET /v1/seal/jwks on
+    # the orchestrator), and the issuer a token verified against them must
+    # name: the orchestrator's public API origin,
+    # spec.workload_identity.api_origin. Set both, or neither. A token whose
+    # header carries a `kid` is verified against the published key of that
+    # `kid` and never against seal_jwt_public_key_pem.
+    seal_jwt_jwks_uri: "http://aegis-core:8088/v1/seal/jwks"
+    seal_jwt_jwks_issuer: "https://api.example.com"
+
   # --------------------------------------------------------------------
   # credentials — backends for the credential resolver.
   # --------------------------------------------------------------------
@@ -222,6 +231,8 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_SEAL_JWT_PUBLIC_KEY_PEM` | empty | `auth.disabled: false` | `spec.auth.seal_jwt_public_key_pem`. The Ed25519 public key that signs SEAL envelopes. |
 | `SEAL_GATEWAY_SEAL_JWT_ISSUER` | `aegis-orchestrator` | Always optional | `spec.auth.seal_jwt_issuer` |
 | `SEAL_GATEWAY_SEAL_JWT_AUDIENCE` | `aegis-agents` | Always optional | `spec.auth.seal_jwt_audience` |
+| `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` | — | Optional; with `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` | `spec.auth.seal_jwt_jwks_uri` |
+| `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` | — | Optional; with `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` | `spec.auth.seal_jwt_jwks_issuer` |
 | `SEAL_GATEWAY_AUTH_DISABLED` | `false` | Never (dev only) | `spec.auth.disabled`. Set to `true` to let operator routes answer without a token. Only a gateway built with the cargo feature `dev-auth-disabled` starts this way; any other build refuses to start. |
 | `SEAL_GATEWAY_OPENBAO_ADDR` | unset | `SystemJit` / `StaticRef` paths | `spec.credentials.openbao_addr` |
 | `SEAL_GATEWAY_OPENBAO_TOKEN` | unset | OpenBao addr is set | `spec.credentials.openbao_token` |
