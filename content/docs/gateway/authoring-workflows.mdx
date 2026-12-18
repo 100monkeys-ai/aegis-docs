@@ -21,7 +21,7 @@ The `POST /v1/workflows` request body has this shape:
 
 | Field | Type | Required | Purpose |
 |---|---|---|---|
-| `name` | string | yes | Unique name across all workflows visible to the tenant. Agents call workflows by name. |
+| `name` | string | yes | Unique within the caller's tenant. Agents call workflows by name; the name resolves to the tenant's own workflow, else to a global one (see [Names](/docs/gateway/management-api#names)). |
 | `description` | string | yes | Human-readable summary; surfaced in the unified `GET /v1/tools` listing. |
 | `input_schema` | JSON Schema | yes | Must be a JSON Schema with `"type": "object"`. Describes the inputs an agent must supply. |
 | `api_spec_id` | string (UUID) | yes | The registered API spec the steps draw operations from. All steps share this spec. |
@@ -231,6 +231,8 @@ In-flight invocations against a deleted workflow are unaffected — the gateway 
 ## Tenant scope
 
 Like API specs, every workflow is registered against the caller's tenant. Tenant-scoped workflows are visible only to that tenant; system-global workflows (registered with no tenant claim) are visible to all. The list endpoint already filters appropriately.
+
+Workflow names are per tenant. Two tenants may each have a workflow named `create-invoice`; an agent of either calls its own tenant's. A tenant's workflow of the same name as a global one is what that tenant's agents call. A second workflow of a name the tenant already uses is refused with `409`.
 
 A workflow registered under tenant `A` cannot reference an API spec registered under tenant `B` — registration validates that every step's `operation_id` exists in the referenced spec, and the spec lookup is itself tenant-scoped.
 

@@ -43,9 +43,17 @@ A resource with no tenant is **global**: every tenant sees it. The built-in secu
 | --- | --- | --- |
 | **Read** | the caller's own tenant's resources and the global ones. An operator token with no tenant sees the global ones (SEAL sessions: all of them). | `404` for another tenant's resource, the same answer as for one that does not exist |
 | **Change** (update or delete) | only the caller's own resources | `403` for a tenant changing a global resource: only an operator with no tenant changes global ones |
-| **Create** under a name or id | a name that is free, or one the caller already owns | `409` if another tenant holds the name; `403` if a global resource holds it |
+| **Create** under a name or id | a name that is free in the caller's namespace, or one the caller already owns | `403` if a global resource holds the name; `409` if the name is already registered in the caller's own namespace, or another tenant holds a SEAL session's execution id |
 
-The original resource is left unchanged by every refusal. Names are unique across all tenants.
+The original resource is left unchanged by every refusal.
+
+### Names
+
+Every tenant names its specs, workflows, CLI tools and security contexts in its own namespace. A name is unique within one tenant, and among the global resources; two tenants may each register the same name, and neither learns that the other has. Registering a name another tenant uses succeeds and creates the caller's own.
+
+A name resolves to the caller's tenant's own resource, else to the global one of that name. An operator token with no tenant, and the gateway's own internal calls, resolve global names only. The same rule holds wherever a name is looked up: the routes that take a name, the lists, and an agent's tool call, which resolves its workflow, CLI tool and security context in the call's tenant.
+
+A tenant cannot register a name a global resource holds (`403`). The system operator may register a global resource under a name a tenant already uses; that tenant keeps its own, in its list and by name, and other tenants see the global one.
 
 A spec registered with a `source_url` deduplicates only onto a spec the caller can see. A workflow can be built only on a spec the caller can see.
 
@@ -117,7 +125,7 @@ Register a new API spec.
 
 | Field | Required | Description |
 |---|---|---|
-| `name` | yes | Human-readable spec name (unique per tenant). |
+| `name` | yes | Human-readable spec name, unique within the caller's namespace (see [Names](#names)). |
 | `base_url` | yes | Origin where the upstream API lives. Templates resolve operation URLs against this. |
 | `source_url` | optional | Canonical pointer to the spec. Used for deduplication: registering the same `source_url` twice returns the existing spec id. |
 | `inline_json` | optional | The full OpenAPI document inline. Use this if the spec is local. |
@@ -132,7 +140,7 @@ Register a new API spec.
 
 If a spec with the same `source_url` already exists, the response includes `"deduplicated": true`.
 
-**Errors:** `400` (neither `inline_json` nor `source_fetch_url` provided, or spec parsing failed), `401`.
+**Errors:** `400` (neither `inline_json` nor `source_fetch_url` provided, or spec parsing failed), `401`, `409` (a spec of this name is already registered in the caller's namespace).
 
 ```bash
 curl -X POST http://gateway:8089/v1/specs \
@@ -239,7 +247,7 @@ Register a workflow.
 
 | Field | Required | Description |
 |---|---|---|
-| `name` | yes | Workflow name (unique per tenant). |
+| `name` | yes | Workflow name, unique within the caller's namespace (see [Names](#names)). |
 | `description` | yes | Human-readable description; surfaced in the unified tool catalog. |
 | `input_schema` | yes | JSON Schema for the workflow's input. |
 | `api_spec_id` | yes | UUID of an already-registered API spec. Validated. |
@@ -261,7 +269,7 @@ Register a workflow.
 { "id": "9a7b3c1f-..." }
 ```
 
-**Errors:** `400` (unknown `api_spec_id`, step references unknown `operation_id`, schema invalid), `401`.
+**Errors:** `400` (unknown `api_spec_id`, step references unknown `operation_id`, schema invalid), `401`, `409` (a workflow of this name is already registered in the caller's namespace).
 
 ```bash
 curl -X POST http://gateway:8089/v1/workflows \
@@ -343,7 +351,7 @@ Register a CLI tool.
 
 | Field | Required | Description |
 |---|---|---|
-| `name` | yes | Unique tool name within the tenant. |
+| `name` | yes | Tool name, unique within the caller's namespace (see [Names](#names)). |
 | `description` | yes | Human-readable description for the unified tool catalog. |
 | `docker_image` | yes | Container image (with tag) to run. |
 | `allowed_subcommands` | yes | Subcommands the caller may invoke. Anything else is denied. |
@@ -370,7 +378,7 @@ List CLI tools scoped to the caller's tenant.
 
 ### `DELETE /v1/cli-tools/{name}`
 
-Delete one of the caller's CLI tools by **name** (not UUID — CLI tools are addressed by name).
+Delete one of the caller's CLI tools by **name** (not UUID — CLI tools are addressed by name). The name resolves as [Names](#names) says: the caller's own tool, else the global one, and only the caller's own is deleted.
 
 **Errors:** `403` (a global tool, to a tenant's operator), `404` (not found, or another tenant's).
 
@@ -496,7 +504,7 @@ Create or update a security context (upsert by `name`).
 
 | Field | Required | Description |
 |---|---|---|
-| `name` | yes | Context name (unique per tenant). |
+| `name` | yes | Context name, unique within the caller's namespace (see [Names](#names)). |
 | `capabilities` | yes | List of capability records. Each describes a tool pattern and its constraints. See [Security Contexts](/docs/gateway/security-contexts). |
 | `deny_list` | optional | Tool patterns that are always denied, even if a capability would otherwise allow them. Default `[]`. |
 | `description` | optional | Human-readable description. |
@@ -507,7 +515,9 @@ Create or update a security context (upsert by `name`).
 { "saved": true }
 ```
 
-**Errors:** `400` (empty name, invalid capability shape), `403` (the name is a global context's, to a tenant's operator), `409` (another tenant holds the name).
+Posting a name the caller already holds replaces that context.
+
+**Errors:** `400` (empty name, invalid capability shape), `403` (the name is a global context's, to a tenant's operator).
 
 ### `GET /v1/security-contexts`
 
@@ -515,9 +525,9 @@ List security contexts scoped to the caller's tenant.
 
 ### `GET /v1/security-contexts/{name}`
 
-Fetch one security context by name.
+Fetch one security context by name: the caller's tenant's own, else the global one of that name.
 
-**Errors:** `404` (not found).
+**Errors:** `404` (not found, or only another tenant's).
 
 > **Note:** there is no `DELETE /v1/security-contexts/{name}`. Contexts are forever-additive in the current implementation; if you need to retire a context, repoint sessions away from it and let it age out of use.
 
