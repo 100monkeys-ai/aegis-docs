@@ -93,6 +93,7 @@ The following contexts ship with the platform and do not require operator config
 | `zaru-business` | Chat/MCP | Zaru Business tier chat surface — same tool set as Pro with org features |
 | `zaru-enterprise` | Chat/MCP | Zaru Enterprise tier chat surface — same tool set, all limits customizable |
 | `aegis-system-operator` | Operator | Platform operators — all safe tools plus destructive and orchestrator commands |
+| `aegis-tenant-user` | Chat/MCP | Enterprise tenant users (`tenant-{slug}` realms) — the operator context's tools without the orchestrator, attachment and delete tools |
 
 Operator-defined contexts in `aegis-config.yaml` supplement this list but cannot redefine built-in names.
 
@@ -317,16 +318,19 @@ Built-in tools exposed by the orchestrator are classified into three categories:
 | Category | Description | Availability |
 |----------|-------------|-------------|
 | **Safe commands** | Read operations, agent creation, workflow execution, execute pipeline, file/command tools | All tiers (Free through Enterprise) and operators |
-| **Destructive commands** | Permanent deletions — `aegis.agent.delete`, `aegis.workflow.delete`, `aegis.task.remove` | Operator-only |
+| **Destructive commands** | Permanent deletions — `aegis.agent.delete`, `aegis.workflow.delete`, `aegis.task.remove` | Admitted only by `aegis-system-operator`; each acts within the caller's own tenant |
 | **Orchestrator commands** | System introspection and configuration — `aegis.system.info`, `aegis.system.config` | Operator-only |
 
-The five operator-only tools are:
+The destructive commands are tenant-scoped, not operator-only: a call deletes only within the caller's tenant. No consumer tier and no tenant user context admits them:
 
 1. `aegis.agent.delete` — permanently remove an agent definition
 2. `aegis.workflow.delete` — permanently remove a workflow definition
 3. `aegis.task.remove` — permanently remove a task from the execution queue
-4. `aegis.system.info` — retrieve orchestrator system information (version, status, capabilities)
-5. `aegis.system.config` — read the node configuration, with secrets redacted (read-only)
+
+The two orchestrator commands are operator-only:
+
+1. `aegis.system.info` — retrieve orchestrator system information (version, status, capabilities)
+2. `aegis.system.config` — read the node configuration, with secrets redacted (read-only)
 
 ### The Operator Gate
 
@@ -357,7 +361,25 @@ The refusal publishes a `PolicyViolation` MCP event with violation type `ToolNot
 
 ### Why the `aegis-system-` Prefix?
 
-The operator context uses the `aegis-system-` prefix rather than `zaru-` to avoid SEAL middleware parameter stripping. For contexts prefixed with `zaru-`, the SEAL middleware automatically strips `force` and `version` parameters from tool calls — a safety measure for consumer-facing requests. Operator sessions need these parameters to reach the orchestrator unmodified, so they use the `aegis-system-` prefix which bypasses that stripping logic.
+The operator context uses the `aegis-system-` prefix rather than `zaru-` to avoid SEAL middleware parameter stripping. For contexts prefixed with `zaru-`, the SEAL middleware automatically strips `force` and `version` parameters from tool calls — a safety measure for consumer-facing requests. Operator sessions need these parameters to reach the orchestrator unmodified, so they use the `aegis-system-` prefix which bypasses that stripping logic. Tenant user contexts (`aegis-tenant-*`) have the parameters stripped too.
+
+---
+
+## Tenant User SecurityContext
+
+Users of an enterprise tenant authenticate through that tenant's own Keycloak realm (`tenant-{slug}`). Every such user is given the `aegis-tenant-user` SecurityContext, never the operator's. One context serves every tenant realm; its tools act only within the caller's tenant.
+
+Its tools are the `aegis-system-operator` context's, less:
+
+- `aegis.system.info` and `aegis.system.config`: operator-only;
+- `aegis.attachment.read`: system tier only;
+- `aegis.agent.delete`, `aegis.workflow.delete` and `aegis.task.remove`: admitted by the operator context alone.
+
+The orchestrator enforces the context's ownership:
+
+- a session may attest an `aegis-tenant-*` context only when its principal is from a tenant realm;
+- an agent whose manifest names an `aegis-tenant-*` context can be registered, and its execution started, only by a tenant user;
+- `force` and `version` are stripped from its tool calls, as for the `zaru-*` contexts.
 
 ---
 
