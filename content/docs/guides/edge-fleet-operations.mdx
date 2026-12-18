@@ -409,3 +409,20 @@ spec:
 - **The call is generated:** each resource becomes one call to that provider. For Cloudflare the call is `cloudflare.execute`. Its declared values are data, never code, and no model writes it.
 
 
+
+## Recipe 11: reach hosts through a hub
+
+The full page is [Hubs and Spokes](/docs/guides/hubs-and-spokes).
+
+A hub is an edge that reaches other hosts, its spokes, over SSH. The first hub takes one manual step on an enrolled edge:
+
+```bash
+sudo /usr/local/bin/aegis edge install-host --ssh-hub < /dev/null
+```
+
+After that:
+
+- **Register a spoke.** `POST /v1/edge/spokes` takes its pinned host key, its SSH user and address, and its SSH key as a `path#field` name in your tenant's `host-states/` store.
+- **Apply state to it.** A HostState's target names it like any edge.
+- **Bootstrap it.** `POST /v1/edge/spokes/{id}/bootstrap` enrolls a daemon on it; with `ssh_hub: true` that daemon is a new hub.
+- **Release a daemon.** `POST /v1/edge/daemon-releases` replaces daemons from an https URL and a sha256. Each daemon is replaced by a different hub; a daemon never replaces itself.

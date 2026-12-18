@@ -415,6 +415,55 @@ Fetch a single run with per-node detail.
 
 ---
 
+## Hubs and spokes
+
+A spoke is a host that a hub edge reaches over SSH. The guide is [Hubs and Spokes](/docs/guides/hubs-and-spokes).
+
+### `POST /v1/edge/spokes`
+
+Registers a spoke. The body has `name`, `hub`, `address`, `user`, `host_key`, `ssh_key`, and optionally `port` (default `22`), `tags`, `labels` and `daemon`. Unknown fields are refused. The answer is the spoke with its `id`.
+
+Status codes:
+
+- `400`: the registration is invalid. For example, the host key is unpinned, `ssh_key` is not `path#field`, or the hub is not one of your edges or does not declare `ssh-hub`. The body lists every problem.
+- `409`: a spoke with that name already exists in this tenant.
+
+### `GET /v1/edge/spokes`
+
+Lists your tenant's spokes.
+
+### `GET /v1/edge/spokes/:id`
+
+Reads one spoke. Answers `404` for a spoke that is not in your tenant.
+
+### `DELETE /v1/edge/spokes/:id`
+
+Removes a spoke. Answers `204 No Content`.
+
+### `POST /v1/edge/spokes/:id/bootstrap`
+
+The spoke's hub installs a daemon there and enrolls it in your tenant. Requires a bearer token.
+
+```json
+{ "release": { "url": "https://…", "sha256": "<64 hex digits>" }, "ssh_hub": false }
+```
+
+- `release.url` must be `https`, and `release.sha256` must be 64 hex digits.
+- With `ssh_hub: true`, the new daemon comes up as a hub.
+- The answer is the host's result: `node_id`, `ok`, and a `report` with `install` and `ssh_session`.
+
+### `POST /v1/edge/daemon-releases`
+
+Installs a release as the edge daemon of every host the target names. Each host is handled by a hub that is not itself, one host at a time, stopping at the first failure. Requires a bearer token.
+
+```json
+{ "target": { "Node": "<id>" }, "release": { "url": "https://…", "sha256": "<64 hex digits>" } }
+```
+
+The answer has `hosts` (each host's result, in run order) and `failed_hosts`.
+
+---
+
 ## Authentication and authorization
 
 | Operation               | Required scope            |
