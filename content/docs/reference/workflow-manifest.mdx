@@ -460,15 +460,18 @@ A run that has ended has released its repositories: a later state or child of it
 
 ### Trees of a Run
 
-A run works on a Carbon Forge code tree when its starting call names it under the reserved top-level key `trees`: a list of one entry, `{"workspace": "<Carbon Forge workspace>", "path": "<the tree's path>", "revision": <revision number>}`. Any workflow may be started with it, not only the built-in [Carbon Forge](#carbon-forge) workflow.
+A run works on a Carbon Forge code tree when its starting call names it under the reserved top-level key `trees`: a list of one entry, either `{"workspace": "<Carbon Forge workspace>", "path": "<the tree's path>", "revision": <revision number>}` to start from a trunk revision, or `{"workspace": "<Carbon Forge workspace>", "path": "<the tree's path>", "lane": "<lane label>"}` to start on an open lane of your own. Any workflow may be started with it, not only the built-in [Carbon Forge](#carbon-forge) workflow.
 
 When the run starts, the tree at that revision is materialized, before the run's first state, into a volume of the run's own named `tree`. It is read as the run's person, through the Carbon Forge connection the run's [profile](/docs/zaru/profiles) chooses, and each file is checked against the blob the tree names. An agent state sees the tree at `/workspace`; a `ContainerRun` step mounts it with a volume named `tree`. A workflow whose every state is an `Action` that needs only the tree's name has nothing materialized.
 
-The entry names a revision of the tree, not a lane: a run that works on a lane's change materializes the lane itself in its first step.
+A run started on a lane is pinned to the lane's composition. Before its execution token is minted, the start checks, through your Carbon Forge connection, that the lane is open and reads its composition hash with `lanes.export`. The token is minted for that lane, the tree is read as the trunk composed with the lane's patches, and the composition is read again: if anyone changed the lane in between, the start is refused and its token revoked. The run's record keeps the lane and its `composition_hash` beside the tree's volume and blobs. The run's writes go onto that lane, and its landing lands it; a run started from a revision writes to a lane of its own, `carbon-forge-<run id>`, instead.
 
 | Refusal | When |
 |---|---|
-| "trees must be [\{workspace, path, revision\}]: one tree, naming its Carbon Forge workspace, its path and the revision the run starts from" | Any other shape: more than one entry, an unknown field, an empty workspace or path, or a revision that is not a number. |
+| "trees must be [\{workspace, path, revision \| lane\}]: one tree, naming its Carbon Forge workspace, its path, and either the trunk revision the run starts from or the open lane it starts on, never both" | Any other shape: more than one entry, an unknown field, an empty workspace, path or lane, a revision that is not a number, or both a revision and a lane, or neither. |
+| "the lane '&lt;lane&gt;' is &lt;status&gt;, so no run can start on it; name an open lane or a trunk revision" | The lane has landed, merged or been abandoned. |
+| "the lane '&lt;lane&gt;' moved while the run's tree was read: its composition was &lt;hash&gt; and is now &lt;hash&gt;; nothing was started, start the run again" | A patch was put on or dropped from the lane while the start read it. |
+| "the lane '&lt;lane&gt;' is in conflict with the trunk (…); resolve the conflict on the lane, then start the run again" | The trunk has moved an entry one of the lane's patches touched. |
 | "this node has no Carbon Forge tree service, so a run cannot be given trees" | The node cannot materialize a tree. |
 | "trees are given to a workflow run at its start, never to an agent execution" | An agent's run names `trees`. |
 | "this run holds no tree" | A step mounts `tree` in a run whose start named none. |
