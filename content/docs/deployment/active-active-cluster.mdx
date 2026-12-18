@@ -112,3 +112,5 @@ Set `cluster.membership.member_node_id` in each relay's configuration to the id 
 ## Capacity
 
 Three members tolerate the loss of one at full service. Each member runs Temporal, OpenBao, Keycloak and SeaweedFS processes, which hold database connections, so size the PostgreSQL connection limit for every member. Temporal holds a pool per service and store and cannot go through PgBouncer. With rootless Podman, a pod's roll can leave its PgBouncer connections held by slirp4netns. Each host's orphan reaper closes them; see [Observability](/docs/deployment/observability).
+
+A member far from the database pays a network round trip for every query, so the core's pool sends a query straight down a connection it used in the last 30 seconds. A connection that sat unused longer is pinged first, and replaced if the ping fails. Unused connections close after 5 minutes, under PgBouncer's 10-minute `server_idle_timeout`, and no connection is kept longer than 30 minutes, under its one-hour `server_lifetime`.
