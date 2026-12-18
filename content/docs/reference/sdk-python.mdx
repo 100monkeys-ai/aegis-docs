@@ -108,7 +108,7 @@ async with AegisClient(
 | | `list_stimuli()` | List all stimulus events |
 | | `get_stimulus(stimulus_id)` | Get a stimulus event by ID |
 | | `ingest_stimulus(payload)` | Ingest a stimulus event |
-| | `send_webhook(source, payload)` | Send a webhook stimulus |
+| | `send_webhook(source, payload, secret)` | Deliver a signed webhook to a registered source |
 | **Volume Management** | | |
 | | `create_volume(payload)` | Create a new storage volume |
 | | `list_volumes()` | List all volumes |
@@ -659,9 +659,9 @@ Ingest a stimulus event into the stimulus-response pipeline.
 
 ---
 
-#### `send_webhook(source, payload)`
+#### `send_webhook(source, payload, secret)`
 
-Send a webhook-style stimulus from an external source.
+Deliver a webhook to a [registered webhook source](/docs/deployment/configuring-webhooks). The client serializes `payload` once, signs those exact bytes with HMAC-SHA256 keyed by `secret` (the source's secret, shown once when you register it), and sends them with `X-Aegis-Signature: sha256=<hex>`. An empty `secret` raises `ValueError` and sends nothing. No bearer token is sent: a webhook is authenticated by its signature.
 
 **Returns:** `Dict[str, Any]`.
 
