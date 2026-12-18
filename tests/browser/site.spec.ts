@@ -34,6 +34,7 @@ const docsPages = [
   'workflows/workflow-visualization',
   'concepts/agents',
   'concepts/security-model',
+  'concepts/tool-approvals',
   'concepts/provider-state',
   'guides/authentication',
   'guides/edge-key-rotation',

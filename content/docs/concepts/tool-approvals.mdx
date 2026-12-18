@@ -1,0 +1,159 @@
+---
+title: Tool Approvals
+description: Which tool calls wait for a person's answer, how to answer them from Zaru, the REST API or an MCP client, what a standing choice covers, and which calls always need a fresh decision.
+---
+
+# Tool Approvals
+
+Some tool calls change things outside the run: they send mail, push code, change a host, write a secret. Such a call waits for its person's answer before it runs. The call is stored as it arrived, with its exact arguments, and nothing about it runs until you answer. This page covers which calls wait, how you answer, and what an answer covers.
+
+A tool approval is not a workflow's [Human state](/docs/workflows/human-approvals). A Human state is a step the workflow's author put in the run. A tool approval belongs to the tool, and it applies wherever the tool is called: a conversation, a connected MCP client, the CLI, an agent's run or a workflow's step.
+
+## Which calls wait
+
+A call waits when its tool is marked. A tool can be marked in two places, and any mark gates: no profile, agent or configuration clears a mark.
+
+**Marked in the tool catalogue.** These always wait, on every deployment:
+
+| Tools | Why |
+| --- | --- |
+| `mail.send`, `mail.reply`, `mail.forward`, `mail.delete`, `mail.archive` | They send or move your mail |
+| `calendar.create`, `calendar.update`, `calendar.delete`, `calendar.respond` | They change your calendar or answer for you |
+| `aegis.provider_state.apply` | It changes objects at a provider |
+| `aegis.edge.spoke.bootstrap`, `aegis.edge.daemon.release` | They install or replace daemons on hosts |
+| `aegis.secret.write`, `aegis.secret.delete` | They change what every later run reads |
+| `aegis.git.land`, `aegis.tree.land`, `aegis.archive.push` | They land a workflow's work; only a workflow's own landing step calls them |
+
+**Marked by the deployment's configuration.** The operator of a node can mark more tools in its configuration, by exact name or by pattern:
+
+```yaml
+spec:
+  tool_capabilities:
+    - tool_pattern: "aegis.host_state.apply"
+      requires_approval: true
+    - tool_pattern: "github.merge_pull_request"
+      requires_approval: true
+    - tool_pattern: "example-crm.*"
+      requires_approval: true
+```
+
+A configuration adds marks; it never removes one from the catalogue. What myzaru.com marks is listed under [Which calls wait](/docs/zaru/mcp-tools) in the Zaru MCP reference.
+
+**Your own MCP servers.** Every tool of an MCP server you added waits the first time, including a tool the server calls read-only. See [Your own MCP servers](/docs/zaru/mcp-servers).
+
+## What a waiting call answers
+
+The call does not fail and does not run. Its caller gets:
+
+```json
+{
+  "status": "approval_pending",
+  "approval_id": "0f3a6c2e-5b1d-4e8a-9c7f-2d4b6a8e1c3f",
+  "summary": "mail.send\nto: dana@example.com\nsubject: Quarterly report",
+  "message": "This waits for your answer in Zaru Web, under Approvals."
+}
+```
+
+The `summary` is what you read before answering: the tool's name and the arguments the tool lists for review, each cut at 2,000 characters. A tool that lists none shows its whole arguments, cut at the same length.
+
+A gated call needs a person to ask. A call that has no initiating user, such as a run started by a service account with no person behind it, is refused with `approval_requires_user` and does not wait.
+
+## Answering
+
+You can answer only your own requests. Another person's request is not found, even within the same team.
+
+| Answer | The call | Later calls of the same tool |
+| --- | --- | --- |
+| **Approve** (`once`) | Runs, with the stored arguments | Still wait |
+| **Always allow** (`always`) | Runs | Run at once (`auto_allowed`) |
+| **Decline** (`deny`) | Does not run | Still wait |
+| **Always deny** (`always_deny`) | Does not run | Are refused at once (`auto_denied`) |
+
+On a yes, AEGIS runs the stored call itself. The client does not send it again, so nothing the client sends after you were asked changes the call that runs. A changed call is a new call with a card of its own.
+
+A request nobody answers expires after 72 hours, and nothing runs. Answering a request twice, or answering one that expired, is refused with `409`.
+
+### In Zaru Web
+
+The **Approvals** page lists your waiting calls. Each card reads "Waiting for your approval" and the tool's name. Open a card to see its summary and, for a call that writes files, the changes it would make. It offers **Approve**, **Always allow**, and **Decline**. When the call came from a conversation, **Open the conversation** links it.
+
+### Over REST
+
+```bash
+# What is waiting for me?
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://aegis.example.com/v1/tool-approvals?status=pending&limit=20"
+
+# Approve one call.
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"decision": "once"}' \
+  "https://aegis.example.com/v1/tool-approvals/0f3a6c2e-5b1d-4e8a-9c7f-2d4b6a8e1c3f/decision"
+
+# Read what became of it, and the call's result once it ran.
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://aegis.example.com/v1/tool-approvals/0f3a6c2e-5b1d-4e8a-9c7f-2d4b6a8e1c3f"
+```
+
+Every field and status is in the [REST API reference](/docs/reference/rest-api#tool-approvals).
+
+### From an MCP client or an agent
+
+An agent that got `approval_pending` reads the outcome with `aegis.approval.status` and the `approval_id`. It answers one of `approval_pending`, `approved_once`, `approved_always`, `denied`, `expired`, `auto_allowed`, or `auto_denied`, and, once the call ran, its result. Only the call's own person can read it. An agent cannot answer its own request: answers come from a person, in Zaru Web or over REST.
+
+### From the CLI
+
+The commands that call a gated tool (`aegis secret write`, `aegis secret delete`, an apply) print the request and wait for your answer in Zaru Web. Then they report the outcome: done, failed, declined, or expired. They exit non-zero when your answer changed nothing.
+
+## What a standing choice covers
+
+**Always allow** and **Always deny** are standing choices, and each one is yours alone. A choice matches a call by three things, and only by these:
+
+- **The tool**, by its exact name.
+- **The connection** the call acts through, for a tool that names one: a mailbox, a calendar account, a GitHub token, one of your MCP servers. Always allowing `mail.send` on your work mailbox does not allow it on your personal one.
+- **The profile** the call carried, if any. A choice made in a profile applies in that profile only, and deleting the profile revokes it. See [Profiles](/docs/zaru/profiles#standing-choices).
+
+A standing choice does not look at arguments. Always allowing `aegis.provider_state.apply` allows every apply of every provider state from that connection and profile, so give it only where that is what you mean.
+
+A new standing choice replaces any earlier one on the same tool, connection, and profile. To see or revoke your choices, open The Vault in Zaru Web, or use the REST API:
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" "https://aegis.example.com/v1/tool-approval-policies"
+curl -s -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "https://aegis.example.com/v1/tool-approval-policies/7d2e9b4a-1c6f-4a3e-8b5d-0e9f2c4a6b8d"
+```
+
+## What always needs a fresh decision
+
+Two tools take no standing allow: **`aegis.secret.write`** and **`aegis.secret.delete`**.
+
+- **Always allow** is refused for them: "aegis.secret.write is answered on every call; it takes no standing allow". The request stays pending for you to answer once or decline.
+- A standing allow stored for either tool by any other route lets no call through. Each call still waits.
+- **Always deny** works for them as for any tool.
+
+The card for a secret write shows the path, the field, and the value's length and SHA-256 fingerprint, never the value. Compare the fingerprint before you approve: see [Storing and using secrets](/docs/guides/workspace-secrets).
+
+Beyond those two, the product enforces this floor:
+
+- **A mark cannot be cleared.** A catalogue mark holds on every deployment, and nothing in a profile, an agent, or a configuration takes it away.
+- **Only the person answers.** A request is answered by its own person only. An agent, a workflow, or another member of the team cannot answer it.
+- **An unanswered call never runs.** It expires after 72 hours.
+- **An approval binds the stored call.** The call that runs is the one you were shown.
+
+## In a workflow
+
+A workflow step that calls a gated tool waits the same way, and the run waits with it. The person asked is the one who started the run. An `Action` state with `action: host_state_apply` takes its `on_success` transition once you approve and the apply succeeds. It takes `on_failure` when you decline, when the request expires, or when a host fails. A standing **Always allow** lets the step run at once:
+
+```yaml
+APPLY:
+  kind: Action
+  action: host_state_apply
+  args:
+    name: "{{input.name}}"
+  transitions:
+    - condition: on_success
+      target: VERIFY
+    - condition: on_failure
+      target: APPLY_FAILED
+```
+
+The [infrastructure workflow templates](/docs/guides/host-state-workflows) build the whole plan, apply, and verify sequence.
