@@ -63,6 +63,8 @@ A CLI that needs a token of its own (wrangler's `CLOUDFLARE_API_TOKEN`, flyctl's
 - `path` and `field` name the secret `secrets/<path>#<field>` in the **calling tenant's** vault. `path` is one or more `/`-separated segments of letters, digits, `-`, `_` and `.`, with no `.` or `..` segment; `field` is one such segment. Anything else is refused `400`.
 - `env` is the environment variable the value is set as: `A`–`Z`, `0`–`9` and `_`, not starting with a digit.
 
+The tool listings say which secret a tool runs with. `GET /v1/cli-tools` returns each tool's `credential` as registered. The orchestrator's gRPC `ListTools` names it in the tool's `tenant_secret` as `path` and `field` only; `env` stays the gateway's. A tool with no `credential` has none in either listing.
+
 For each call, the orchestrator reads the secret under the run's own tenant and **seals it to the gateway** with HPKE (RFC 9180, base mode: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305), bound to that one call: its execution, its tool and its tenant. The gateway has no access to tenants' vaults. It:
 
 1. opens the sealed value before anything runs;
