@@ -133,6 +133,70 @@ The gateway reads that JWKS from `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` and verifies a
 
 The envelope's outer `timestamp` field must also fall within a **30-second freshness window** of the gateway's clock. The `jti` is deduplicated within that same window — replays are dropped, not just rejected.
 
+### Trusting an orchestrator, step by step
+
+A gateway trusts the security tokens of one orchestrator: the one whose JWKS it reads. To connect a gateway to an orchestrator at `https://aegis.example.com`:
+
+**1. Read the orchestrator's JWKS.** It needs no credential:
+
+```bash
+curl -s https://aegis.example.com/v1/seal/jwks
+```
+
+```json
+{
+  "keys": [
+    {
+      "kty": "RSA",
+      "alg": "RS256",
+      "use": "sig",
+      "kid": "3kXr9vQ2mN8pL4tY7wZ1aB5cD6eF0gH2iJ3kL4mN5oP",
+      "n": "xQ8b…",
+      "e": "AQAB"
+    }
+  ]
+}
+```
+
+It publishes one key: the RSA key the orchestrator signs with, from its `AEGIS_SEAL_PRIVATE_KEY`. The `kid` is that key's RFC 7638 thumbprint, so the same key always has the same `kid`.
+
+**2. Find the issuer and audience the orchestrator signs.** The issuer is the orchestrator's `spec.workload_identity.api_origin`, here `https://aegis.example.com`. When that is unset, it is `aegis-orchestrator`. The audience is `spec.seal.audiences`, `aegis-agents` by default. See [`spec.seal`](/docs/deployment/configuration#specseal).
+
+**3. Point the gateway at them:**
+
+```bash
+SEAL_GATEWAY_SEAL_JWT_JWKS_URI=https://aegis.example.com/v1/seal/jwks
+SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER=https://aegis.example.com
+SEAL_GATEWAY_SEAL_JWT_AUDIENCE=aegis-agents
+```
+
+The issuer is compared character for character: `https://aegis.example.com/` with a trailing slash is a different issuer.
+
+**4. Check a token against it.** Decode the header and the claims of a security token the orchestrator issued, without verifying anything:
+
+```bash
+TOKEN='<a security token>'
+echo "$TOKEN" | cut -d. -f1 | tr '_-' '/+' | base64 -d 2>/dev/null; echo
+echo "$TOKEN" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null; echo
+```
+
+```json
+{"typ":"JWT","alg":"RS256","kid":"3kXr9vQ2mN8pL4tY7wZ1aB5cD6eF0gH2iJ3kL4mN5oP"}
+{"sub":"…","iss":"https://aegis.example.com","aud":"aegis-agents","scp":"default","tenant_id":"t-example","exp":1797000000,…}
+```
+
+The header's `kid` must be a `kid` in the JWKS, `iss` must equal `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER`, and `aud` must be `SEAL_GATEWAY_SEAL_JWT_AUDIENCE`, or a list holding it. With one audience configured, the orchestrator writes `aud` as a string; with several, as a list.
+
+**When it refuses.** The caller sees `security token invalid` and nothing more. The gateway's log says why:
+
+| Log line | Cause |
+| --- | --- |
+| `SEAL security token refused: it names no kid` | The token was not issued by an orchestrator's SEAL issuer |
+| `SEAL security token refused: its kid is not published` | The token was signed with a key this JWKS does not publish: another orchestrator's, or this one's before its key changed |
+| `SEAL security token refused: the JWKS could not be read` | `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` is wrong, or the gateway cannot reach it |
+
+**When the orchestrator's key changes.** The JWKS publishes the new key under a new `kid` as soon as the orchestrator restarts with it. A gateway holding the old JWKS fetches it again the first time it meets the new `kid`, so no gateway restart is needed. Tokens issued with the old key are refused from then on. Callers open a new SEAL session and get a token signed with the new key.
+
 ### Generating an Ed25519 keypair
 
 The session's signing keypair lives on the caller; only the public key is registered with the gateway.

@@ -24,6 +24,7 @@ const docsPages = [
   'zaru-cli/overview',
   'gateway/overview',
   'gateway/quickstart',
+  'gateway/authentication',
   'gateway/grpc-api',
   'agents/overview',
   'agents/writing-agents',
