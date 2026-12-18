@@ -34,7 +34,7 @@ The state belongs to the tenant of the caller. In Zaru, switch to the workspace 
 A provider is a registration with a name, the MCP server its tools are called on, an optional description, and its kinds. Each kind is mapped in one of two ways:
 
 - **`mode: tools`**, one tool per operation. `identity` names the fields that name one object at the provider. `read` and `create` are required. `update` and `delete` are optional. Tool names are given without the server's prefix.
-- **`mode: code`**, the server's code tool with a generator built into the platform. Each resource is turned into code that no model writes. The `cloudflare` generator generates `dns_record`, `lb_monitor`, `lb_pool` and `load_balancer`.
+- **`mode: code`**, the server's code tool with a generator built into the platform. Each resource is turned into code that no model writes. The `cloudflare` generator generates `dns_record`, `lb_monitor`, `lb_pool`, `load_balancer`, `worker_route`, `worker_domain`, `worker_settings`, `pages_project` and `pages_domain`.
 
 ```json
 {
@@ -54,7 +54,7 @@ A **platform** provider has no workspace. It is offered to every workspace, and 
 
 | Kind | Mode | Tool | Generator |
 | --- | --- | --- | --- |
-| `dns_record`, `lb_monitor`, `lb_pool`, `load_balancer` | `code` | `execute` | `cloudflare` |
+| `dns_record`, `lb_monitor`, `lb_pool`, `load_balancer`, `worker_route`, `worker_domain`, `worker_settings`, `pages_project`, `pages_domain` | `code` | `execute` | `cloudflare` |
 
 A **workspace** provider belongs to the workspace that registered it. It cannot take a platform provider's name. It cannot be removed while an active state names it. Archive those states first.
 
@@ -76,6 +76,13 @@ Each resource becomes the provider's calls: for a `code` kind, one generated cal
 | `lb_monitor` | A load-balancing monitor |
 | `lb_pool` | A pool of origins |
 | `load_balancer` | A load balancer |
+| `worker_route` | A route in a zone that sends matching requests to a Worker |
+| `worker_domain` | A custom domain that a Worker serves |
+| `worker_settings` | The settings of a Worker that is already deployed |
+| `pages_project` | A Pages project |
+| `pages_domain` | A custom domain of a Pages project |
+
+Workers and Pages objects belong to an account, so a state that declares any of them needs `spec.account_id`. AEGIS does not deploy a Worker's code or a Pages site's files: they are deployed from their own repository. A provider state declares where they are served and how they are set up. The fields of each kind are in [Managing provider state](/docs/guides/provider-state#cloudflares-kinds).
 
 A resource refers to another resource of the same state by its `id`. A pool names its monitor that way, and a load balancer names its pools that way. Ids in one state are unique.
 

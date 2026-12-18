@@ -43,7 +43,7 @@ spec:
 ```
 
 - **Provider.** `spec.provider` names the provider: `cloudflare`, or a provider your workspace registered.
-- **Kinds** for Cloudflare are `dns_record`, `lb_monitor`, `lb_pool`, and `load_balancer`.
+- **Kinds** for Cloudflare are `dns_record`, `lb_monitor`, `lb_pool`, `load_balancer`, `worker_route`, `worker_domain`, `worker_settings`, `pages_project`, and `pages_domain`. Their fields are under [Cloudflare's kinds](#cloudflares-kinds).
 - **References.** A resource refers to another resource of the same state by its `id`. Here the pool's `monitor` is `ready`, and the load balancer's pools are `pool`.
 - **Compared fields.** Only the fields you declare are compared. A property you leave out is not overwritten to empty.
 
@@ -78,6 +78,103 @@ aegis --workspace personal provider-state apply api-dns
 ```
 
 A gated apply waits for your answer in Zaru, under Approvals, then prints each resource's status and diff. The command exits non-zero if any resource failed. See [CLI Reference](/docs/reference/cli#aegis-host-state-and-aegis-provider-state).
+
+## Reading a plan
+
+A plan answers one line per resource, in the order you listed them, and the counts:
+
+```json
+{
+  "name": "docs-site",
+  "version": 3,
+  "check": true,
+  "changed": 2,
+  "failed": 0,
+  "resources": [
+    { "id": "project", "status": "ok", "diff": "in place" },
+    { "id": "domain", "status": "changed", "diff": "would create docs.example.com" },
+    { "id": "cname", "status": "changed", "diff": "would set content example-docs-old.pages.dev -> example-docs.pages.dev" },
+    { "id": "old", "status": "ok", "diff": "absent" }
+  ]
+}
+```
+
+| `diff` | Meaning |
+| --- | --- |
+| `in place` | The object matches every field you declared |
+| `would create <name>` | No such object yet. A DNS record shows its content. |
+| `would set <fields>` | It exists, and these declared fields differ. A DNS record shows each change as `content old -> new`. |
+| `would delete <name>` | It exists, and the resource says `state: absent`. A DNS record shows its content. |
+| `absent` | It does not exist, and the resource says `state: absent` |
+
+An apply answers the same shape with `check: false`, and the past tense: `created`, `set`, `deleted`. A plan reports every resource. An apply stops at the first one that fails. A resource that refers to another one that is not created yet fails in an apply with "no … yet: apply the objects it refers to first". List the referenced resource earlier in the state.
+
+## Cloudflare's kinds
+
+Every kind takes `id`, `kind`, and optional `state: absent`. Every other field you write is compared with the object at Cloudflare, and only those fields.
+
+| Kind | Required | Belongs to | Notes |
+| --- | --- | --- | --- |
+| `dns_record` | `zone`, `name`, `type`; `content` unless absent | the zone | `name` is the full name, inside `zone`. Optional `proxied`, `ttl`. |
+| `lb_monitor` | `description`; `type` unless absent | the account | `description` names it. `type` is `https`, `http`, `tcp`, and so on. |
+| `lb_pool` | `name`; `origins` unless absent | the account | `monitor` names an `lb_monitor` of this state by its `id`. |
+| `load_balancer` | `zone`, `name`; `default_pools` and `fallback_pool` unless absent | the zone | Pools are named by their `id` in this state. |
+| `worker_route` | `zone`, `pattern`; `script` unless absent | the zone | `pattern` is in the zone, as `api.example.com/*`. |
+| `worker_domain` | `zone`, `hostname`; `service` unless absent | the account | `service` is the Worker's name. `environment` defaults to `production`. |
+| `worker_settings` | `script` | the account | Cannot be absent: the Worker is deployed from its own repository. |
+| `pages_project` | `name`; `production_branch` unless absent | the account | `name` is lowercase letters, digits and `-`. |
+| `pages_domain` | `project`, `name` | the account | `name` is the custom domain. A domain is created or deleted; it has nothing to update. |
+
+A state with any account object needs `spec.account_id`.
+
+## Worked examples
+
+Every name, account and address here is an example. Validate a state before you register it: `aegis.provider_state.validate`, or `POST /v1/provider-states/validate`, stores nothing and lists every problem.
+
+### A Pages site on its own domain
+
+The site's files are deployed from its repository, for example by a workflow step that runs `wrangler pages deploy`. The state declares the project, its custom domain, and the DNS record that points the domain at it:
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: ProviderState
+metadata:
+  name: docs-site
+spec:
+  provider: cloudflare
+  account_id: 0123456789abcdef0123456789abcdef
+  resources:
+    - { id: project, kind: pages_project, name: example-docs, production_branch: main }
+    - { id: domain, kind: pages_domain, project: example-docs, name: docs.example.com }
+    - { id: cname, kind: dns_record, zone: example.com, type: CNAME, name: docs.example.com, content: example-docs.pages.dev, proxied: true }
+```
+
+Plan it, read the three lines, then apply. Applying it a second time answers `in place` three times.
+
+### A Worker on a hostname and a route
+
+The Worker `example-api` is deployed from its own repository. The state puts it on `api.example.com`, sends `example.com/api/*` to it as well, and turns on its logs:
+
+```yaml
+spec:
+  provider: cloudflare
+  account_id: 0123456789abcdef0123456789abcdef
+  resources:
+    - { id: host, kind: worker_domain, zone: example.com, hostname: api.example.com, service: example-api }
+    - { id: path, kind: worker_route, zone: example.com, pattern: "example.com/api/*", script: example-api }
+    - { id: settings, kind: worker_settings, script: example-api, observability: { enabled: true } }
+```
+
+### Change a record, and remove one
+
+Edit the state and register it again: the new version becomes active. Change a field to move a record, and add `state: absent` to remove one:
+
+```yaml
+    - { id: api, kind: dns_record, zone: example.com, type: CNAME, name: api.example.com, content: api-v2.example.net, proxied: true }
+    - { id: legacy, kind: dns_record, zone: example.com, type: A, name: legacy.example.com, state: absent }
+```
+
+The plan says `would set content api.example.net -> api-v2.example.net` for `api`, and `would delete 192.0.2.44` for `legacy`. Once applied, keep the `absent` line until you no longer care whether the record comes back. Removing the line from the state does not delete anything: a provider state changes only what it declares.
 
 ## What can start it
 
