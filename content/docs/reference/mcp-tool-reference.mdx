@@ -2416,7 +2416,7 @@ Create a directory in a user volume, including any missing parent directories.
 Manage SeaweedFS-backed git repository bindings. A _binding_ pairs a remote repository with a
 persistent volume mounted at `/workspace/{label}`. The clone is performed asynchronously —
 `aegis.git.clone` returns immediately with the binding in a `Pending`/`Cloning` state; use
-`aegis.git.status` to poll until ready. `aegis.git.commit`, `aegis.git.push`, and `aegis.git.diff`
+`aegis.git.status` to poll until ready. Every git step ends within 30 minutes; one that runs longer is stopped and the binding is `Failed` with `timed out`. A clone or refresh cut short by the orchestrator restarting is retried once, 35 to 40 minutes after it started; cut short again, the binding is `Failed` with the reason, and `aegis.git.refresh` tries again. A clone started by a run naming a repository by its URL finishes even when the caller stops waiting. `aegis.git.commit`, `aegis.git.push`, and `aegis.git.diff`
 enable canvas-style write-back against the bound volume.
 
 **Inside a run.** `aegis.git.status`, `aegis.git.diff`, `aegis.git.commit` and `aegis.git.push` name one of the run's repositories by its label in `repository`, and never read a `binding_id`. A call that names no repository (absent or empty) takes the run's repository when the run holds exactly one, as if its label had been named; in a run holding two or more it is refused with "name one of this run's repositories by its label: &lt;labels&gt;", the run's labels in its order, and a label the run did not mount is refused with "repository '&lt;label&gt;' is not one of this run's repositories".
