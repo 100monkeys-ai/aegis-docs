@@ -13,7 +13,7 @@ This is not an entry in the node's `spec.mcp_servers` list. That list starts a p
 
 A server has one of three scopes.
 
-**Personal.** The connection belongs to the account that created it. Another account does not list it, does not receive its tools, and does not call it. Two accounts may use the same name. A call uses only the connection the acting account holds.
+**Personal.** The connection belongs to the account that created it. Another account does not list it, does not receive its tools, and does not call it. Two accounts may use the same name, and their tools stay apart because each carries its own scope id (see below). A call uses only the connection the acting account holds.
 
 **Team.** An administrator of that team stores one connection for the team. A member whose [profile](/docs/zaru/profiles) names it can use it. Someone who does not administer that team cannot create it. Another tenant cannot list it or call it.
 
@@ -27,7 +27,19 @@ Deleting the connection removes the server for that owner.
 
 The address must be `https` on port 443, with a host, and with no user or password in it. The platform refuses an address that is not public. A refusal's sentence is shown under the form, and the credential field is cleared. The name, the label, and the address stay so you can correct them.
 
-The name is 1 to 40 lowercase letters, digits, and hyphens. Its tools are called `<name>.<tool>`. A name already used by a tool family on the platform, including the operator's own remote servers, is refused.
+The name is 1 to 40 lowercase letters, digits, and hyphens. A name already used by a tool family on the platform, including the operator's own remote servers, is refused.
+
+### Tool names carry the scope id
+
+A server's tools are called `<name>-<scope id>.<tool>`, for example `stripe-3f2a91c0.create_charge`. The scope id is the first 8 hexadecimal characters of the id of the scope that owns the server. For a personal server, that is your user id. For a team server, it is the team's tenant id. For a tenant server, it is the tenant id. The suffix is always added. It keeps one name in two scopes apart: your personal `stripe` and your team's `stripe` are two families of tools.
+
+A scope may hold several servers, as long as each has its own name. For example, `stripe-live` and `stripe-test` in one scope are `stripe-live-3f2a91c0` and `stripe-test-3f2a91c0`. If you try to add a second server with a name the scope already uses, it is refused, and the refusal names the existing server. A rename onto a name the scope already uses is refused the same way. In the rare case where two scopes' ids begin with the same 8 characters, the second scope's server is refused when it is created, and the refusal gives that reason.
+
+You see each server by its label. The model sees the label and the full name, `[<label>, server <name>-<scope id>]`, at the start of each tool's description, so it can tell two servers apart. The server's page in the Vault shows the name you gave and the full name its tools are called by.
+
+### The label
+
+You can edit the label at any time on the server's page. Editing the label does not list the server again and does not change its tools' names. Changing the name or the scope gives the tools a new full name. The server is listed again before the change is kept, and your standing choices on its tools follow the new name.
 
 Before the connection is stored, the platform lists the server's tools with the credential you gave. A server that cannot be listed, or that lists no tools, is not stored.
 
@@ -62,4 +74,8 @@ A profile that does not name the server does not receive its tools. A call with 
 
 Every tool of a server you added waits for your answer the first time, including a tool the server describes as read-only. You can allow it once, always allow it on that connection, decline it, or always deny it. Always allow and always deny belong to you and to that connection. Another account's choice does not apply to you, including when the secret is the team's or the tenant's. You can revoke a standing choice later in the Vault.
 
-The approval card names the tool and the connection. The record of the call names `<server>.<tool>`. It does not record the URL or the headers.
+The approval card names the tool and the connection. The record of the call names `<name>-<scope id>.<tool>`. It does not record the URL or the headers.
+
+## Servers added before the scope id
+
+The scope id was added on 2026-12-05. At its first start after that change, the platform rewrites every stored name of a server's tools to the new form, once. This covers the connection itself, profiles' tool lists, standing choices, schedules' chosen servers and open approval requests. Each table's count of names rewritten and names left as they were is written to the log. A server keeps its own new name, so servers that differed by name or by scope stay distinct. A conversation's chosen servers are read again by connection the next time you send a message in it. There is no fallback to the old names. A name the platform could not map to one connection is left as it was, so its tool asks for approval again or is reported as unlisted.
