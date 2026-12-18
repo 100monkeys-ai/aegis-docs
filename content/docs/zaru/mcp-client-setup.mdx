@@ -10,7 +10,23 @@ Zaru can be activated in any MCP-compatible tool. Connect the Zaru MCP server an
 ## Prerequisites
 
 - A Zaru account at [ask.myzaru.com](https://ask.myzaru.com)
-- An API key (generate one at **Settings → API Keys** in the Zaru client, or via [The Vault](/docs/zaru/vault))
+- A client that can sign in to an MCP server (most current clients can), or an API key (generate one at **Settings → API Keys** in the Zaru client, or via [The Vault](/docs/zaru/vault))
+
+---
+
+## Connect by Signing In
+
+A client that supports MCP sign-in needs only the server URL. Add `https://mcp.myzaru.com/mcp/v1` with no `Authorization` header; on its first request the client finds Zaru's sign-in, registers itself, and opens a Zaru sign-in page in your browser. Sign in, allow the client, and it is connected. For example, in Claude Code:
+
+```bash
+claude mcp add zaru --transport http https://mcp.myzaru.com/mcp/v1
+```
+
+then run `/mcp` and choose **Authenticate**. Other clients start the sign-in from their own MCP settings.
+
+A newly connected client acts in your **Personal** workspace with **no profile**: it reaches the Zaru and AEGIS tools, and none of your connections until you choose a profile for it. Choose its workspace and profile, or revoke it, on **Settings → Connected clients**; see [Connected Clients](/docs/zaru/connected-clients). A client stays signed in while it is used at least once every 30 days.
+
+A client that cannot sign in connects with an API key instead, as the rest of this page describes.
 
 ---
 
@@ -24,9 +40,9 @@ All clients connect to this single endpoint using the **StreamableHTTP** transpo
 
 ---
 
-## Authentication
+## Authentication with an API Key
 
-All requests require an API key passed as a Bearer token:
+A client that does not sign in passes an API key as a Bearer token:
 
 ```text
 Authorization: Bearer <your-api-key>
@@ -212,6 +228,7 @@ During a session, say "switch to workflow mode" and the assistant will call `zar
 | Symptom | Fix |
 |---|---|
 | **"Tool not found"** | Ensure the MCP server is connected and your API key is valid. |
-| **"Unauthorized"** | Check your API key — generate a new one from **Settings → API Keys** in the Zaru client. |
+| **"Unauthorized"** | Check your API key — generate a new one from **Settings → API Keys** in the Zaru client. A client that signed in and was revoked, or unused for 30 days, asks you to sign in again. |
+| **A signed-in client is refused with "no longer a member"** | Its workspace is a team you have left. Choose another workspace for it on **Settings → Connected clients**. |
 | **"Connection refused"** | Verify the URL is exactly `https://mcp.myzaru.com/mcp/v1`. |
 | **A tool result marked as an error, holding `{"error":{"code","message"},"request_id"}`** | AEGIS refused the call. The `code` and `message` say why; see [When AEGIS Refuses a Tool Call](/docs/zaru/mcp-tools#when-aegis-refuses-a-tool-call). Quote the `request_id` when you report it. |
