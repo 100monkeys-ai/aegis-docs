@@ -32,7 +32,7 @@ A profile can only narrow what your plan allows. Each entry of `tools` must matc
 
 ## What a Profile Governs
 
-A profile governs the tools of its connections' families: `mail.*` for a mailbox, `calendar.*` for a calendar account, and the provider's own family for any other connection (for example `carbon-forge.*` or `github.*`). For those tools:
+A profile governs the tools of its connections' families: `mail.*` for a mailbox, `calendar.*` for a calendar account, and the provider's own family for any other connection (for example `carbon-forge.*` or `github.*`). Every profile also governs AEGIS's own tools (`aegis.task.execute`, `aegis.secret.write` and so on), whatever its connections: it allows one only by its exact name, or as Platform plumbing (`@aegis:plumbing`), so a profile listing no AEGIS tool allows none of them. A profile whose `tools` is empty allows no tool it governs. For those tools:
 
 - **Listing.** A run or conversation on the profile is offered only the tools the profile allows.
 - **Calling.** Every call of a governed tool is checked against the profile as it stands at that moment, after the security context's own check and before the approval gate. A tool the profile does not allow is refused `TOOL_NOT_IN_PROFILE`: "This tool is not in the profile chosen for this conversation." in a conversation, "This tool is not in the profile chosen for this run." in a run; the refusal names the profile's page, and Zaru Web shows a card with a link to it.
@@ -84,6 +84,8 @@ x-zaru-contexts: {"@profile":"0000daeb-ae45-4d06-9712-9d498a653b24"}
 
 Zaru Web prints no profile's id as text. The id is the last part of the address of the profile's own page: open **Vault → Profiles**, choose the profile by its name, and copy the id from `ask.myzaru.com/vault/profiles/<profile id>`. Where Zaru Web shows a connection's binding id, for the form that names connections, is not documented.
 
+A request made with an API key is governed by the key's profile too. Every call it makes, AEGIS's own tools included, is checked against that profile even when the call names no profile, and a call's `_meta.profile` can only narrow it: the call is allowed a tool only when both profiles allow it. See [A Key's Profile](/docs/zaru/api-keys#a-keys-profile).
+
 Without `@profile`, the same header names connections instead: for each tool server, a binding id, a list of binding ids, or `null` for none. `@profile` beside any other key, a list under it, or any other key beginning with `@` is answered `400` with "Choose one profile, or choose connections without a profile; not both."; any other shape with "x-zaru-contexts must be a JSON object naming one profile as @profile, or, for each server, a binding id, a list of binding ids, or null".
 
 With a profile chosen, every call the server forwards carries it, the tools offered are the profile's, and a tool that starts a run starts it on the profile. `zaru.init` and `zaru.mode` teach the model the profile's name, its Carbon Forge workspace and its instructions.
@@ -125,7 +127,9 @@ A profile answers as:
 }
 ```
 
-The list answers `{count, profiles}`. `POST /v1/profiles/available-tools` with `{"bindings": [<ids>]}` answers `{count, tools}`, each tool with its `name`, `description`, `family` and `gated` (whether a call waits for approval); a remote tool server's family answers one `<family>.*` entry. One of your own servers answers each tool it lists and then its `<family>.*` entry; a server that could not be listed answers only `<family>.*`, with `unlisted` giving the reason. `DELETE` answers `204`.
+The list answers `{count, profiles}`. `GET /v1/profiles` and `GET /v1/profiles/{id}` also answer `"empty_means": "none"`: an empty `tools` allows nothing, never everything. `POST /v1/profiles/available-tools` with `{"bindings": [<ids>]}` answers `{count, tools, empty_means}`, each tool with its `name`, `description`, `family` and `gated` (whether a call waits for approval); a remote tool server's family answers one `<family>.*` entry. One of your own servers answers each tool it lists and then its `<family>.*` entry; a server that could not be listed answers only `<family>.*`, with `unlisted` giving the reason. The AEGIS tools follow, family `aegis`: each one your plan admits, and each one only your agents' runs may use, marked `runs_only: true`; each carries `preset`, the key of the preset holding it (`platform`, `authoring`, `run`, `infrastructure` or `secrets`), or `null`. When every read-only platform tool is admitted, a last entry `@aegis:plumbing` carries `live: true` and its `members`, the tools it allows now. `DELETE` answers `204`.
+
+`POST` and `PATCH` that leave `tools` empty must carry `"confirm_none": true`, or are refused: "A profile with no tools allows nothing. Choose its tools, or send 'confirm_none': true to keep it allowing nothing." A `PATCH` may carry `source`, `{"conversation_id", "refusal_tool"}`, saying which conversation and which refused tool the change answers; it is recorded and never changes the profile. Each change of a profile's tools, a new profile with tools included, is written to the deployment's admin audit log as `profile.tools.changed`, naming `profile:<id>`, the person, the list before and after, and the `source` when one was sent.
 
 <Callout type="info">
   "Profile" here is this object. The deployment's named policies are security

@@ -255,7 +255,7 @@ A request body that is not a JSON SEAL envelope at all (not JSON, or missing `se
 | `RATE_LIMIT_EXCEEDED`      | `429` | Your rate limit is reached. The message names the limit and the seconds to wait. The answer carries `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` (a Unix time in seconds). | Wait `Retry-After` seconds, then call again. |
 | `JUDGE_REJECTED`           | `403` | The semantic judge configured for the agent rejected the call. The message gives its score, the minimum and its reasoning. | Change the call. The same call is likely to be rejected again. |
 | `CREDENTIAL_BINDING_REQUIRED` | `403` | The tool needs your own credential and the call carries none. A run's call, a schedule's included, for a family that neither its profile nor its connections chosen one by one name is answered "This run has no profile that names your &lt;mailbox \| calendar \| GitHub \| Carbon Forge \| &lt;server&gt;&gt;. Choose a profile that names it, then start the run again." with `error.needs` naming the Profiles page; a grant to the agent or workflow does not widen what a run reaches. A call on an API key whose profile, and whose request, name no connection of the family is answered "This key reaches none of your connections. Choose a profile for it on the API keys page in Zaru Web, or name one in the request." with the same `needs`. A call with no person recorded for the run is refused too. A call acting as you with no run, for a mailbox, a calendar or a remote server you have not connected, is answered "You have not connected &lt;a mailbox \| a calendar \| GitHub \| Carbon Forge \| &lt;server&gt;&gt; to Zaru. Connect it on the Connections page in Zaru Web (ask.myzaru.com/vault/connections), then try again." with `error.needs`. | Connect the account, or choose a profile that names it for the run, schedule or key. |
-| `TOOL_NOT_IN_PROFILE` | `403` | The profile chosen does not admit the tool: "This tool is not in the profile chosen for this conversation." for a conversation's call, "This tool is not in the profile chosen for this run." for a run's. The answer carries `error.needs` naming the profile's page. | Choose another profile, or change the profile. |
+| `TOOL_NOT_IN_PROFILE` | `403` | The profile chosen does not admit the tool: "This tool is not in the profile chosen for this conversation." for a conversation's call, "This tool is not in the profile chosen for this run." for a run's. The answer carries `error.needs` naming the profile's page, and, for an AEGIS tool, the grant that would allow it ([below](#a-refused-aegis-tool)). | Choose another profile, or change the profile. |
 | `CONTEXT_NOT_ALLOWED`      | `403` | An attestation asked for a security context your identity may not attest. The message names no context. | Attest for a context your identity is entitled to. |
 
 A policy refusal is deterministic: the same call in the same session gets the same answer.
@@ -282,6 +282,35 @@ A policy refusal is deterministic: the same call in the same session gets the sa
 | `UPSTREAM_UNAVAILABLE` | `503` | "A service this tool depends on did not answer. Try again in a moment." The answer of `POST /v1/seal/invoke` carries `Retry-After: 5`. | Call again after `Retry-After` seconds. |
 | `SERVICE_UNAVAILABLE`  | `503` | "This tool is not available right now." The tool, or a service it needs, is not configured on this node. | Ask the operator of the deployment; calling again does not help until it is configured. |
 | `CREDENTIAL_CHANNEL_NOT_CONFIDENTIAL` | `503` | "This tool is not available right now." A call that would carry a credential found no confidential channel to the SEAL gateway. | Ask the operator of the deployment. |
+
+### A Refused AEGIS Tool
+
+Every [profile](/docs/zaru/profiles#what-a-profile-governs) governs AEGIS's own tools. When a profile refuses one, `TOOL_NOT_IN_PROFILE`'s `error.needs` carries, beside `family` (`profile`) and `page` (the profile's page), what would grant it:
+
+```json
+"needs": {
+  "family": "profile",
+  "page": "/vault/profiles/0000daeb-ae45-4d06-9712-9d498a653b24",
+  "kind": "aegis_access",
+  "tool": "aegis.task.execute",
+  "profile": { "id": "0000daeb-ae45-4d06-9712-9d498a653b24", "name": "Fundraising" },
+  "preset": "run",
+  "one_click": true,
+  "suggested_presets": ["run"]
+}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `kind` | Always `aegis_access`. |
+| `tool` | The tool refused. |
+| `profile` | The profile that refused it: `id`, and `name` (`null` when it cannot be read). |
+| `preset` | The key of the preset holding the tool (`platform`, `authoring`, `run`, `infrastructure` or `secrets`), or `null` for a tool no preset holds. |
+| `one_click` | Whether granting `preset` grants the tool in one step. `false` when `preset` is `null`, and for a tool granted only by name. |
+| `first_time` | Present, and `true`, only when the profile holds no AEGIS tool at all. |
+| `suggested_presets` | The presets the grant offers, in order: `platform` and `run` when `first_time`, then the tool's own preset when `one_click`. |
+
+A tool granted only by name is never offered in one click, though the preset holding it, if any, is still named in `preset`: the `secrets` preset's tools (`aegis.secret.list`, `aegis.secret.write`), `aegis.secret.reveal`, every tool whose name ends in `.delete` or `.remove`, every `aegis.system.*` tool and every tool the catalogue marks operator-only, `aegis.schedule.run_now`, `aegis.git.land` and `aegis.git.push`. Today `aegis.edge.fleet.invoke` and `aegis.edge.fleet.cancel` are granted only by name too. Each can still be added to a profile by name. A profile's tools are changed only by its owner, in Zaru Web or with `PATCH /v1/profiles/{id}`; no tool changes a profile.
 
 ---
 
