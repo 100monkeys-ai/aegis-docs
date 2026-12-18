@@ -1322,65 +1322,61 @@ On failure: `{ "removed": false, "error": "execution is not in a terminal state"
 
 ### `aegis.workflow.promote`
 
-Promote a workflow from user scope to tenant scope.
+Promotes one of your workflows to `global` scope, where every tenant can run it. Only an operator may: whether the caller is one comes from the identity it is authenticated as, never from anything the call names, and every change is recorded in the admin audit log.
 
-**Access:** System
+**Access:** Operator
 
 **`skip_judge`:** `false`
 
-| Property       | Type     | Required | Default      | Description                               |
-| -------------- | -------- | -------- | ------------ | ----------------------------------------- |
-| `name`         | `string` | Yes      | —            | Workflow name or ID to promote.           |
-| `target_scope` | `string` | No       | `global`     | Target scope. One of: `tenant`, `global`. |
-| `tenant_id`    | `string` | No       | local tenant | Optional tenant identifier.               |
-
-<Callout type="info">
-  Promotion elevates a workflow's visibility scope, making it available to a
-  wider set of users. Promoting to `global` makes the workflow visible to all
-  tenants on the platform.
-</Callout>
+| Property       | Type     | Required | Default      | Description                       |
+| -------------- | -------- | -------- | ------------ | --------------------------------- |
+| `name`         | `string` | Yes      | —            | Workflow name or ID.                |
+| `target_scope` | `string` | No       | `global`     | One of: `tenant`, `global`.       |
+| `tenant_id`    | `string` | No       | local tenant | Optional tenant identifier.       |
 
 **Output:**
 
 ```json
 {
-  "workflow_id": "w1b2c3d4-...",
-  "name": "my-workflow",
+  "tool": "aegis.workflow.promote",
   "promoted": true,
-  "target_scope": "global"
+  "workflow_id": "a1b2c3d4-...",
+  "name": "my-workflow",
+  "previous_scope": "tenant",
+  "new_scope": "global"
 }
 ```
+
+A refusal answers `"promoted": false` with an `error` sentence.
 
 ### `aegis.workflow.demote`
 
-Demote a workflow from tenant scope to user scope.
+Demotes a `global` workflow to `tenant` scope. Only an operator may: whether the caller is one comes from the identity it is authenticated as, never from anything the call names, and every change is recorded in the admin audit log.
 
-**Access:** System
+**Access:** Operator
 
 **`skip_judge`:** `false`
 
-| Property       | Type     | Required | Default      | Description                                |
-| -------------- | -------- | -------- | ------------ | ------------------------------------------ |
-| `name`         | `string` | Yes      | —            | Workflow name or ID to demote.             |
-| `target_scope` | `string` | No       | `tenant`     | Target scope. One of: `tenant`, `user`.    |
-| `user_id`      | `string` | No       | —            | Owner user ID when demoting to user scope. |
-| `tenant_id`    | `string` | No       | local tenant | Optional tenant identifier.                |
-
-<Callout type="info">
-  Demotion narrows a workflow's visibility scope, restricting access to a
-  smaller audience.
-</Callout>
+| Property       | Type     | Required | Default      | Description                       |
+| -------------- | -------- | -------- | ------------ | --------------------------------- |
+| `name`         | `string` | Yes      | —            | Workflow name or ID.                |
+| `target_scope` | `string` | No       | `tenant`     | One of: `tenant`, `global`.       |
+| `tenant_id`    | `string` | No       | local tenant | Optional tenant identifier.       |
 
 **Output:**
 
 ```json
 {
-  "workflow_id": "w1b2c3d4-...",
-  "name": "my-workflow",
+  "tool": "aegis.workflow.demote",
   "demoted": true,
-  "target_scope": "tenant"
+  "workflow_id": "a1b2c3d4-...",
+  "name": "my-workflow",
+  "previous_scope": "global",
+  "new_scope": "tenant"
 }
 ```
+
+A refusal answers `"demoted": false` with an `error` sentence.
 
 ### `aegis.workflow.executions.list`
 

@@ -550,46 +550,53 @@ aegis workflow status <execution_id>
 
 ### `aegis.workflow.promote`
 
-Promotes a workflow to a broader visibility scope. A workflow at `user` scope can be promoted to `tenant`; a `tenant`-scoped workflow can be promoted to `global`. Requires operator or tenant-admin capabilities.
+Promotes one of your workflows to `global` scope, where every tenant can run it. Only an operator may: whether the caller is one comes from the identity it is authenticated as, never from anything the call names, and every change is recorded in the admin audit log.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `name` | `string` | ✅ | — | Workflow name or ID to promote. |
-| `target_scope` | `string` | ❌ | `"global"` | Target visibility scope: `"tenant"` or `"global"`. |
+| `name` | `string` | ✅ | — | Workflow name or ID. |
+| `target_scope` | `string` | ❌ | `"global"` | `"tenant"` or `"global"`. |
 | `tenant_id` | `string` | ❌ | local tenant | Optional tenant override. |
 
 **Returns:**
 
 ```json
 {
-  "workflow_id": "a1b2c3d4-5678-9abc-def0-123456789abc",
-  "name": "nodejs-k8s-deploy",
+  "tool": "aegis.workflow.promote",
   "promoted": true,
-  "target_scope": "global"
+  "workflow_id": "a1b2c3d4-5678-9abc-def0-123456789abc",
+  "name": "example-workflow",
+  "previous_scope": "tenant",
+  "new_scope": "global"
 }
 ```
+
+A refusal answers `"promoted": false` with an `error` sentence.
 
 ### `aegis.workflow.demote`
 
-Demotes a workflow to a narrower visibility scope. A `global` workflow can be demoted to `tenant`; a `tenant` workflow can be demoted to `user`. Requires operator or tenant-admin capabilities.
+Demotes a `global` workflow to `tenant` scope. Only an operator may: whether the caller is one comes from the identity it is authenticated as, never from anything the call names, and every change is recorded in the admin audit log.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `name` | `string` | ✅ | — | Workflow name or ID to demote. |
-| `target_scope` | `string` | ❌ | `"tenant"` | Target visibility scope: `"tenant"` or `"user"`. |
-| `user_id` | `string` | ❌ | — | Owner user ID when demoting to `user` scope. |
+| `name` | `string` | ✅ | — | Workflow name or ID. |
+| `target_scope` | `string` | ❌ | `"tenant"` | `"tenant"` or `"global"`. |
 | `tenant_id` | `string` | ❌ | local tenant | Optional tenant override. |
 
 **Returns:**
 
 ```json
 {
-  "workflow_id": "a1b2c3d4-5678-9abc-def0-123456789abc",
-  "name": "nodejs-k8s-deploy",
+  "tool": "aegis.workflow.demote",
   "demoted": true,
-  "target_scope": "tenant"
+  "workflow_id": "a1b2c3d4-5678-9abc-def0-123456789abc",
+  "name": "example-workflow",
+  "previous_scope": "global",
+  "new_scope": "tenant"
 }
 ```
+
+A refusal answers `"demoted": false` with an `error` sentence.
 
 ---
 
