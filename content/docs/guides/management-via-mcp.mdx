@@ -103,7 +103,8 @@ Updating a workflow requires care to ensure the new definition is sound. The `ae
 
 1. **Export Current**: Call `aegis.workflow.export` to get the current source.
 2. **Modify**: Apply changes to the YAML (increment version).
-3. **Validate & Register**: Call `aegis.workflow.create` with a `task_context` explaining the change.
+3. **Validate & Register**: Call `aegis.workflow.create` with a `task_context` explaining the change. It answers at once with the `execution_id` of the run that judges the manifest.
+4. **Wait for the outcome**: Call `aegis.workflow.wait` with that `execution_id` and `timeout_seconds: 45`, again while it answers `timed_out: true`. The run's blackboard says `outcome: "created"` with the workflow's name and version, or `outcome: "not_created"` with the `reason`.
 
 If you intentionally want to overwrite an existing same-name/same-version workflow, pass `force: true` to `aegis.workflow.create` instead of introducing a separate deployment path.
 
@@ -117,7 +118,7 @@ If you intentionally want to overwrite an existing same-name/same-version workfl
 }
 ```
 
-If the semantic judge score is below the threshold, the tool returns the judge's feedback, allowing the authoring agent to refine the manifest and try again.
+If the semantic judge score is below the threshold, the run ends `not_created` with the score and the thresholds in its `reason`, allowing the authoring agent to refine the manifest and try again.
 
 To execute a workflow pinned to a specific version:
 

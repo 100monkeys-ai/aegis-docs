@@ -185,7 +185,9 @@ Alias for `aegis.task.wait`. Blocks server-side until an agent execution reaches
 
 ### `aegis.workflow.create`
 
-Performs strict deterministic and semantic validation on a workflow before registering it. This is the preferred way to deploy complex workflows.
+Checks a workflow manifest, starts a run that judges it, and registers it in your workspace when its judges pass it. This is the preferred way to deploy complex workflows.
+
+The call answers at once. It checks that the manifest parses, has no cycle, routes its thresholded states by score, and that each judge exists among the agents your workspace sees; a manifest that fails a check is refused in the answer. Otherwise it starts the built-in workflow `builtin-workflow-create` and answers with its `execution_id`, before any judge has judged. The workflow is not registered yet: call `aegis.workflow.wait` with that `execution_id` and `timeout_seconds: 45`, and call it again while it answers `timed_out: true`. Judging can take minutes, so a single wait may end before the run does.
 
 This is the MCP equivalent of `aegis workflow deploy`; set `force: true` when you intentionally want to overwrite an existing workflow with the same name and version.
 
@@ -198,9 +200,22 @@ This is the MCP equivalent of `aegis workflow deploy`; set `force: true` when yo
 | `min_score` | `number` | ❌ | `0.8` | Minimum required semantic score (0.0–1.0). |
 | `min_confidence` | `number` | ❌ | `0.7` | Minimum required consensus confidence (0.0–1.0). |
 
-**Returns:** Detailed validation results from each judge and the final registration status, including `workflow_id` and `deployed: true`.
+**Returns:** `status: "started"`, the run's `execution_id`, `deployed: false`, and `next`, which says to call `aegis.workflow.wait` with that `execution_id`:
 
-When too few judges give a verdict, `semantic_validation.error` says how many did and then names each judge's own failure. A judge that could not start is named with the start's own error, for example `judge code-quality-judge could not start: …`.
+```json
+{
+  "tool": "aegis.workflow.create",
+  "status": "started",
+  "execution_id": "6f1c2d3e-...",
+  "deterministic_validation": { "passed": true },
+  "deployed": false,
+  "next": "The workflow is not registered yet: its judges are judging it. Call aegis.workflow.wait with execution_id 6f1c2d3e-... and timeout_seconds 45, ..."
+}
+```
+
+When the run ends, the blackboard `aegis.workflow.wait` answers holds its `outcome`. `created` comes with the workflow's `workflow_id`, `name` and `version`. `not_created` comes with the `reason`: the check or judge that refused it, the judges' score below `min_score` or `min_confidence`, or a version already registered.
+
+When too few judges give a verdict, the reason says how many did and then names each judge's own failure. A judge that could not start is named with the start's own error, for example `judge code-quality-judge could not start: …`.
 
 ### `aegis.workflow.update`
 

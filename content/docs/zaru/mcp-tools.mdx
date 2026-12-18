@@ -707,7 +707,7 @@ Returns `{ "execution_id": "...", "status": "started" }`. Follow with `aegis.wor
 
 The workflow mode also offers two tools a person uses through the companion:
 
-- **`aegis.workflow.create`** deploys a workflow manifest the person gives, `manifest_yaml`, registered in the person's tenant; the answer's `deployed` is `true` when it was deployed.
+- **`aegis.workflow.create`** deploys a workflow manifest the person gives, `manifest_yaml`, registered in the person's tenant. It answers at once with `status: "started"` and the `execution_id` of the run that judges the manifest and registers it; the companion then calls `aegis.workflow.wait` with that `execution_id`, and the workflow is deployed when the run's blackboard says `outcome: "created"`.
 - **`aegis.workflow.update`** replaces a deployed workflow of the same name with a manifest the person gives, `manifest_yaml` and, optionally, `force` to overwrite the same version; the answer's `updated` is `true` when it was replaced.
 
 Each refusal is answered in the tool's own words, and the companion never says a workflow was deployed or updated without the tool's answer.
@@ -831,7 +831,7 @@ These tools manage the registry directly. They take a manifest YAML and register
 }
 ```
 
-**`aegis.workflow.create`** / **`aegis.workflow.update`** — Register or update a workflow manifest.
+**`aegis.workflow.create`** / **`aegis.workflow.update`** — Register or update a workflow manifest. `aegis.workflow.create` answers at once with the `execution_id` of the run that judges and registers the manifest: call `aegis.workflow.wait` with it, `timeout_seconds: 45`, again while it answers `timed_out: true`, and read the run's blackboard: `outcome` is `created` or `not_created`, with the `reason`.
 
 ```json
 // aegis.workflow.create
