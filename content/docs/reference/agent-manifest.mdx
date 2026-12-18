@@ -242,7 +242,9 @@ channel. When omitted, no post-execution delivery occurs.
 | `required` value | Handler failure effect |
 |------------------|------------------------|
 | `true` | The execution is marked **failed**. |
-| `false` (default) | Failure is logged; execution status is **unaffected**. |
+| `false` (default) | Failure is recorded; execution status is **unaffected**. |
+
+**What a handler did:** every handler's start is recorded as `OutputHandlerStarted`, and its outcome as `OutputHandlerCompleted` or as `OutputHandlerFailed` with the error, whatever `required` says. A workflow state's handler is recorded on the workflow run, so `aegis workflow logs` and `aegis.workflow.logs` show it; an agent's handler outside a workflow is recorded on that agent's run.
 
 **Workflow override:** When an agent is invoked from a workflow, the workflow
 state's `output_handler` takes precedence over the agent manifest's declaration.
@@ -265,7 +267,7 @@ spec:
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | string | ✓ | Must be `agent`. |
-| `agent_id` | string | ✓ | Name of the agent to invoke. |
+| `agent_id` | string | ✓ | Name or agent id of the agent to invoke: an agent of the run's own workspace or a platform agent. An agent of another workspace is not found. |
 | `required` | boolean | | If `true`, handler failure marks execution failed. Default: `false`. |
 
 #### `type: webhook`
