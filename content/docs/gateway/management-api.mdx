@@ -426,13 +426,13 @@ curl -X POST http://gateway:8089/v1/seal/sessions \
 
 ### `GET /v1/seal/sessions`
 
-List active sessions for the caller's tenant. Operator-only.
+List active sessions for the caller's tenant, and the system's. Operator-only. A session in a response never carries its `security_token`: every other field of the session is returned, but the token is accepted on `POST` and is never served back.
 
 ### `GET /v1/seal/sessions/{execution_id}`
 
-Fetch one session by execution id.
+Fetch one session by execution id, without its `security_token`. A caller reaches by id only the sessions its list would show: its own tenant's and the system's. Another tenant's session answers `404`, as an id that does not exist does.
 
-**Errors:** `404` (not found).
+**Errors:** `404` (not found, or another tenant's session).
 
 ### `DELETE /v1/seal/sessions/{execution_id}`
 
@@ -444,7 +444,7 @@ Revoke a session. Subsequent envelopes presenting this session's token will fail
 { "status": "revoked" }
 ```
 
-**Errors:** `404` (session not found or already revoked).
+**Errors:** `404` (session not found, already revoked, or another tenant's session, which is left unchanged).
 
 ```bash
 curl -X DELETE http://gateway:8089/v1/seal/sessions/exec-8a9f7b3c \
