@@ -457,6 +457,21 @@ A repository's work branch is the entry's `branch`, else `aegis/` and the first 
 
 A run that has ended has released its repositories: a later state or child of it that would mount them is refused with "this run has ended, so its repositories are released", and takes no hold.
 
+### Trees of a Run
+
+A run works on a Carbon Forge code tree when its starting call names it under the reserved top-level key `trees`: a list of one entry, `{"workspace": "<Carbon Forge workspace>", "path": "<the tree's path>", "revision": <revision number>}`. Any workflow may be started with it, not only the built-in [Carbon Forge](#carbon-forge) workflow.
+
+When the run starts, the tree at that revision is materialized, before the run's first state, into a volume of the run's own named `tree`. It is read as the run's person, through the Carbon Forge connection the run's [profile](/docs/zaru/profiles) chooses, and each file is checked against the blob the tree names. An agent state sees the tree at `/workspace`; a `ContainerRun` step mounts it with a volume named `tree`. A workflow whose every state is an `Action` that needs only the tree's name has nothing materialized.
+
+The entry names a revision of the tree, not a lane: a run that works on a lane's change materializes the lane itself in its first step.
+
+| Refusal | When |
+|---|---|
+| "trees must be [\{workspace, path, revision\}]: one tree, naming its Carbon Forge workspace, its path and the revision the run starts from" | Any other shape: more than one entry, an unknown field, an empty workspace or path, or a revision that is not a number. |
+| "this node has no Carbon Forge tree service, so a run cannot be given trees" | The node cannot materialize a tree. |
+| "trees are given to a workflow run at its start, never to an agent execution" | An agent's run names `trees`. |
+| "this run holds no tree" | A step mounts `tree` in a run whose start named none. |
+
 ### `spec.storage`
 
 | Field | Type | Description |
@@ -690,10 +705,10 @@ Executes a single command in an isolated container without an LLM or iteration l
 | `image_pull_policy` | string | | `IfNotPresent` | `Always` \| `IfNotPresent` \| `Never`. |
 | `command` | `string[]` | ✓ | | Command and arguments to execute (entrypoint override). Handlebars templates supported in each element. |
 | `shell` | boolean | | `false` | If `true`, join all `command` elements and pass them to `sh -c`. Use for multi-line scripts. |
-| `env` | `map[string]string` | | | Environment variables. Values support Handlebars. |
+| `env` | `map[string]string` | | | Environment variables. Values support Handlebars, and a value may name a secret of the workspace as `((secret.PATH#FIELD))` (see [A step's secrets](#a-steps-secrets)). |
 | `workdir` | string | | `/workspace` | Working directory inside the container. |
 | `volumes` | `object[]` | | | Volume mounts. Same volumes declared at workflow level or per-state. |
-| `volumes[].name` | string | ✓ | | Volume name that matches a workflow-level volume, or `repository` for the run's repository's working tree (`repository:<label>` for one of several), mounted read-write, or `attachments` for the files attached to the run, mounted read-only. |
+| `volumes[].name` | string | ✓ | | Volume name that matches a workflow-level volume, or `tree` for the run's Carbon Forge tree (see [Trees of a Run](#trees-of-a-run)), or `repository` for the run's repository's working tree (`repository:<label>` for one of several), mounted read-write, or `attachments` for the files attached to the run, mounted read-only. |
 | `volumes[].mount_path` | string | ✓ | | Absolute path inside the container. |
 | `volumes[].read_only` | boolean | | `false` | Mount as read-only. |
 | `network_mode` | string | | | `egress`: run the step on the node's step network (`spec.storage.git.step_network` in the [node configuration](/docs/reference/node-config#specstorage)), so it reaches package registries. A node with none refuses the step with "this node has no egress network for steps". Absent: the default network, or `none` for a model step, which takes no other value. |
@@ -748,6 +763,23 @@ EXECUTE_TESTS:
     - condition: exit_code_non_zero
       target: CODE
 ```
+
+#### A step's secrets
+
+A value in a step's `env` may name a secret of the workspace the run belongs to as `((secret.PATH#FIELD))`: the field `FIELD` of the secret at `secrets/PATH` in that workspace's own store, the store [`aegis.secret.write`](/docs/reference/builtin-tools) writes with `store: workspace`. The orchestrator reads it when the step starts and puts its value in the variable; the run's record, the Blackboard and the workflow never hold it, and any occurrence of the value in the step's `stdout` and `stderr` is scrubbed before they are kept.
+
+```yaml
+DEPLOY:
+  kind: ContainerRun
+  image: "node:24"
+  command: ["npx", "wrangler", "pages", "deploy", "out"]
+  env:
+    CLOUDFLARE_API_TOKEN: "((secret.cloudflare/pages-deploy#token))"
+```
+
+- Only a run of a person's own workspace or of a team's workspace may name a secret; any other run is refused with "only a workspace's own run may name ((secret.…)) in a step's env".
+- Only a single `ContainerRun` state reads secrets. A `ParallelContainerRun` step that names one is refused with "a step's ((secret.…)) is read only in a single ContainerRun state".
+- A secret or field that is not there fails the step with "the step's secret PATH#FIELD could not be read from the workspace's secrets/", and a node with no secret store refuses with "this node has no secret store for a step's ((secret.…))".
 
 #### A model step
 
