@@ -490,6 +490,10 @@ A run started on a lane also proves to Carbon Forge which run its token is for. 
 
 A run that starts from a trunk revision is minted without an attestation, because its lane does not exist yet and there is no composition to attest. A run is also minted without one when the Carbon Forge server's `cortex.ground` answers no `origin` (servers before Carbon MCP API 1.13.0), which the node logs once, or when the node holds no SEAL key. The mint is otherwise the same.
 
+The run's execution token reaches only the Carbon Forge tools its manifest names: the tools of its tree actions, the tools that materialize its tree, `cortex.ground`, and the tool each `tool_call` state names on the node's tree server (`spec.trees.server`). A `tool_call` whose `tool` is `carbon-forge.lanes.approve`, on a node whose tree server is `carbon-forge`, puts `lanes.approve` in the token's reach. The reach is read from the manifest as written when the run starts: a `tool` that is a Handlebars template adds nothing, and a call on another server goes with that server's connection, never the token.
+
+The start also puts the run's tree on the Blackboard as `tree`: its `workspace` and `path`, the `lane` the run acts on, the `composition_hash` its start pinned when it started on a lane, and the `revision` when it started from one. Its volume and blobs are not on the Blackboard. A state names the lane it acts on as `{{tree.lane}}`. `tree` is reserved: a start whose `blackboard` sets it is refused with "Workflow blackboard overrides contain reserved key 'tree'".
+
 | Refusal | When |
 |---|---|
 | "trees must be [\{workspace, path, revision \| lane\}]: one tree, naming its Carbon Forge workspace, its path, and either the trunk revision the run starts from or the open lane it starts on, never both" | Any other shape: more than one entry, an unknown field, an empty workspace, path or lane, a revision that is not a number, or both a revision and a lane, or neither. |
@@ -1661,6 +1665,28 @@ spec:
 ```
 
 The `DRIFT` step answers the report's hash in `commit_sha`, its counts by class in `branch`, the whole report in `diff` and a refusal in `sentence`; the blackboard's `drift` is `"{{{DRIFT.output.diff}}}{{{DRIFT.output.sentence}}}"`.
+
+### Carbon Tree Check
+
+Carbon Tree Check is a built-in workflow, `carbon-tree-check` 1.0.0 (labels `builtin: "true"`, `category: development`): a check run on a lane of one of your Carbon Forge trees, and its verdict given on that lane. Name the lane in the dispatch key `trees` as `{"workspace": ..., "path": ..., "lane": ...}` and the check as `check_command`; `check_dir` (default `.`) and `image` (default the Node 24 image AEGIS mirrors) are optional.
+
+`CHECK` copies the lane's tree to the container's own disk and runs `check_command` there, so nothing it writes changes the tree. Its whole output is its stdout. When it exits zero, `APPROVE` approves the lane with `conclusion: success`. When it exits non-zero, `REPORT_FAILURE` approves it with `conclusion: failure` and a note: the line "the check exited &lt;code&gt;" and the last 900 bytes of the check's output, within the 1,024 characters Carbon Forge keeps. Both are the `tool_call` action on `carbon-forge.lanes.approve`, made with the run's execution token, and both name the lane at the composition the run's start pinned, so Carbon Forge refuses a verdict on a lane that changed after it was checked. A refused verdict ends in `VERDICT_REFUSED` with Carbon Forge's sentence. The run reads no secret.
+
+```yaml
+    APPROVE:
+      kind: Action
+      action: tool_call
+      args:
+        tool: "carbon-forge.lanes.approve"
+        args: '{"workspace": {{{json tree.workspace}}}, "lane": {{{json tree.lane}}}, "composition_hash": {{{json tree.composition_hash}}}, "conclusion": "success" }'
+      transitions:
+        - condition: on_success
+          target: COMPLETE
+        - condition: on_failure
+          target: VERDICT_REFUSED
+```
+
+A verdict counts for a Carbon Forge landing rule that names `workflow:<carbon-tree-check's workflow id>` (optionally `@1.0.0`) only when the run's token was minted with a SEAL mint attestation (see [Trees of a Run](#trees-of-a-run)) and your Carbon Forge workspace trusts this node as an execution issuer and links the workspace. Without that link, the approval is recorded but satisfies no workflow rule.
 
 ### Agent-Augmented CI/CD Pipeline
 
