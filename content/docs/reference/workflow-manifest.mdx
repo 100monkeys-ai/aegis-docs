@@ -1123,6 +1123,7 @@ Use `{{STATE.result}}` in downstream states to reference the child's output (blo
 | `score_below` | Agent, ParallelAgents | The state's score is strictly less than `threshold`. |
 | `score_between` | Agent | Score between `min` and `max` (inclusive). |
 | `confidence_above` | Agent | Validation confidence > `threshold`. |
+| `score_and_confidence_above` | Agent, ParallelAgents | The state's score and its confidence are both present, and each is strictly greater than `threshold`. An absent `threshold` is 0. The score is `score`, else `final_score`, else `consensus.score`. The confidence is `confidence`, else `consensus.confidence`. A missing score or a missing confidence does not match. |
 | `consensus` | ParallelAgents | Consensus score ≥ `threshold` AND confidence ≥ `agreement`. |
 | `all_approved` | ParallelAgents | All agents scored ≥ consensus `threshold`. |
 | `any_rejected` | ParallelAgents | At least one agent scored < consensus `threshold`. |
@@ -1131,7 +1132,7 @@ Use `{{STATE.result}}` in downstream states to reference the child's output (blo
 | `input_equals_no` | Human | Answer is `no`, `n` or `0`, in any case. |
 | `custom` | All | Handlebars `expression` evaluates to a truthy result. |
 
-**Scores:** `score_above` and `score_below` compare the state's score with `threshold`. The score is the state output's `score`, else `final_score`, else `consensus.score` (a ParallelAgents state). A state that carries no score takes neither; if no other transition then matches, the run fails with `State "<name>" carries no score for its score transitions`.
+**Scores:** `score_above`, `score_below`, `score_between`, `score_and_confidence_above` and `consensus` compare the state's score with `threshold` (and, for `score_and_confidence_above`, its confidence with the same `threshold`). The score is the state output's `score`, else `final_score`, else `consensus.score` (a ParallelAgents state). A state that carries no score takes none of them; if no other transition then matches, the run fails with `State "<name>" carries no score for its score transitions`. `score_and_confidence_above` also needs a confidence (`confidence`, else `consensus.confidence`); a missing confidence does not match, and it is not read as 0.
 
 **Evaluation order:** transitions are evaluated top-to-bottom. The first matching transition is taken. Always include an unconditional fallback as the last transition.
 

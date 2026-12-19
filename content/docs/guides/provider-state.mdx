@@ -23,6 +23,8 @@ Skip this for Cloudflare. For any other provider, first add its MCP server to yo
 
 Over REST, `POST /v1/provider-registrations` takes a SEAL envelope calling that tool; a bearer token alone is refused `401` `seal_envelope_required`.
 
+Three reads sit beside that write. `aegis.provider_state.provider.list` takes no argument and lists the registrations a state may name: the platform's, then the workspace's, each with its MCP server and resource kinds. `aegis.provider_state.provider.get` takes `name` and returns that registration: its MCP server and how each kind maps to the server's tools. `aegis.provider_state.get` takes `name` and returns the state: its active version, its provider and its manifest. The same three reads over HTTP are [`GET /v1/provider-registrations`](/docs/reference/configuration-api#get-v1provider-registrations), [`GET /v1/provider-registrations/{name}`](/docs/reference/configuration-api#get-v1provider-registrationsname) and [`GET /v1/provider-states/{name}`](/docs/reference/configuration-api#get-v1provider-statesname).
+
 A state then names it as `spec.provider: gh-labels` and lists `kind: label` resources. Each resource carries the identity fields and the fields to set, for example `{ id: bug, kind: label, repo: acme/api, name: bug, color: d73a4a }`. A kind with no `delete` tool cannot take `state: absent`. A kind with no `update` tool fails any object whose declared fields differ.
 
 ## Register

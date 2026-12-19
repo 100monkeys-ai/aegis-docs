@@ -216,6 +216,7 @@ Operator always has full access; only additional modes are listed per tool.
 | `fs.multi_edit`                  | fs         | false        | `path`, `edits`                                 | Op                |
 | `fs.grep`                        | fs         | true         | `pattern`, `path`                               | Op                |
 | `fs.glob`                        | fs         | true         | `pattern`, `path`                               | Op                |
+| `fs.search`                      | fs         | true         | `needle`                                        | Op                |
 | `web.search`                     | web        | true         | `query`                                         | Op                |
 | `web.fetch`                      | web        | true         | `url`                                           | Op                |
 | `aegis.schema.get`               | schema     | true         | `key`                                           | Ar, Op            |
@@ -258,6 +259,7 @@ Operator always has full access; only additional modes are listed per tool.
 | `aegis.execution.file`           | execution  | true         | `path`; `execution_id` unless `volume_id`       | Ag, Ex, Ar, Op    |
 | `aegis.attachment.read`          | attachment | true         | `volume_id`, `path`                             | System-tier only  |
 | `aegis.image.generate`           | image      | false        | `prompt`                                        | Ag, Ex            |
+| `aegis.document.render`          | document   | true         | `content`, `format`                             | Op                |
 | `aegis.execute.intent`           | execute    | false        | `intent`                                        | Ex, Op            |
 | `aegis.execute.status`           | execute    | true         | `pipeline_execution_id`                         | Ex, Op            |
 | `aegis.execute.wait`             | execute    | true         | `execution_id`                                  | Ex, Op            |
@@ -551,6 +553,25 @@ Recursively matches files against a glob pattern.
 
 **Output:** Newline-separated list of matching file paths.
 
+### `fs.search`
+
+Searches the files under a folder for a piece of text, plain text and not a pattern, and finds code by its parsed structure. Use it to find where something is; use `fs.read` to read around a result.
+
+**Access:** User
+
+**`skip_judge`:** `true`
+
+| Property          | Type      | Required | Default | Description                                                                 |
+| ----------------- | --------- | -------- | ------- | --------------------------------------------------------------------------- |
+| `needle`          | `string`  | Yes      | —       | The text to search for, plain text and not a pattern. A needle with no capital letters matches any case. |
+| `path`            | `string`  | No       | the run's one repository, otherwise `/workspace` | The folder or file to search. Without it, the run's repository when the run holds exactly one, otherwise `/workspace`. |
+| `exact_case`      | `boolean` | No       | —       | Match the needle's case exactly, even when it has no capital letter.       |
+| `whole_word`      | `boolean` | No       | —       | Match only where the needle is not part of a longer word.                  |
+| `file_type`       | `string`  | No       | —       | Search only files with this extension, such as `rs`.                        |
+| `include_ignored` | `boolean` | No       | —       | Also search ignored files, build output, dependency folders and lock files. |
+
+**Output:** A first line of counts, then the matching lines grouped by file and ranked (declarations, then source, then tests, then generated files): at most 40 lines, and a closing line counting what was not shown. A needle of two or more words also answers declarations whose names or comments share those words. Every path is one `fs.read` takes as written. The same call on the same files answers the same bytes.
+
 ---
 
 ## Web Tools (`web.*`)
@@ -574,18 +595,16 @@ Performs an internet search query.
 
 ### `web.fetch`
 
-Fetches content from a URL, optionally converting HTML to Markdown.
+Fetches a page. HTML comes back as Markdown. One call returns at most 50,000 characters; a longer page is read in parts, as the [Long pages](/docs/reference/builtin-tools#webfetch) paragraph describes.
 
 **Access:** User
 
 **`skip_judge`:** `true`
 
-| Property | Type     | Required | Default | Description                |
-| -------- | -------- | -------- | ------- | -------------------------- |
-| `url`    | `string` | Yes      | —       | URL to fetch content from. |
-
-**Output:** Response body as a string. HTML responses are converted to Markdown when the
-`to_markdown` conversion option is in effect.
+| Property | Type      | Required | Default | Description                                                                                                                                                                                                 |
+| -------- | --------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `url`    | `string`  | Yes      | —       | URL to fetch content from.                                                                                                                                                                                  |
+| `offset` | `integer` | No       | `0`     | Character position in the page to start from, at least 0. When the page is longer than 50,000 characters the result says `truncated`, `total_chars` and `next_offset`; the next call uses that `offset`. |
 
 ---
 
@@ -1182,6 +1201,7 @@ Under an [operator escalation](/docs/zaru/mcp-tools#operator-escalation), an exe
 | `execution_id` | `string`  | Yes      | —       | The id `aegis.workflow.run` answered for the run.                   |
 | `limit`        | `integer` | No       | `50`    | Maximum number of events to return, in sequence order (max 200; a larger value returns 200). |
 | `offset`       | `integer` | No       | `0`     | Number of events to skip from the run's first event.                |
+| `tenant_id`    | `string`  | No       | the local tenant | Optional tenant identifier. Defaults to the local tenant.        |
 
 A call without `execution_id` is refused: "required field 'execution_id' is missing or null for tool 'aegis.workflow.logs'".
 
@@ -1891,6 +1911,27 @@ Inside a run, each image is written to the run's workspace volume as `/workspace
 
 The answer names no URL. `fetch` says how to read each file back: [`aegis.execution.file`](#aegisexecutionfile) with the file's `volume_id` and `path`; for several files it reads "Fetch each with aegis.execution.file: volume_id &lt;id&gt;, path &lt;path&gt;; volume_id &lt;id&gt;, path &lt;path&gt;.". Every refusal comes before the model is called: a node with no image generation alias answers "this node has no image generation model"; an `alias` that is not one answers "'&lt;alias&gt;' is not an image generation model; the image generation models are &lt;list&gt;"; a missing or empty `prompt` answers "'prompt' is required: what the image shows"; a `count` outside 1 to 4 answers "'count' is 1 to 4"; a `size` not of the form `<width>x<height>` answers "the image generation model refused the request: invalid image request: size '&lt;size&gt;' is not &lt;width&gt;x&lt;height&gt;, for example 1024x1024". A request the model refuses answers "the image generation model refused the request: …" in the model's words. Any other failure of the model, its capacity refusal (HTTP 429) among them, answers that the model is unavailable: "the image generation model '&lt;alias&gt;' failed: …", for a 429 "… failed: image provider rate limit exceeded".
 
+## Document Tool (`aegis.document.render`)
+
+### `aegis.document.render`
+
+Renders a document from Markdown or plain text into a file the person downloads: `pdf`, `docx`, `html` or `md`. It is a member of the `run` preset.
+
+**Access:** User
+
+**`skip_judge`:** `true`
+
+| Property   | Type     | Required | Default | Description |
+| ---------- | -------- | -------- | ------- | ----------- |
+| `content`  | `string` | Yes      | —       | The document's text, in Markdown or plain text. An empty `content` is refused: "content is empty". |
+| `format`   | `string` | Yes      | —       | The file format: `pdf`, `docx`, `html` or `md`. |
+| `title`    | `string` | No       | —       | The document's title, shown at its head. It names the file when no `filename` is given. |
+| `filename` | `string` | No       | —       | The file's name, without a directory. The format's extension is added. |
+
+**Output:** `execution_id`, `path`, `size_bytes` and `format`. Give `execution_id` to [`aegis.execution.file`](#aegisexecutionfile) to read the file. A render that is still running answers `status` `running`, `path`, `format` and a message to wait with [`aegis.task.wait`](#aegistaskwait) and then read the file.
+
+---
+
 ## Execute Pipeline Tools (`aegis.execute.*`)
 
 These tools power Execute mode in Zaru and the intent-to-execution API. They run a multi-step
@@ -2110,10 +2151,7 @@ Stops the caller's goal when the person asks to stop. An open goal closes `cance
 These tools enumerate the available MCP tool catalog. Results are filtered by the caller's
 `SecurityContext` — different tiers see different subsets of tools.
 
-<Callout type="info">
-  These tools have no formally enforced input schema in the orchestrator (the schema falls through
-  to a generic `{ "type": "object" }`). The parameters below are the de facto accepted values.
-</Callout>
+Both tools publish an object schema. Every property is optional. `source` is `builtin`, `mcp_server` or `seal_gateway`. `fleet_capable` keeps tools that can run across an edge fleet, or tools that cannot.
 
 ### `aegis.tools.list`
 
@@ -2123,24 +2161,36 @@ List all MCP tools available to your security context with pagination and option
 
 **`skip_judge`:** `true`
 
-_No parameters — accepts an empty object `{}`._
+| Property        | Type      | Required | Default | Description |
+| --------------- | --------- | -------- | ------- | ----------- |
+| `offset`        | `integer` | No       | `0`     | How many matching tools to skip. |
+| `limit`         | `integer` | No       | `50`    | The most tools answered, at most 200. |
+| `source`        | `string`  | No       | —       | Only tools from this source: `builtin`, `mcp_server` or `seal_gateway`. |
+| `category`      | `string`  | No       | —       | Only tools of this category: `agent_management`, `workflow_management`, `task_management`, `schedule_management`, `system_management`, `schema_validation`, `filesystem`, `execution`, `web_network`, `tool_discovery` or `external`. |
+| `fleet_capable` | `boolean` | No       | —       | Only tools that can, or cannot, run across an edge fleet. |
 
-**Output:**
+**Output:** `tools`, `total`, `offset` and `limit`. `total` is how many tools match this call for the session, builtins together with that session's MCP-server and gateway tools. Each tool carries `name`, `description`, `inputSchema`, `source`, `category` and `tags`, and `fleetCapable` when the tool can run across an edge fleet. The answer also carries `remote_servers`: each remote server, the form of its tools (`<server>.*`) and the context that declares them.
 
 ```json
 {
-  "tool": "aegis.tools.list",
   "tools": [
     {
       "name": "fs.read",
-      "description": "Read the contents of a file...",
+      "description": "Read the contents of a file.",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": true
+      "category": "filesystem",
+      "tags": ["read-only"]
     }
   ],
-  "total": 60
+  "total": 1,
+  "offset": 0,
+  "limit": 50,
+  "remote_servers": []
 }
 ```
+
+`total` in this example is the size of the example, not a catalogue size.
 
 ### `aegis.tools.search`
 
@@ -2150,25 +2200,30 @@ Search for MCP tools by keyword, name pattern, source, category, or tags. Return
 
 **`skip_judge`:** `true`
 
-| Property | Type     | Required | Default | Description                                              |
-| -------- | -------- | -------- | ------- | -------------------------------------------------------- |
-| `query`  | `string` | No       | —       | Search term matched against tool names and descriptions. |
+| Property        | Type      | Required | Default | Description |
+| --------------- | --------- | -------- | ------- | ----------- |
+| `keyword`       | `string`  | No       | —       | Text the tool's name or description contains, matched without regard to case. |
+| `name_pattern`  | `string`  | No       | —       | A glob over tool names, such as `fs.*`. |
+| `source`        | `string`  | No       | —       | Only tools from this source: `builtin`, `mcp_server` or `seal_gateway`. |
+| `category`      | `string`  | No       | —       | Only tools of this category: `agent_management`, `workflow_management`, `task_management`, `system_management`, `schema_validation`, `filesystem`, `execution`, `web_network`, `tool_discovery` or `external`. |
+| `tags`          | `array`   | No       | —       | Tags every answered tool carries. Each item is a string. |
+| `fleet_capable` | `boolean` | No       | —       | Only tools that can, or cannot, run across an edge fleet. |
 
-**Output:**
+**Output:** `tools` and `totalMatches`. Each tool has the same fields as a [`aegis.tools.list`](#aegistoolslist) entry. `totalMatches` is how many tools match this call.
 
 ```json
 {
-  "tool": "aegis.tools.search",
-  "query": "workflow",
   "tools": [
     {
       "name": "aegis.workflow.create",
-      "description": "...",
+      "description": "…",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": true
+      "category": "workflow_management",
+      "tags": ["destructive"]
     }
   ],
-  "total": 19
+  "totalMatches": 1
 }
 ```
 
@@ -2548,10 +2603,10 @@ authenticated remotes.
 | ------------ | -------- | -------- | -------------- | ----------------------------- |
 | `repository` | `string` | No       | —              | Inside a run: the label of one of the run's repositories. In a run that holds one repository it may be left out. |
 | `binding_id` | `string` | No       | —              | Outside a run: the id of one of your git repository bindings. Never read inside a run. |
-| `remote`     | `string` | No       | `origin`       | Remote name.                  |
-| `ref`        | `string` | No       | current branch | Ref to push.                  |
 
-**Output:** Confirmation of push with remote and ref details.
+The published arguments are `repository` and `binding_id`. Inside a run the work branch is pushed to `origin`, never with force, and only that branch; `remote` and `ref` are not read. Outside a run the handler also reads `remote` (origin when absent) and `ref` (the working tree's current branch when absent). A push from a volume goes only to origin.
+
+**Output:** Inside a run, `branch` and `remote_url`. Outside a run, `success`.
 
 ### `aegis.git.diff`
 

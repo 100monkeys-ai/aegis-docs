@@ -96,30 +96,37 @@ List all deployed agents visible to the caller's resolved tenant context.
 
 ## Executions
 
-### `POST /v1/executions`
+### `POST /v1/agents/{agent_id}/execute`
 
-Start an agent execution. Returns immediately with the `execution_id`; use the SSE stream to follow progress.
+Starts an execution of the agent `{agent_id}`. Requires the scope `agent:execute`. Returns immediately with the `execution_id`; use the SSE stream to follow progress. `GET /v1/executions` lists executions; it does not start one.
 
 **Request headers:**
 
 | Header          | Required | Description                                                                                           |
 | --------------- | -------- | ----------------------------------------------------------------------------------------------------- |
 | `Authorization` | ✓        | Bearer JWT                                                                                            |
-| `X-Tenant-Id`   | No       | For service accounts: scope the execution to this tenant instead of the default `aegis-system` tenant |
+| `X-Tenant-Id`   | No       | For a service account: the tenant the request resolves to                                              |
+
+`?version=` selects one manifest version. A version that is not the agent's answers `409` with `{"error": "Version mismatch: requested '<asked>' but agent has '<have>'"}`. A version query for an agent that is not found answers `404`.
 
 **Request body:**
 
 ```json
 {
-  "agent_id": "agt-uuid",
-  "input": "Write a function that checks if a number is prime."
+  "input": "Write a function that checks if a number is prime.",
+  "intent": "A short example task."
 }
 ```
 
-| Field      | Type          | Required | Description                    |
-| ---------- | ------------- | -------- | ------------------------------ |
-| `agent_id` | string (UUID) | ✓        | ID of a deployed agent         |
-| `input`    | string        | ✓        | Task input passed to the agent |
+| Field | Type | Required | Description |
+| ----- | ---- | -------- | ----------- |
+| `input` | JSON | ✓ | The task input. |
+| `intent` | string | No | Natural-language steering for this execution. |
+| `context_overrides` | JSON | No | Overrides carried into the execution input. |
+| `attachments` | array | No | Attachment references. Empty when omitted. |
+| `contexts` | object | No | One credential binding per remote tool server: `{"<server>": "<binding id>"}` or `null`. |
+| `repositories` | array | No | The run's repositories, each `{binding_id, branch?}`. Any other shape is refused. |
+| `profile` | JSON | No | One profile id. `contexts` beside it names only some of that profile's connections. |
 
 **Response `200`:**
 
@@ -129,12 +136,7 @@ Start an agent execution. Returns immediately with the `execution_id`; use the S
 }
 ```
 
-**Errors:**
-
-| HTTP  | Body                            | Cause                          |
-| ----- | ------------------------------- | ------------------------------ |
-| `400` | `{"error": "Invalid agent ID"}` | `agent_id` is not a valid UUID |
-| `500` | `{"error": "<message>"}`        | Execution failed to start      |
+A start the agent refuses answers `422` with `{"error": "<sentence>"}`. A run that names an archived version answers `409` with `error` and `active_version`. Any other failure to start answers `500` with `{"error": "<message>"}`.
 
 ---
 
@@ -272,104 +274,11 @@ The files of one of your volumes, as the dashboard's file browser reads and chan
 
 ---
 
-## Human Approvals
+## Human gates and tool approvals
 
-A workflow's `kind: Human` gate is not posted to this queue: list gates with [`GET /v1/workflow-gates`](#get-v1workflow-gates) and answer one with [`POST /v1/workflows/executions/{id}/signal`](#post-v1workflowsexecutionsidsignal).
+A workflow's `kind: Human` gate is not a tool approval. List gates with [`GET /v1/workflow-gates`](#get-v1workflow-gates) and answer one with [`POST /v1/workflows/executions/{id}/signal`](#post-v1workflowsexecutionsidsignal).
 
-### `GET /v1/human-approvals`
-
-List all pending human approval requests.
-
-**Response `200`:**
-
-```json
-{
-  "pending_requests": [
-    {
-      "id": "req-uuid",
-      "execution_id": "exec-uuid",
-      "prompt": "Review the draft and approve or reject.",
-      "created_at": "2026-03-05T14:00:00Z",
-      "timeout_seconds": 86400
-    }
-  ]
-}
-```
-
----
-
-### `GET /v1/human-approvals/{id}`
-
-Get a specific pending approval request.
-
-**Response `200`:**
-
-```json
-{
-  "request": {
-    "id": "req-uuid",
-    "execution_id": "exec-uuid",
-    "prompt": "Review the draft and approve or reject.",
-    "created_at": "2026-03-05T14:00:00Z",
-    "timeout_seconds": 86400
-  }
-}
-```
-
-**Errors:**
-
-| HTTP  | Body                                                  | Cause                               |
-| ----- | ----------------------------------------------------- | ----------------------------------- |
-| `400` | `{"error": "Invalid request ID"}`                     | Not a valid UUID                    |
-| `200` | `{"error": "Request not found or already completed"}` | Request expired or already resolved |
-
----
-
-### `POST /v1/human-approvals/{id}/approve`
-
-Approve a pending request and resume the workflow.
-
-**Request:**
-
-```json
-{
-  "feedback": "Looks good, approved for production.",
-  "approved_by": "alice@example.com"
-}
-```
-
-Both fields are optional.
-
-**Response `200`:**
-
-```json
-{ "status": "approved" }
-```
-
----
-
-### `POST /v1/human-approvals/{id}/reject`
-
-Reject a pending request and transition the workflow to the rejection path.
-
-**Request:**
-
-```json
-{
-  "reason": "Needs more citations.",
-  "rejected_by": "bob@example.com"
-}
-```
-
-`reason` is required. `rejected_by` is optional.
-
-**Response `200`:**
-
-```json
-{ "status": "rejected" }
-```
-
----
+A tool call that waits for its person is a tool approval. The routes are below.
 
 ## Tool Approvals
 

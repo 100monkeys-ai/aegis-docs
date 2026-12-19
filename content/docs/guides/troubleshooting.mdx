@@ -235,19 +235,17 @@ The mount reports its files as owned by the container's own user, so a command t
 
 ### Stale FUSE Mounts
 
-**Symptoms:** Mountpoints remain under `/tmp/aegis-fuse/` after executions end; new executions fail with `mount point busy`.
+**Symptoms:** Mountpoints remain under `/tmp/aegis-fuse-mounts/` after executions end; new executions fail with `mount point busy`.
 
 ```bash
 # List stale mounts
 mount | grep aegis-fuse
 
 # Force unmount a stale FUSE mount
-fusermount -u /tmp/aegis-fuse/<volume_id>
-
-# Restart the FUSE daemon to clean up all mounts
-aegis fuse-daemon stop
-aegis fuse-daemon start
+fusermount -u /tmp/aegis-fuse-mounts/<volume_id>
 ```
+
+`aegis fuse-daemon` is `start` and `status`. A stale mountpoint is cleared with `fusermount`.
 
 Stale mounts can occur if the orchestrator crashes without calling `Unmount`. Restarting the FUSE daemon unmounts all active mountpoints and starts fresh.
 
