@@ -521,7 +521,7 @@ A run that starts from a trunk revision is minted without an attestation, becaus
 |---|---|---|---|---|
 | `kind` | string | ✓ | | `Agent` \| `Action` \| `Human` \| `ParallelAgents` \| `ContainerRun` \| `ParallelContainerRun` \| `Subworkflow` |
 | `max_state_visits` | integer | | `5` | Maximum times this state can be entered before the workflow terminates. Ceiling: `20`. |
-| `timeout` | string | | `300s` | Maximum time in this state. Human-readable: `"300s"`, `"5m"`, `"1h"`. |
+| `timeout` | string | | | The longest the state may run. Human-readable: `"300s"`, `"5m"`, `"1h"`. Without it: an hour, or the step's own limit when that is longer. See [A state's timeout](#a-states-timeout). |
 | `volumes` | `object[]` | | | Volume mounts for this state (`Agent` kind). |
 | `volumes[].volume` | string | ✓ | | Volume reference. Supports Handlebars: `{{workflow.storage.workspace}}`. |
 | `volumes[].mount_path` | string | ✓ | | Absolute path inside the container. |
@@ -560,6 +560,21 @@ FAILED:
 ```
 
 A state that has transitions and says `outcome: failed` is refused when the workflow is registered: "state 'CHECK' has transitions, so it cannot end the run: only a terminal state (transitions: []) may say outcome: failed". Any value other than `completed` or `failed` is refused as well.
+
+### A state's timeout
+
+A state's `timeout` is the longest its step may run, whatever its kind. When it elapses, the step is cancelled with what it started (an agent's run, a container, a child workflow) and fails with "State NAME timed out after N s". A state that declares an `on_failure` transition takes it, and its Blackboard entry is `{"status": "failed", "error": "State NAME timed out after N s", "timed_out": true}`; a state that declares none fails the run.
+
+A state that sets no `timeout` may run for 3,600 seconds, or for its step's own limit when that is longer, so no step is cut before its own limit:
+
+- `Agent`: the agent's time limit plus 60 seconds, once for each of the state's `max_iterations`.
+- `ParallelAgents`: the longest of its agents' time limits, plus 60 seconds.
+- `ContainerRun`: `resources.timeout` once for each of `retry.max_attempts`, plus 60 seconds. `ParallelContainerRun`: the longest of its steps' `resources.timeout`, plus 60 seconds.
+- `Action`: the action's own limit, with the wait for your answer when the action asks for your approval.
+- `Subworkflow`: 3,600 seconds; set `timeout` for a longer child workflow.
+- `Human`: its `timeout` is the wait for an answer, 3,600 seconds when omitted, and ends with its `default_response` when it has one. See [`kind: Human`](#kind-human).
+
+Inside a `timeout` you set, the step's own limit still applies, and whichever comes first ends the step. A container never outlives its state: when its `resources.timeout` is unset or longer than the state's bound, the container is stopped at that bound.
 
 ### `kind: Agent`
 
@@ -825,7 +840,7 @@ Executes a single command in an isolated container without an LLM or iteration l
 | `resources` | object | | | CPU, memory, and timeout limits. |
 | `resources.cpu` | integer | | | CPU millicores (e.g. `2000` = 2 vCPU). |
 | `resources.memory` | string | | | Memory limit (e.g. `"2Gi"`, `"512Mi"`). |
-| `resources.timeout` | string | | `5m` | Hard timeout for the container. Human-readable: `"5m"`, `"1h"`. Activity-level timeout in Temporal. |
+| `resources.timeout` | string | | | Hard timeout for the container, on each attempt. Human-readable: `"5m"`, `"1h"`, `"1h 30m"`. Unset, or longer than the state's bound, the container is stopped at the state's bound. See [A state's timeout](#a-states-timeout). |
 | `registry_credentials` | string | | | Secrets vault path for private registry auth (e.g. `"secret:cicd/docker-registry"`). Resolved by the orchestrator; never exposed to the container. |
 | `retry` | object | | | Retry configuration for transient failures. |
 | `retry.max_attempts` | integer | | `1` | Total attempts including the first. `3` = one initial attempt plus two retries. |
