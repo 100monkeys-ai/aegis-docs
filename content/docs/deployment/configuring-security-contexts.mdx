@@ -339,7 +339,17 @@ A context's allow-list is configuration: a node can list any tool in any context
 - the call is in the `aegis-system-operator` context, and
 - the caller is an AEGIS operator identity, or a SEAL session under an active [operator escalation](/docs/zaru/mcp-tools#operator-escalation). The escalation is checked again on every call.
 
-A consumer user, a tenant user and a service account are refused in every context, the operator context included, even when their context's allow-list names the tool. An agent run in the operator context is refused too. In practice an operator calls these tools from a session under an active operator escalation: escalate the session first.
+The orchestrator records the kind of identity that authenticated, never a kind named in a request or a run's input, and the gate reads it. In `aegis-system-operator` it admits:
+
+- an operator's own SEAL session, attested with their AEGIS operator identity, with no escalation needed;
+- an agent run an operator started in the operator context, and the child runs it starts, which carry the operator's kind as they carry the operator;
+- a SEAL session under an active operator escalation. The escalated session records no kind of its own, so it is admitted only while the escalation lasts.
+
+It refuses:
+
+- a consumer user, a tenant user and a service account, in every context, the operator context included, even when their context's allow-list names the tool;
+- an agent step inside a workflow, even one an operator started: the workflow does not record its starter's kind, so the step's run has none;
+- a SEAL session or a run created before the orchestrator recorded the caller's kind. It has no recorded kind and is refused as before; start a new session or run.
 
 The gate runs after the context's allow-list has admitted the call, and before the run's profile, the semantic judge, the approval gate and the tool itself. A refused call never runs and is never held at the approval gate. It is answered `403` with `status` `policy_violation` and `error.code` `OPERATOR_ONLY` ([error codes](/docs/reference/builtin-tools#the-codes)):
 
