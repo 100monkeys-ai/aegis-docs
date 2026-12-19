@@ -552,11 +552,13 @@ Your `aegis_` API keys. Each key acts in one **workspace**, your personal worksp
 | Method | Path | Scope | Description |
 | ------ | ---- | ----- | ----------- |
 | `GET` | `/v1/api-keys` | `key:list` | Your keys, `{api_keys, personal_workspace}`: each its `id`, `name`, `scopes`, `expires_at`, `last_used_at`, `created_at`, `status`, `workspace` (your own tenant id, or a team's `t-…`), `profile` (an id or `null`) and `profile_name` (the profile's name in the key's workspace while it is still yours). `personal_workspace` is your own tenant id, as `workspace` names it. Never a key's value. |
-| `POST` | `/v1/api-keys` | `key:create` | Make a key from `name`, `scopes`, `expires_at`, an optional `workspace` (absent: the workspace the request acts in) and an optional `profile`, one of your profiles' ids in that workspace; absent or `null` chooses none. |
-| `PATCH` | `/v1/api-keys/{id}` | `key:create` | Change an active key's `workspace`, its `profile` (an id or `null`), or both, answered as `GET /v1/api-keys` lists the key. A new `workspace` with no `profile` clears the key's profile: a profile names the connections of one workspace. |
+| `POST` | `/v1/api-keys` | `key:create` | Make a key from a `name` saying what it is for, `scopes`, `expires_at`, an optional `workspace` (absent: the workspace the request acts in) and an optional `profile`, one of your profiles' ids in that workspace; absent or `null` chooses none. |
+| `PATCH` | `/v1/api-keys/{id}` | `key:create` | Change an active key's `name`, its `workspace`, its `profile` (an id or `null`), or any of them, answered as `GET /v1/api-keys` lists the key. A new `workspace` with no `profile` clears the key's profile: a profile names the connections of one workspace. |
 | `DELETE` | `/v1/api-keys/{id}` | | Revoke the key. |
 
-A `profile` that is not one of your profiles' ids in the key's workspace, or a `PATCH` body that names neither `workspace` nor `profile`, or a `profile` that is anything but an id or `null`, is refused `400` "'profile' must be the id of one of your profiles in the key's workspace, or null." with nothing stored. A `workspace` that is neither your own nor a team you are an active member of is refused `400` "'workspace' must be your personal workspace or a team workspace you are a member of." A key created with an operator role keeps its own workspace: a `workspace` for it is refused `400` "This key's workspace cannot be changed." Each change of a key's workspace or profile is recorded.
+A key's `name` is 1 to 64 characters once surrounding spaces are trimmed, and is stored trimmed. A name that is missing, blank or only spaces, or longer than that, or anything but a string, is refused `400` "A key's name says what it is for: give it 1 to 64 characters, not only spaces." with nothing stored. Another person's key answers `404`.
+
+A `profile` that is not one of your profiles' ids in the key's workspace, or a `PATCH` body that names none of `name`, `workspace` and `profile`, or a `profile` that is anything but an id or `null`, is refused `400` "'profile' must be the id of one of your profiles in the key's workspace, or null." with nothing stored. A `workspace` that is neither your own nor a team you are an active member of is refused `400` "'workspace' must be your personal workspace or a team workspace you are a member of." A key created with an operator role keeps its own workspace: a `workspace` for it is refused `400` "This key's workspace cannot be changed." Each change of a key's workspace or profile is recorded.
 
 A key acts in its workspace on every call it makes: SEAL attestation and tool discovery (which the Zaru MCP server and the SDKs use), and `POST /v1/api-keys/validate`, which answers it as `workspace`. Your membership of a team workspace is checked on every call. If you have left the team, the call is refused `403` `key_workspace_not_member`, with a message naming the team, and never acts in another workspace; choose another workspace for the key. A call that sends `X-Tenant-Id` naming any workspace but the key's is refused `403` `key_workspace_mismatch`: change the key's workspace instead. A suspended team workspace is refused `402` as it is for a signed-in member. A key of another person's, a revoked key or none answers `404` "API key not found or already revoked".
 
@@ -595,12 +597,15 @@ The vault is where AEGIS keeps credentials: the connections you store for your a
 | `GET` | `/v1/credentials/oauth/callback` | You | Where the provider returns after you approve. |
 | `POST` | `/v1/credentials/oauth/device/poll` | You | Poll a device-code connection. |
 | `GET` | `/v1/credentials/{id}` | Owner, team, operator | One connection's metadata. |
+| `PATCH` | `/v1/credentials/{id}` | Owner, team manager | Rename the connection, of any type, with `{"label": "<label>"}`: answered `{"credential": <the connection>}`. A [remote MCP server's](/docs/zaru/mcp-servers) other settings are changed on the same route. |
 | `POST` | `/v1/credentials/{id}/rotate` | Owner, team manager, operator | Replace the stored value. |
 | `DELETE` | `/v1/credentials/{id}` | Owner, team manager, operator | Revoke the connection: its value and its record are deleted in one act. A revoked connection is not listed, and its id answers `404` afterwards. |
 | `POST` | `/v1/credentials/{id}/introspect` | Owner, team manager, operator | Check a remote tool server's token again and record what it reaches. |
 | `GET` | `/v1/credentials/{id}/grants` | Owner, team, operator | Who the connection is granted to. |
 | `POST` | `/v1/credentials/{id}/grants` | Owner, team manager, operator | Grant the connection. |
 | `DELETE` | `/v1/credentials/{id}/grants/{grant_id}` | Owner, team manager, operator | Remove a grant. |
+
+Every connection has a label saying what it is for: 1 to 128 characters once surrounding spaces are trimmed, stored trimmed. A label that is blank or only spaces, when storing a key or renaming a connection, is refused `400` `{"error": "label_refused", "message": "A credential's label says what it is for: give it 1 to 128 characters, not only spaces."}` with nothing stored. A mailbox connected with no label is labelled with its address.
 
 A connection that does not exist, or one you may not reach, answers `404` `{"error": "Credential binding not found"}`, the same for both, so an id cannot be probed. An operator is refused the list and the writes with `403` `{"error": "Consumer or tenant user identity required"}`.
 
@@ -903,6 +908,7 @@ Register, read, rotate and remove the webhook sources of the active workspace. T
 | `event_header` | string                | The header the event is read from. Default `X-GitHub-Event`                                                  |
 | `when`         | `map[pointer, value]` | JSON pointer into the payload and the value it must equal; a trailing `*` makes the value a prefix           |
 | `inputs`       | object                | The workflow input: a value starting with `/` is a JSON pointer into the payload, any other value a literal; nested objects and lists are built the same way |
+| `note`         | string                | Optional. What the source is for, up to 200 characters; stored trimmed, and a blank note is none. The `name` is the source's label |
 
 A source is answered as:
 
@@ -915,6 +921,7 @@ A source is answered as:
   "event_header": "X-GitHub-Event",
   "when": { "/ref": "refs/heads/main" },
   "inputs": { "commit": "/after" },
+  "note": "deploys the docs site on every push to main",
   "owner": "<the registering person's subject>",
   "created_by": "<the registering person's subject>",
   "created_at": "2026-12-13T10:00:00+00:00"
@@ -990,6 +997,20 @@ A field not listed here is refused.
 | `422` | `proposed_run_not_supported` | `content.proposed` is `true` |
 | `422` | `workflow_not_started` | The workflow does not exist in the workspace, or could not start; the key is free again |
 | `503` | `receipts_unavailable` | The key could not be checked; send it again |
+## Git Repositories
+
+Your git repository bindings: a repository cloned into a workspace volume and mounted in a run at `/workspace/{label}`.
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `POST` | `/v1/storage/git` | `volume:write` | Bind a repository from `repo_url`, `label`, an optional `note` and the clone settings, and start its clone. |
+| `GET` | `/v1/storage/git` | `volume:read` | Your bindings. |
+| `GET` | `/v1/storage/git/{id}` | `volume:read` | One binding. |
+| `PATCH` | `/v1/storage/git/{id}` | `volume:write` | Set the binding's `note`, or clear it with a blank note or `null`. Nothing else about a binding changes after it is made. |
+| `DELETE` | `/v1/storage/git/{id}` | `volume:write` | Delete the binding and its volume. |
+| `POST` | `/v1/storage/git/{id}/refresh` | `volume:write` | Fetch the remote again. |
+
+A binding's `label` is the directory it mounts at, so it is letters, digits, `.`, `_` and `-` only, and is neither `.` nor `..`. Any other label is refused `422` and no binding is made: what the repository is for goes in its `note`, up to 200 characters, stored trimmed. A binding is answered with its `note` and `mountable`. `mountable` is `false` only for a binding made before labels were checked, whose label no run can mount; it is kept as it is, and Zaru shows "This label can't be mounted; create a new binding". Another person's binding answers `404`.
 
 ---
 

@@ -965,6 +965,7 @@ These tools manage the registry directly. They take a manifest YAML and register
 | ---------- | -------- | ----------------------------------- | ------------------------------------------------------ |
 | `repo_url` | Yes      | —                                   | Repository URL (`https://...` or `git@...`)            |
 | `label`    | Yes      | —                                   | Binding name; clone is mounted at `/workspace/{label}` |
+| `note`     | No       | —                                   | What the repository is for, up to 200 characters       |
 | `git_ref`  | No       | `{ kind: "branch", value: "main" }` | Branch, tag, or commit to check out                    |
 | `shallow`  | No       | `true`                              | Shallow clone                                          |
 
@@ -976,6 +977,8 @@ These tools manage the registry directly. They take a manifest YAML and register
   "git_ref": { "kind": "branch", "value": "main" }
 }
 ```
+
+A `label` is the directory the clone is mounted at, so it is letters, digits, `.`, `_` and `-` only, and is neither `.` nor `..`. Any other label is refused and no binding is made: say what the repository is for in its `note`. A binding is answered with its `note` and `mountable`; `mountable` is `false` only for a binding made before labels were checked, whose label no run can mount. Such a binding is kept as it is; to use the repository, create a new binding with a label that mounts.
 
 **`aegis.git.status`** — Check clone/refresh status for a binding by `binding_id`.
 
