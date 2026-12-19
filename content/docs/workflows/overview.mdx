@@ -621,6 +621,27 @@ The states below are the ones whose definition differs from the Forge's. `ANALYZ
 
 A `draft_only` run never reaches `LAND`, and so never cuts. Its inputs are the Forge's `task`, `test_command`, `test_image`, `context` and `draft_only`, with `draft_only` true (the default) ending the run with the change on the run's lane and the trunk untouched, and one more, `cut`, the name of the cut the landed run becomes.
 
+## Carbon Tree Check
+
+**Carbon Tree Check** is a built-in workflow, `carbon-tree-check` 1.0.0, that runs a check on a lane of one of your Carbon Forge trees and gives its verdict on that lane. Start it on the lane, under the starting call's `trees` as `[{workspace, path, lane}]`. The lane is materialized into the run's volume and pinned to its composition, as for any [run on a lane](/docs/reference/workflow-manifest#trees-of-a-run).
+
+```text
+CHECK ─► APPROVE (verdict success) ─► COMPLETE
+  │ exit non-zero
+  ▼
+REPORT_FAILURE (verdict failure, the check's output as its note) ─► CHECK_FAILED
+APPROVE or REPORT_FAILURE refused ─► VERDICT_REFUSED
+```
+
+| State | Kind | What it does |
+|---|---|---|
+| `CHECK` | `ContainerRun` | Copies `check_dir` (default the tree's root) to the container's own disk and runs `check_command` there, in `image` (default `node:24-bookworm`). It reads no secret, and nothing it writes changes the tree. |
+| `APPROVE` | Action `tool_call` on [`carbon-forge.lanes.approve`](/docs/reference/workflow-manifest#a-runs-verdict-on-its-lane-carbon-forgelanesapprove) | Gives the verdict `success` on the lane. |
+| `REPORT_FAILURE` | Action `tool_call` on `carbon-forge.lanes.approve` | Gives the verdict `failure`, with the end of the check's output as its note. |
+| `COMPLETE`, `CHECK_FAILED`, `VERDICT_REFUSED` | Action `update_blackboard` | Write `outcome` (`approved`, `check_failed` or `verdict_refused`) and `sentence`, the check's output or Carbon Forge's refusal. |
+
+The verdict is bound to the composition the run checked: an approval at a moved composition is refused as stale, and needs a new run. It counts for a landing rule that names `workflow:<carbon-tree-check's workflow id>` only through the run's SEAL mint attestation: the run's token carries the attestation of its workflow, lane and composition, and your Carbon Forge workspace trusts this node as an execution issuer and links the workspace. A lane under such a rule can land only after a check passed on exactly what lands. Carbon Tree Check never lands the lane itself: the landing is still yours, with `lanes.land` or a workflow that declares a `tree_land` step.
+
 ---
 
 ## Deploying and Managing Workflows

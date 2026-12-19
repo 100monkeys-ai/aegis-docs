@@ -504,6 +504,27 @@ The start also puts the run's tree on the Blackboard as `tree`: its `workspace` 
 | "trees are given to a workflow run at its start, never to an agent execution" | An agent's run names `trees`. |
 | "this run holds no tree" | A step mounts `tree` in a run whose start named none. |
 
+#### A run's verdict on its lane: `carbon-forge.lanes.approve`
+
+A run gives its verdict on the lane it started on with the existing `tool_call` action on Carbon Forge's `lanes.approve`. There is no separate action for it. The call goes with the run's own execution token, which is minted with `lanes.approve` in its reach because the manifest names that tool. The arguments name the lane at the composition the run checked, from the run's `tree` on the Blackboard:
+
+```yaml
+APPROVE:
+  kind: Action
+  action: tool_call
+  args:
+    tool: "carbon-forge.lanes.approve"
+    args: '{"workspace": {{{json tree.workspace}}}, "lane": {{{json tree.lane}}}, "composition_hash": {{{json tree.composition_hash}}}, "conclusion": "success" }'
+```
+
+- `conclusion` is `success` or `failure`. A `note` is optional: Carbon Forge keeps 1 to 1,024 characters.
+- The verdict counts for a landing rule naming the workflow (`workflow:<the workflow's id>`, optionally `@<version>`; a bare name is refused) only through the run's SEAL mint attestation, never through a workflow name the call passes. The run's token is minted with the attestation described in [Trees of a Run](#trees-of-a-run), and Carbon Forge counts the approval only when your Carbon Forge workspace trusts this node as an execution issuer and links the workspace to it, and the attested workflow, lane and composition are the ones the rule and the approval name.
+- An approval at a moved composition is refused as stale. If the lane changed after the run's start pinned it, Carbon Forge refuses the call with its own sentence, and the state fails with it. Check the lane again with a new run.
+- A run minted without an attestation never satisfies a gate: a run started from a trunk revision, a node holding no SEAL key, or a Carbon Forge server that answers no `origin`.
+- It only approves. Nothing in the tree or on the lane changes, and the lane does not land. Landing is a separate act: Carbon Forge's `lanes.land`, or a `tree_land` step the workflow declares.
+
+The built-in [Carbon Tree Check](/docs/workflows/overview#carbon-tree-check) is a check followed by this verdict.
+
 ### `spec.storage`
 
 | Field | Type | Description |
