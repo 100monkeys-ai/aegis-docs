@@ -5,13 +5,18 @@
 // documentation address ranges (192.0.2.0/24, 198.51.100.0/24,
 // 203.0.113.0/24).
 //
-// Reads every file git tracks except lockfiles and this script, and prints
+// Reads every file of the tree except lockfiles and this script, and prints
 // every line matching an identifier pattern as file:line. Exits 1 on any
 // hit, and on finding no file at all (a check that read nothing cannot fail).
 //
+// The tree is listed from the directory itself, never from git: a copy
+// materialized from Carbon has no .git, and no step depends on one. Every
+// .gitignore in the tree is honoured, each for the directory it sits in,
+// so what is read is what the repository holds; .git itself is never read.
+// A symlink is read as the file it names, as git lists it.
+//
 // Usage: node scripts/identifier-check.mjs   (npm run identifier:check)
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -59,9 +64,79 @@ const skipped = (file) =>
   file === self || /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/.test(file) ||
   /\.(png|jpe?g|gif|webp|ico|svg|woff2?|ttf|pdf)$/i.test(file);
 
-const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' })
-  .split('\0')
-  .filter((f) => f && !skipped(f))
+// One .gitignore line as a rule: a regular expression over a path relative
+// to the file's directory, whether it re-includes (!), and whether it
+// names only directories (a trailing /). A pattern with a slash before its
+// end is anchored to that directory; one without matches at any depth.
+const ignoreRule = (line) => {
+  let pattern = line.replace(/(?<!\\)\s+$/, '');
+  if (pattern === '' || pattern.startsWith('#')) return null;
+  const negate = pattern.startsWith('!');
+  if (negate) pattern = pattern.slice(1);
+  if (pattern.startsWith('\\')) pattern = pattern.slice(1);
+  const dirOnly = pattern.endsWith('/');
+  if (dirOnly) pattern = pattern.slice(0, -1);
+  const anchored = pattern.includes('/');
+  if (pattern.startsWith('/')) pattern = pattern.slice(1);
+  let body = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i];
+    if (c === '*' && pattern[i + 1] === '*') {
+      const slashAfter = pattern[i + 2] === '/';
+      body += slashAfter ? '(?:.*/)?' : '.*';
+      i += slashAfter ? 2 : 1;
+    } else if (c === '[' && pattern.indexOf(']', i + 2) > i) {
+      const end = pattern.indexOf(']', i + 2);
+      const set = pattern.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\');
+      body += `[${set}]`;
+      i = end;
+    } else if (c === '*') body += '[^/]*';
+    else if (c === '?') body += '[^/]';
+    else if (c === '\\' && i + 1 < pattern.length) body += pattern[++i].replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    else body += c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+  }
+  return { regex: new RegExp(`^${anchored ? '' : '(?:.*/)?'}${body}$`), negate, dirOnly };
+};
+
+// Whether a path is ignored: the last rule matching it wins, the deepest
+// .gitignore's rules last, each tested on the path relative to its own
+// directory.
+const ignored = (rules, rel, isDir) => {
+  let out = false;
+  for (const { base, rule } of rules) {
+    if (rule.dirOnly && !isDir) continue;
+    if (base !== '' && !rel.startsWith(`${base}/`)) continue;
+    if (rule.regex.test(base === '' ? rel : rel.slice(base.length + 1))) out = !rule.negate;
+  }
+  return out;
+};
+
+const listTree = (dir, base, inherited, out) => {
+  const own = path.join(dir, '.gitignore');
+  const rules = existsSync(own)
+    ? [
+        ...inherited,
+        ...readFileSync(own, 'utf8')
+          .split(/\r?\n/)
+          .map(ignoreRule)
+          .filter(Boolean)
+          .map((rule) => ({ base, rule })),
+      ]
+    : inherited;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = base === '' ? entry.name : `${base}/${entry.name}`;
+    if (entry.isDirectory()) {
+      if (entry.name === '.git' || ignored(rules, rel, true)) continue;
+      listTree(path.join(dir, entry.name), rel, rules, out);
+    } else if ((entry.isFile() || entry.isSymbolicLink()) && !ignored(rules, rel, false)) {
+      out.push(rel);
+    }
+  }
+  return out;
+};
+
+const files = listTree(root, '', [], [])
+  .filter((f) => !skipped(f))
   .sort();
 
 const hits = [];
@@ -82,7 +157,7 @@ for (const file of files) {
 }
 
 if (files.length === 0) {
-  console.error('identifier check: git tracks no file here; nothing was checked');
+  console.error('identifier check: found no file here; nothing was checked');
   process.exit(1);
 }
 if (hits.length > 0) {
