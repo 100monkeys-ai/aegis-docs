@@ -285,15 +285,47 @@ The FUSE daemon gathers each open file's writes in its own memory, never on the 
 - any file on the mount is renamed (every open file's bytes are passed on first);
 - the volume is unmounted at the end of the execution.
 
-A write is stored once the call that passed it on has returned successfully. If storing fails, that call returns the error (for example `EIO` from `close` or `fsync`), so a program that checks the result of `close` or `fsync` knows whether its data was stored. Deleting a file discards its gathered bytes.
+What happens to the bytes then depends on whether the orchestrator serving the mount writes the volume through or writes it back.
+
+### Written through
+
+The orchestrator stores the bytes in SeaweedFS before the call that passed them on returns. If storing fails, that call returns the error (for example `EIO` from `close` or `fsync`), so a program that checks the result of `close` or `fsync` knows whether its data was stored. Deleting a file discards its gathered bytes.
+
+A volume is written through when it is not on SeaweedFS, when the orchestrator is not a member of an [active-active cluster](/docs/deployment/active-active-cluster), and on any host that does not hold the volume's lease.
+
+### Written back
+
+In a cluster, each host that mounts a SeaweedFS volume holds the volume's **lease** while the volume is mounted there; one host holds a volume's lease at a time. The holder keeps the files and directories the volume gains there in a **write-back queue**, in the orchestrator's memory, and sends them to SeaweedFS in batches. Each queued file's create and its contents go as one request, and the whole batch goes on one stream.
+
+The queue holds only what is new: files and directories created under the lease and not yet sent, and the writes to them. Every other change (a write to a file already in storage, a delete of one, and every rename) first sends what the queue holds, then goes straight to storage as above.
+
+A volume's queue is sent:
+
+- when its oldest change is 2 seconds old;
+- when it holds 4,096 changes or 64 MiB;
+- when the queues of the host hold 256 MiB between them (the largest is sent first);
+- before a write that would take it past 128 MiB;
+- when a program on the volume calls `fsync`, `fdatasync` or `fsync` on a directory: the call returns once everything the volume's queue held is stored;
+- when another host asks for it (see [What another mount sees, and when](#what-another-mount-sees-and-when));
+- before the lease is released, when the volume is unmounted at the end of the step;
+- when the orchestrator stops.
+
+On a written-back volume, a successful `close` means the bytes reached the orchestrator, not that they are stored. A program that needs to know its data is stored calls `fsync` and checks the result:
+
+- **Storage unreachable, or a request timed out:** the call returns `EIO` and the queue keeps what it held; the next send tries again.
+- **SeaweedFS refused an entry:** the call returns `EIO`. The refused entry is not sent again.
+- **The lease was lost:** another host now holds the volume. Before each batch the holder confirms the lease, and SeaweedFS refuses an entry stamped with an older lease than the one already there, so a host that lost the lease cannot overwrite what the new holder wrote. The queue is dropped: its files and directories are not stored, the call returns `EIO`, and the count of dropped changes is added to `aegis_write_back_dropped_total`.
+
+A send no call is waiting on (by age, by size, or for another host) has no call to return an error to. The orchestrator logs the failure and counts it. A queue that could not reach storage is kept, and a later `fsync` returns `EIO` if sending it fails again; the files of a dropped queue are simply absent from the volume.
 
 ### What another mount sees, and when
 
-A program reading the file it writes, on the same mount, sees its own writes at once.
+A program reading the file it writes, on the same mount, sees its own writes at once. On the host holding the lease, every mount of the volume reads queued files and directories from the queue.
 
 Another mount of the same volume (a `ReadOnly` mount by another execution, or a later execution) reads through its own FUSE daemon and orchestrator from SeaweedFS:
 
 - It sees a write once the writer's daemon has passed it on, as listed above. Bytes still gathered in the writer's daemon (a file open and being written, not yet closed, synced or past 2 MiB) are not visible to it.
+- A host that mounts a volume whose lease another host holds asks the holder to send its queue, and reads or writes the volume only once the holder has sent it, or once no live holder remains. The holder renews its leases every 2 seconds and sees the request on its next renewal; while the request stands, it writes the volume through. If the holder neither sends its queue nor lets its lease run out within 40 seconds, the operation fails with `EIO`. A read of the volume through the API, on a host that has not mounted it, asks the same way.
 - Each mount's kernel holds a file's attributes (such as its size) and directory entries for up to 1 second, so another mount can see the old size or listing for up to a second after a change is stored.
 - File contents are read again from the orchestrator each time the file is opened; a file kept open can serve pages its kernel already read.
 
@@ -301,8 +333,10 @@ Each orchestrator keeps a cache, in memory only, of the file and directory entri
 
 ### What a crash loses
 
-- **The FUSE daemon or the host stops mid-step:** the bytes gathered for files not yet passed on are lost: for each file being written, at most what was written since it was last closed, synced or passed 2 MiB of writes. Every file closed or synced before the crash is stored whole.
-- **The orchestrator stops:** a write being passed on at that moment fails, and the program sees the error from the `close`, `fsync` or `write` that passed it on. Nothing already stored is lost.
+- **The FUSE daemon or the host stops mid-step:** the bytes gathered for files not yet passed on are lost: for each file being written, at most what was written since it was last closed, synced or passed 2 MiB of writes. On a written-back volume, what the host's write-back queue holds is lost with it (see the next item).
+- **The orchestrator stops:** a write being passed on at that moment fails, and the program sees the error from the `close`, `fsync` or `write` that passed it on. On a written-through volume, nothing already stored is lost. On a written-back volume:
+  - an orchestrator that shuts down sends every queue before it exits, and logs any queue it could not send;
+  - an orchestrator that crashes, or is killed, loses what its queues held: at most the new files and directories of the last 2 seconds, 4,096 changes or 64 MiB per volume. Every file synced with `fsync` before the crash is stored whole.
 - How many copies of stored data SeaweedFS keeps is its replication setting (see [Replication](#replication)).
 
 ## Volume Lifecycle
