@@ -1,20 +1,20 @@
 ---
 title: "Importing Community Skills"
-description: "Use the built-in skill-import workflow to convert community SKILL.md definitions into AEGIS agent baselines"
+description: "Use the built-in skill-import workflow to convert a community SKILL.md definition into an AEGIS agent and register it on your approval"
 ---
 
 ## Overview
 
 The `skill-import` workflow automates the process of importing behavioral definitions from the [agentskills.io](https://agentskills.io) community ecosystem and converting them into fully configured AEGIS agent manifests.
 
-Rather than coupling agent definitions directly to an external registry at runtime, AEGIS treats skill import as an explicit, auditable pipeline whose result you read before you register it.
+Rather than coupling agent definitions directly to an external registry at runtime, AEGIS treats skill import as an explicit, auditable pipeline: you read the composed manifest, and the agent is registered only when you approve it.
 
 ## How It Works
 
-The workflow follows a four-state pipeline:
+The workflow follows a six-state pipeline:
 
 ```text
-FETCH → PARSE_AND_VALIDATE → COMPOSE_MANIFEST → COMPLETE
+FETCH → PARSE_AND_VALIDATE → COMPOSE_MANIFEST → REVIEW → REGISTER → COMPLETE
 ```
 
 | State | Type | Purpose |
@@ -22,11 +22,15 @@ FETCH → PARSE_AND_VALIDATE → COMPOSE_MANIFEST → COMPLETE
 | **FETCH** | ContainerRun | Downloads the SKILL.md from its URL, in a container with egress |
 | **PARSE_AND_VALIDATE** | Agent | Extracts frontmatter, validates safety and coherence |
 | **COMPOSE_MANIFEST** | Agent | Generates a complete AEGIS agent manifest |
-| **COMPLETE** | Action | Puts the composed manifest in the run's output |
+| **REVIEW** | Human | Shows you the composed manifest and waits for `approve` or `reject` |
+| **REGISTER** | Action | Registers the manifest as your agent, with the action [`agent_create`](/docs/reference/workflow-manifest#kind-action) |
+| **COMPLETE** | Action | Records the registered agent's name and version |
 
 A fetch that fails, or a skill that fails validation, ends in **FAILED**, whose output says why.
 
-The run registers nothing. Its output carries the composed `manifest`; read it, save it to a file and register it yourself:
+At **REVIEW**, answer `approve` to register the agent or `reject` to discard it. With no answer within an hour, the run takes `reject`. A rejected run ends in **REJECTED** and registers nothing.
+
+**REGISTER** registers the agent in your tenant, as you, the way `aegis.agent.create` does. If the registration is refused, for example because that name and version is already registered, the run ends in **NOT_REGISTERED**. Its output gives the reason and the composed `manifest`, so you can change the manifest and register it yourself:
 
 ```bash
 aegis agent deploy doc-writer.yaml
