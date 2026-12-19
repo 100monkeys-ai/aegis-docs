@@ -44,7 +44,7 @@ This separation is intentional: the user's tier context is about what the user c
 
 ### What `aegis-system-agent-runtime` excludes
 
-- Destructive platform operations (`aegis.agent.delete`, `aegis.workflow.delete`, `aegis.task.remove`)
+- Destructive platform operations (`aegis.task.remove`)
 - Orchestrator commands (`aegis.system.info`, `aegis.system.config`)
 - Any tool not explicitly listed above
 
@@ -69,8 +69,6 @@ Because `aegis-system-agent-runtime` is built in, you do not define it in `aegis
     - tool_pattern: "aegis.task.execute"
     - tool_pattern: "aegis.execution.file"
   deny_list:
-    - "aegis.agent.delete"
-    - "aegis.workflow.delete"
     - "aegis.task.remove"
     - "aegis.system.info"
     - "aegis.system.config"
@@ -302,8 +300,6 @@ The `aegis-system-operator` SecurityContext grants platform operators access to 
     # Execute pipeline commands
     - tool_pattern: "aegis.execute.*"
     # Destructive commands (operator-only)
-    - tool_pattern: "aegis.agent.delete"
-    - tool_pattern: "aegis.workflow.delete"
     - tool_pattern: "aegis.task.remove"
     # Orchestrator commands (operator-only)
     - tool_pattern: "aegis.system.info"
@@ -318,14 +314,14 @@ Built-in tools exposed by the orchestrator are classified into three categories:
 | Category | Description | Availability |
 |----------|-------------|-------------|
 | **Safe commands** | Read operations, agent creation, workflow execution, execute pipeline, file/command tools | All tiers (Free through Enterprise) and operators |
-| **Destructive commands** | Permanent deletions — `aegis.agent.delete`, `aegis.workflow.delete`, `aegis.task.remove` | Admitted only by `aegis-system-operator`; each acts within the caller's own tenant |
+| **Destructive commands** | Permanent deletions — `aegis.task.remove` | Admitted only by `aegis-system-operator`; each acts within the caller's own tenant |
 | **Orchestrator commands** | System introspection and configuration — `aegis.system.info`, `aegis.system.config` | Operator-only |
 
-The destructive commands are tenant-scoped, not operator-only: a call deletes only within the caller's tenant. No consumer tier and no tenant user context admits them:
+The destructive command is tenant-scoped, not operator-only: a call deletes only within the caller's tenant. No consumer tier and no tenant user context admits it:
 
-1. `aegis.agent.delete` — permanently remove an agent definition
-2. `aegis.workflow.delete` — permanently remove a workflow definition
-3. `aegis.task.remove` — permanently remove a task from the execution queue
+1. `aegis.task.remove` — permanently remove a task from the execution queue
+
+Agents and workflows are never deleted. A version leaves its tenant's lists by `aegis.agent.archive` or `aegis.workflow.archive`, which every tier admits, and comes back by `unarchive`.
 
 The two orchestrator commands are operator-only:
 
@@ -383,7 +379,7 @@ Its tools are the `aegis-system-operator` context's, less:
 
 - `aegis.system.info` and `aegis.system.config`: operator-only;
 - `aegis.attachment.read`: system tier only;
-- `aegis.agent.delete`, `aegis.workflow.delete` and `aegis.task.remove`: admitted by the operator context alone.
+- `aegis.task.remove`: admitted by the operator context alone.
 
 The orchestrator enforces the context's ownership:
 

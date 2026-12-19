@@ -11,7 +11,7 @@ Unlike execution tools (like `fs.*` or `cmd.run`), management tools interact dir
 
 These are MCP tool names, not shell commands. For the terminal CLI, use the separate [CLI Reference](/docs/reference/cli).
 
-The workflow management surface exposed through MCP is `aegis.workflow.list`, `aegis.workflow.search`, `aegis.workflow.validate`, `aegis.workflow.create`, `aegis.workflow.update`, `aegis.workflow.export`, `aegis.workflow.delete`, `aegis.workflow.run`, `aegis.workflow.wait`, `aegis.workflow.status`, `aegis.workflow.executions.list`, `aegis.workflow.executions.get`, `aegis.workflow.generate`, `aegis.workflow.logs`, `aegis.workflow.cancel`, `aegis.workflow.signal`, and `aegis.workflow.remove`. The task management surface includes `aegis.task.execute`, `aegis.task.status`, `aegis.task.wait`, `aegis.task.list`, `aegis.task.logs`, `aegis.task.cancel`, and `aegis.task.remove`. The execute surface includes `aegis.execute.intent` and `aegis.execute.status` for the intent-to-execution pipeline. The agent management surface also includes `aegis.agent.search` for semantic search, `aegis.agent.logs` for retrieving agent-level activity logs, and `aegis.agent.wait` (alias for `aegis.task.wait`) for blocking until an agent execution completes. The tool discovery surface includes `aegis.tools.list` and `aegis.tools.search` for programmatic enumeration and search of the available tool catalog. The runtime discovery surface includes `aegis.runtime.list` for enumerating the valid entries in the `StandardRuntimeRegistry` — agents that create or update manifests should call this tool before writing `spec.runtime` fields.
+The workflow management surface exposed through MCP is `aegis.workflow.list`, `aegis.workflow.search`, `aegis.workflow.validate`, `aegis.workflow.create`, `aegis.workflow.update`, `aegis.workflow.export`, `aegis.workflow.archive`, `aegis.workflow.unarchive`, `aegis.workflow.versions`, `aegis.workflow.run`, `aegis.workflow.wait`, `aegis.workflow.status`, `aegis.workflow.executions.list`, `aegis.workflow.executions.get`, `aegis.workflow.generate`, `aegis.workflow.logs`, `aegis.workflow.cancel`, `aegis.workflow.signal`, and `aegis.workflow.remove`. The task management surface includes `aegis.task.execute`, `aegis.task.status`, `aegis.task.wait`, `aegis.task.list`, `aegis.task.logs`, `aegis.task.cancel`, and `aegis.task.remove`. The execute surface includes `aegis.execute.intent` and `aegis.execute.status` for the intent-to-execution pipeline. The agent management surface also includes `aegis.agent.search` for semantic search, `aegis.agent.logs` for retrieving agent-level activity logs, and `aegis.agent.wait` (alias for `aegis.task.wait`) for blocking until an agent execution completes. The tool discovery surface includes `aegis.tools.list` and `aegis.tools.search` for programmatic enumeration and search of the available tool catalog. The runtime discovery surface includes `aegis.runtime.list` for enumerating the valid entries in the `StandardRuntimeRegistry` — agents that create or update manifests should call this tool before writing `spec.runtime` fields.
 
 <Callout type="info">
   For complete input and output schemas for every management tool, see the [MCP Tool Reference](/docs/reference/mcp-tool-reference). This page documents usage patterns, examples, and version safety rules.
@@ -25,6 +25,10 @@ All creation and update tools in the management suite respect AEGIS's strict ver
 - **Recommendations**: It is generally recommended to increment the `version` in the manifest rather than using `force`, ensuring a clear audit trail.
 
 ---
+
+<Callout type="info">
+  In a Zaru chat, agents and workflows are built by generation: a chat turn that calls `aegis.agent.create`, `update`, `archive`, `unarchive`, `promote` or `demote`, or the same `aegis.workflow.*` tools, is refused `403 GENERATE_ONLY_IN_CHAT`, and `aegis.agent.generate` or `aegis.workflow.generate` does the work. An external MCP client connected with an API key, and a workflow run's own calls, have the full set.
+</Callout>
 
 ## Agent Management Tools
 
@@ -60,15 +64,80 @@ Retrieves the raw YAML manifest of a deployed agent.
 
 **Returns:** A JSON object containing `manifest_yaml` (string) and agent metadata.
 
-### `aegis.agent.delete`
+### `aegis.agent.archive`
 
-Permanently removes an agent from the registry. Cannot be undone.
+Archives one version of an agent: it leaves your lists and no longer starts. Nothing is deleted; `aegis.agent.unarchive` brings it back. A built-in's status is set by its deploy and is refused.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `agent_id` | `string` | ✅ | — | UUID of the agent to remove. |
+| `name` | `string` | ✅ | — | The agent's name or UUID. |
+| `version` | `string` | ❌ | — | The version to archive. Required when the name has several versions. |
 
-**Returns:** A JSON object confirming deletion with `agent_id` and `deleted: true`.
+**Returns:** `changed: true` with the row's `id`, `name`, `version` and `status`; otherwise `changed: false` and an `error` sentence, such as `'triage' has 2 versions; name the version`.
+
+### `aegis.agent.unarchive`
+
+Unarchives one archived version of an agent, so it is listed and starts again. Takes the same parameters and returns the same answer as `aegis.agent.archive`.
+
+### `aegis.agent.versions`
+
+Lists every version of an agent by name, newest first, archived ones included.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `name` | `string` | ✅ | — | The agent's name. |
+
+**Returns:** `count` and `versions`, each with `id`, `version`, `status` (`active` or `archived`), `scope` and `created_at`.
+
+### `aegis.agent.promote`
+
+Promotes one of your agents to `global` scope, where every tenant can run it. Only an operator may: whether the caller is one comes from the identity it is authenticated as, never from anything the call names, and every change is recorded in the admin audit log.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `name` | `string` | ✅ | — | Agent name or ID. |
+| `target_scope` | `string` | ❌ | `"global"` | `"tenant"` or `"global"`. |
+| `tenant_id` | `string` | ❌ | local tenant | Optional tenant override. |
+
+**Returns:**
+
+```json
+{
+  "tool": "aegis.agent.promote",
+  "promoted": true,
+  "agent_id": "a1b2c3d4-5678-9abc-def0-123456789abc",
+  "name": "example-agent",
+  "previous_scope": "tenant",
+  "new_scope": "global"
+}
+```
+
+A refusal answers `"promoted": false` with an `error` sentence.
+
+### `aegis.agent.demote`
+
+Demotes a `global` agent to `tenant` scope. Only an operator may: whether the caller is one comes from the identity it is authenticated as, never from anything the call names, and every change is recorded in the admin audit log.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `name` | `string` | ✅ | — | Agent name or ID. |
+| `target_scope` | `string` | ❌ | `"tenant"` | `"tenant"` or `"global"`. |
+| `tenant_id` | `string` | ❌ | local tenant | Optional tenant override. |
+
+**Returns:**
+
+```json
+{
+  "tool": "aegis.agent.demote",
+  "demoted": true,
+  "agent_id": "a1b2c3d4-5678-9abc-def0-123456789abc",
+  "name": "example-agent",
+  "previous_scope": "global",
+  "new_scope": "tenant"
+}
+```
+
+A refusal answers `"demoted": false` with an `error` sentence.
 
 ### `aegis.agent.generate`
 
@@ -238,15 +307,30 @@ Retrieves the raw YAML manifest of a registered workflow.
 
 **Returns:** A JSON object containing `manifest_yaml` (string) and workflow metadata.
 
-### `aegis.workflow.delete`
+### `aegis.workflow.archive`
 
-Permanently removes a workflow from the registry. Cannot be undone.
+Archives one version of a workflow: it leaves your lists and no longer runs. Nothing is deleted; `aegis.workflow.unarchive` brings it back. A built-in's status is set by its deploy and is refused.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `name` | `string` | ✅ | — | The name of the workflow to remove. |
+| `name` | `string` | ✅ | — | The workflow's name or UUID. |
+| `version` | `string` | ❌ | — | The version to archive. Required when the name has several versions. |
 
-**Returns:** A JSON object confirming deletion with `workflow_id` and `deleted: true`.
+**Returns:** `changed: true` with the row's `id`, `name`, `version` and `status`; otherwise `changed: false` and an `error` sentence, such as `'triage' has 2 versions; name the version`.
+
+### `aegis.workflow.unarchive`
+
+Unarchives one archived version of a workflow, so it is listed and runs again. Takes the same parameters and returns the same answer as `aegis.workflow.archive`.
+
+### `aegis.workflow.versions`
+
+Lists every version of a workflow by name, newest first, archived ones included.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `name` | `string` | ✅ | — | The workflow's name. |
+
+**Returns:** `count` and `versions`, each with `id`, `version`, `status` (`active` or `archived`), `scope` and `created_at`.
 
 ### `aegis.workflow.run`
 

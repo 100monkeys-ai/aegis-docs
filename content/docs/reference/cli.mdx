@@ -43,16 +43,15 @@ Supported structured-output commands include agent, task, workflow, node, config
 | `aegis profile`        | Choose the profile your tool calls name.                                        |
 | `aegis workspace`      | Choose the workspace you act in: your own or a team's.                          |
 | `aegis secret`         | Write, list and delete your secrets; each change waits for your approval.       |
-| `aegis credential`     | Store, connect, list, get, disconnect, delete and grant credential bindings.    |
 | `aegis db`             | Run a read-only SQL file against your team workspace's database.                 |
-| `aegis host-state`     | List, get, plan and apply the declared state of your edge hosts.                |
-| `aegis provider-state` | List, get, plan and apply declared objects at a provider.                       |
+| `aegis host-state`     | List, show, plan and apply the declared state of your edge hosts.               |
+| `aegis provider-state` | List, show, plan and apply declared objects at a provider.                      |
 | `aegis seal`           | Call one tool over a SEAL session, or send a signed envelope from a file.       |
 | `aegis task`           | Execute agents and inspect execution records.                                   |
 | `aegis node`           | Perform cluster node bootstrap and peer operations.                             |
 | `aegis config`         | Show, validate, or generate config files.                                       |
-| `aegis agent`          | Deploy, run, inspect, remove, log, or generate agents.                          |
-| `aegis workflow`       | Validate, deploy, run, inspect, signal, cancel, remove, promote, demote, and generate workflows. |
+| `aegis agent`          | Deploy, inspect, remove, log, or generate agents.                               |
+| `aegis workflow`       | Validate, deploy, run, inspect, signal, cancel, remove, and generate workflows. |
 | `aegis update`         | Pull images, restart services, run migrations, and refresh built-ins.           |
 | `aegis init`           | Guided first-time setup wizard.                                                 |
 | `aegis down`           | Stop the local Docker Compose stack.                                            |
@@ -277,81 +276,6 @@ aegis db query --workspace t-3f2a9c1e-7b4d-4e8a-9c5f-1d2e3f4a5b6c --file q.sql
 
 The query runs inside the orchestrator ([`POST /v1/db/query`](/docs/reference/rest-api#database-query)). The file is one statement. It runs in a read-only transaction, with a 30-second timeout, and at most 5000 rows are printed. The CLI never holds the database URL. A refusal is printed with its sentence, such as "This workspace's store holds no planetscale/pgq-reader with a field url.", and no refusal names any part of the URL.
 
-## `aegis credential`
-
-Stores and reads credential bindings, and grants them to an agent, a workflow, or every agent. A binding is a provider API key or an OAuth connection.
-
-### `aegis credential store`
-
-Stores a provider API key.
-
-```bash
-aegis credential store --provider example-provider --label desk --value example-key
-aegis credential store --provider example-provider --label desk --scope personal --value example-key
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--provider <name>` | required | Provider name. |
-| `--label <label>` | required | Label for the binding. |
-| `--scope <scope>` | `personal` | `personal`, or `team:` and a team id. |
-| `--value <key>` | required | The API key. |
-
-### `aegis credential connect`
-
-Starts an OAuth authorization for a provider.
-
-```bash
-aegis credential connect --provider github --redirect-uri https://example.com/oauth/callback
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--provider <name>` | required | Provider name. |
-| `--redirect-uri <uri>` | required | Redirect URI registered with the provider. |
-
-### `aegis credential list`
-
-Lists the credential bindings the current identity can read.
-
-```bash
-aegis credential list
-```
-
-### `aegis credential get <id>`
-
-Shows one credential binding.
-
-```bash
-aegis credential get b1c2d3e4-0000-0000-0000-000000000001
-```
-
-### `aegis credential disconnect <id>` and `aegis credential delete <id>`
-
-Both delete the binding. `disconnect` is the OAuth form of the same delete.
-
-```bash
-aegis credential disconnect b1c2d3e4-0000-0000-0000-000000000001
-aegis credential delete b1c2d3e4-0000-0000-0000-000000000001
-```
-
-### `aegis credential grant`
-
-Grants a binding, lists its grants, or revokes one.
-
-```bash
-aegis credential grant add b1c2d3e4-0000-0000-0000-000000000001 --target-type agent --target-id a1b2c3d4-0000-0000-0000-000000000001
-aegis credential grant add b1c2d3e4-0000-0000-0000-000000000001 --target-type all_agents
-aegis credential grant list b1c2d3e4-0000-0000-0000-000000000001
-aegis credential grant revoke b1c2d3e4-0000-0000-0000-000000000001 g1a2b3c4-0000-0000-0000-000000000001
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--target-type <type>` | required on `add` | `agent`, `workflow`, or `all_agents`. |
-| `--target-id <uuid>` | — | Target id. Required for `agent` and `workflow`. |
-| `--granted-by <string>` | — | Who granted it, recorded for the audit. |
-
 ## `aegis host-state` and `aegis provider-state`
 
 The states registered in the workspace you act in: a [HostState](/docs/guides/host-state) declares the state of a set of edge hosts, a [ProviderState](/docs/guides/provider-state) declares objects at a provider. The two groups have the same four subcommands. Each calls the tool of the same name over a SEAL session (`aegis.host_state.list`, `aegis.host_state.get`, `aegis.host_state.plan`, `aegis.host_state.apply`, and the `aegis.provider_state.*` tools), so the same profile and approval gate apply as in Zaru and over MCP. Registering, changing and archiving a state are not CLI commands; use the tools or the [Configuration API](/docs/reference/configuration-api).
@@ -525,16 +449,24 @@ Starts the host-side FUSE daemon. The daemon connects to the orchestrator's gRPC
 
 ```bash
 aegis fuse-daemon start
-aegis fuse-daemon start --orchestrator-url grpc://127.0.0.1:50051
-aegis fuse-daemon start --mount-prefix /tmp/aegis-fuse-mounts
-aegis fuse-daemon start --listen-addr 0.0.0.0:50053
+aegis fuse-daemon start --orchestrator-url grpc://localhost:50051
+aegis fuse-daemon start --mount-prefix /tmp/aegis-fuse
+aegis fuse-daemon start --listen-addr 127.0.0.1:50053
 ```
 
-| Flag                 | Default                    | Description                                                                      |
-| -------------------- | -------------------------- | -------------------------------------------------------------------------------- |
-| `--orchestrator-url` | `grpc://127.0.0.1:50051`   | gRPC endpoint of the orchestrator to proxy FSAL operations through.              |
-| `--mount-prefix`     | `/tmp/aegis-fuse-mounts`   | Host directory under which per-volume FUSE mountpoints are created.              |
-| `--listen-addr`      | `0.0.0.0:50053`            | Address the FUSE daemon listens on for mount/unmount RPCs from the orchestrator. |
+| Flag                 | Default                  | Description                                                                      |
+| -------------------- | ------------------------ | -------------------------------------------------------------------------------- |
+| `--orchestrator-url` | `grpc://localhost:50051` | gRPC endpoint of the orchestrator to proxy FSAL operations through.              |
+| `--mount-prefix`     | `/tmp/aegis-fuse`        | Host directory under which per-volume FUSE mountpoints are created.              |
+| `--listen-addr`      | `127.0.0.1:50053`        | Address the FUSE daemon listens on for mount/unmount RPCs from the orchestrator. |
+
+### `aegis fuse-daemon stop`
+
+Stops the running FUSE daemon, unmounting all active FUSE mountpoints.
+
+```bash
+aegis fuse-daemon stop
+```
 
 ### `aegis fuse-daemon status`
 
@@ -710,12 +642,44 @@ Prints the stored manifest as YAML by default, or JSON when `--output json` is u
 aegis agent show a1b2c3d4-0000-0000-0000-000000000001
 ```
 
-### `aegis agent remove <AGENT_ID>`
+### `aegis agent archive <name> [--version <version>]`
 
-Removes a deployed agent by UUID.
+Archives one version of the agent: it leaves your lists and no longer starts. Nothing is deleted. Name the version when the agent has several.
 
 ```bash
-aegis agent remove a1b2c3d4-0000-0000-0000-000000000001
+aegis agent archive python-coder --version 1.0.0
+```
+
+### `aegis agent unarchive <name> [--version <version>]`
+
+Unarchives an archived version, so it is listed and starts again.
+
+```bash
+aegis agent unarchive python-coder --version 1.0.0
+```
+
+### `aegis agent versions <name>`
+
+Lists every version of the agent, newest first, with its status (`active` or `archived`) and scope.
+
+```bash
+aegis agent versions python-coder
+```
+
+### `aegis agent promote <name> [--to <scope>]`
+
+Promotes the agent to `global` scope (the default `--to`), where every tenant can run it. Only an operator may, and the change is recorded in the admin audit log.
+
+```bash
+aegis agent promote python-coder
+```
+
+### `aegis agent demote <name> [--to <scope>]`
+
+Demotes a global agent to `tenant` scope (the default `--to`). Only an operator may.
+
+```bash
+aegis agent demote python-coder
 ```
 
 ### `aegis agent logs <AGENT_ID_OR_NAME>`
@@ -734,27 +698,6 @@ aegis agent logs python-coder --verbose
 | `--follow`, `-f`  | `false` | Tail log output.                                   |
 | `--errors`, `-e`  | `false` | Show only error entries.                           |
 | `--verbose`, `-v` | `false` | Include verbose log output such as prompt details. |
-
-### `aegis agent run <agent>`
-
-Runs a deployed agent. `agent` is its UUID or its name.
-
-```bash
-aegis agent run code-reviewer --intent "Review the open change."
-aegis agent run a1b2c3d4-0000-0000-0000-000000000001 --input '{"path":"src/lib.rs"}' --wait
-aegis agent run code-reviewer --param path=src/lib.rs --follow
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--intent <text>` | — | Natural-language steering for this execution. |
-| `--input <json>` | — | Structured input, a JSON string. `-i` is the short form. |
-| `--param <key=value>` | — | One parameter. Repeatable. `-p` is the short form. |
-| `--attachments <json>` | — | A JSON array of attachments, inline or `@file.json`. Mutually exclusive with `--attachment`. |
-| `--attachment <volume_id:path>` | — | One file as `volume_id:path`. Repeatable. Mutually exclusive with `--attachments`. |
-| `--version <version>` | — | One version of the agent. |
-| `--follow` | `false` | Follow the execution logs. `-f` is the short form. |
-| `--wait` | `false` | Wait until the execution ends. `-w` is the short form. |
 
 ### `aegis agent generate --input <text>`
 
@@ -914,15 +857,6 @@ aegis workflow run review-pipeline --attachments @refs.json
 
 `--blackboard` merges on top of `spec.context` for that execution. Reserved workflow keys, including `workflow`, are rejected. The merged Blackboard becomes the live template context inside the Temporal worker and is forwarded into downstream Agent-state execution context.
 
-### `aegis workflow status <EXECUTION_ID>`
-
-Shows one workflow execution. It is the same record as [`aegis workflow executions get`](#aegis-workflow-executions-get-execution_id).
-
-```bash
-aegis workflow status a1b2c3d4-2222-0000-0000-000000000001
-aegis workflow status a1b2c3d4-2222-0000-0000-000000000001 --output json
-```
-
 ### `aegis workflow list`
 
 Lists registered workflows.
@@ -1006,38 +940,28 @@ aegis workflow logs a1b2c3d4-2222-0000-0000-000000000001 --transitions
 aegis workflow logs a1b2c3d4-2222-0000-0000-000000000001 --verbose
 ```
 
-### `aegis workflow promote <name-or-id>`
+### `aegis workflow archive <name> [--version <version>]`
 
-Sets a workflow's visibility to `tenant` or `global`. Any other `--to` is refused `400` with "invalid scope: '&lt;value&gt;'. Valid values: global, tenant". A change to the scope the workflow already has is refused `400` with "Invalid scope transition from &lt;from&gt; to &lt;to&gt;: must traverse through Tenant". A caller who is not `aegis:operator` or `aegis:admin` is refused `403` with "Scope changes require aegis:operator or aegis:admin role".
+Archives one version of the workflow: it leaves your lists and no longer runs. Nothing is deleted. Name the version when the workflow has several.
 
 ```bash
-aegis workflow promote dev-pipeline --to tenant
-aegis workflow promote dev-pipeline --to global
+aegis workflow archive dev-pipeline --version 1.0.0
 ```
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--to <scope>` | required | `tenant` or `global`. |
+### `aegis workflow unarchive <name> [--version <version>]`
 
-### `aegis workflow demote <name-or-id>`
-
-Sets a workflow's visibility to `tenant` or `global`. It calls the same route as `promote`, and the same refusals apply.
+Unarchives an archived version, so it is listed and runs again.
 
 ```bash
-aegis workflow demote dev-pipeline --to tenant
+aegis workflow unarchive dev-pipeline --version 1.0.0
 ```
 
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--to <scope>` | required | `tenant` or `global`. |
+### `aegis workflow versions <name>`
 
-### `aegis workflow delete <name>`
-
-Deletes a workflow from the registry.
+Lists every version of the workflow, newest first, with its status (`active` or `archived`) and scope.
 
 ```bash
-aegis workflow delete dev-pipeline
-aegis workflow delete dev-pipeline --yes
+aegis workflow versions dev-pipeline
 ```
 
 ### `aegis workflow generate --input <text>`

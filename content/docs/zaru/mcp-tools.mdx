@@ -781,13 +781,22 @@ Operator mode exposes all tools with no filtering. It includes everything from t
 <Callout type="info">
   Through Zaru's MCP server, operator mode is reached only by an [operator
   escalation](#operator-escalation); a platform admin realm token is refused.
-  `aegis.agent.create` and `aegis.agent.update` are listed to an external MCP
-  client on every plan. Zaru Web offers them only in operator mode under that
-  escalation. `aegis.workflow.promote` and `aegis.workflow.demote` stay on
-  operator credentials. `aegis.workflow.create` and `aegis.workflow.update` are
-  also offered in workflow mode. Destructive tools (`aegis.agent.delete`,
-  `aegis.workflow.delete`, `aegis.task.remove`, `aegis.workflow.remove`,
-  `aegis.system.*`) stay on operator sessions.
+  An external MCP client, connected with an API key, has the full set of
+  direct changes on every plan: `aegis.agent.create`, `update`, `archive`
+  and `unarchive`, and the same `aegis.workflow.*` tools.
+  `aegis.agent.promote`, `aegis.agent.demote`, `aegis.workflow.promote`
+  and `aegis.workflow.demote` stay on operator credentials. Destructive tools (`aegis.task.remove`,
+  `aegis.workflow.remove`, `aegis.system.*`) stay on operator sessions.
+  Agents and workflows are never deleted.
+</Callout>
+
+<Callout type="info">
+  In a Zaru chat, agents and workflows are built by generation. A chat turn
+  that calls one of those direct changes is refused `403
+  GENERATE_ONLY_IN_CHAT`: "In a Zaru chat, agents and workflows are created
+  and changed by generation: call aegis.agent.generate or
+  aegis.workflow.generate and say what to build or change." Reads stay open,
+  and the Architect's pages create and edit directly.
 </Callout>
 
 ### Agent and Workflow Lifecycle
@@ -808,16 +817,11 @@ These tools manage the registry directly. They take a manifest YAML and register
 { "name": "csv-summary-agent" }
 ```
 
-**`aegis.agent.delete`** — Permanently removes an agent from the registry by UUID.
-
-<Callout type="warn">
-  `aegis.agent.delete` is irreversible. In-progress executions continue to
-  completion but new tasks cannot be dispatched against the deleted agent.
-</Callout>
+**`aegis.agent.archive`** / **`aegis.agent.unarchive`** — Archive one version of an agent, or bring it back. Nothing is deleted: an archived version leaves the lists and no new tasks start on it. Name the version when the agent has several. **`aegis.agent.versions`** lists every version with its status.
 
 ```json
-// aegis.agent.delete
-{ "agent_id": "a1b2c3d4-..." }
+// aegis.agent.archive
+{ "name": "csv-summary-agent", "version": "1.0.0" }
 ```
 
 **`aegis.agent.search`** — Semantic search over deployed agents by natural-language query.
@@ -850,12 +854,7 @@ These tools manage the registry directly. They take a manifest YAML and register
 
 **`aegis.workflow.export`** — Retrieves the raw manifest YAML of a registered workflow by name.
 
-**`aegis.workflow.delete`** — Permanently removes a workflow from the registry.
-
-<Callout type="warn">
-  `aegis.workflow.delete` removes the definition. In-progress executions are not
-  terminated, but new executions of this workflow will no longer be possible.
-</Callout>
+**`aegis.workflow.archive`** / **`aegis.workflow.unarchive`** — Archive one version of a workflow, or bring it back. Nothing is deleted: an archived version leaves the lists and no new runs start on it. **`aegis.workflow.versions`** lists every version with its status.
 
 **`aegis.workflow.run`** — Executes a registered workflow by name.
 
@@ -912,7 +911,7 @@ These tools manage the registry directly. They take a manifest YAML and register
   needed.
 </Callout>
 
-**`aegis.workflow.promote`** / **`aegis.workflow.demote`** — Change a workflow's scope between `tenant` and `global`. Only an operator may.
+**`aegis.workflow.promote`** / **`aegis.workflow.demote`** — Change a workflow's scope between `tenant` and `global`. Only an operator may. **`aegis.agent.promote`** / **`aegis.agent.demote`** do the same for an agent.
 
 ```json
 // aegis.workflow.promote
@@ -1095,13 +1094,11 @@ See the [Standard Runtime Registry](/docs/reference/standard-runtime-registry) f
 | `aegis.agent.create`             |     |     |     |     |  ✓  |
 | `aegis.agent.update`             |     |     |     |     |  ✓  |
 | `aegis.agent.export`             |     |     |     |     |  ✓  |
-| `aegis.agent.delete`             |     |     |     |     |  ✓  |
 | `aegis.agent.search`             |     |  ✓  |     |     |  ✓  |
 | `aegis.workflow.create`          |     |     |     |  ✓  |  ✓  |
 | `aegis.workflow.update`          |     |     |     |  ✓  |  ✓  |
 | `aegis.workflow.validate`        |     |     |     |     |  ✓  |
 | `aegis.workflow.export`          |     |     |     |     |  ✓  |
-| `aegis.workflow.delete`          |     |     |     |     |  ✓  |
 | `aegis.workflow.run`             |     |  ✓  |     |  ✓  |  ✓  |
 | `aegis.workflow.cancel`          |     |     |     |     |  ✓  |
 | `aegis.workflow.signal`          |     |     |     |     |     |

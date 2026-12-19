@@ -200,8 +200,9 @@ ps aux | grep aegis
 ```bash
 target/debug/aegis daemon stop
 
-for agent_id in $(target/debug/aegis agent list --output json | jq -r '.[].id'); do
-    target/debug/aegis agent remove $agent_id
+target/debug/aegis agent list --output json | jq -r '.[] | .name + " " + .version' |
+while read -r name version; do
+    target/debug/aegis agent archive "$name" --version "$version"
 done
 
 cargo clean
