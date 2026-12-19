@@ -672,16 +672,25 @@ Each of these acts appends one row to the orchestrator's audit log: a value read
 
 Runs a read-only SQL file in a [team workspace](#team-workspaces) against the database whose URL the team's store holds at `planetscale/pgq-reader`, field `url` (the path `aegis secret write` names). The query runs inside the orchestrator, and the answer carries only rows. The URL is never answered: not in rows, errors or logs.
 
-Send `X-Tenant-Id` naming the team and the body `{"sql": "<the file>"}`, 1 byte to 64 KiB. Only the team's owner or one of its admins may query; a plain member is refused, since the database can hold every table of the platform.
+Send `X-Tenant-Id` naming the team and the body `{"sql": "<the file>"}`, 1 byte to 64 KiB. The file is one SQL statement; a file with several is refused. Only the team's owner or one of its admins may query; a plain member is refused, since the database can hold every table of the platform.
 
 The query runs only under these conditions:
 
-- **The role cannot write.** The stored URL must name a role that cannot write. The orchestrator refuses a superuser, a member of `pg_write_all_data` or `postgres`, and a role that owns a table. Create it with only `pg_read_all_data`.
-- **The session is read-only.** It runs with `default_transaction_read_only=on`, and each statement has a 30-second timeout.
+- **The role cannot write.** The stored URL must name a role that cannot write, by itself or through any role it belongs to, inherited or not. The orchestrator refuses the role if:
+  - it is a superuser;
+  - it is a member of `pg_write_all_data` or `postgres`;
+  - it owns a table, view, sequence or materialized view;
+  - it holds INSERT, UPDATE, DELETE or TRUNCATE on a table or view (a column's INSERT or UPDATE included);
+  - or it holds USAGE or UPDATE on a sequence.
+
+  The system schemas `pg_catalog` and `information_schema` are left out by name. Only a superuser owns or grants there, and `pg_settings` grants UPDATE to PUBLIC because that is how SET is written as an UPDATE, which writes no data. A user schema whose name merely starts with `pg_` is still checked.
+
+  Grant it only SELECT, or `pg_read_all_data`.
+- **The transaction is read-only.** The statement runs in a read-only transaction that has already taken its snapshot, on a session whose default is read-only, so it cannot make itself writable. It has a 30-second timeout.
 - **The answer is capped.** At most 5000 rows are answered.
 - **TLS.** The URL's `sslmode` applies. `sslrootcert=system` means the orchestrator's own trust roots; any other `sslrootcert` names a certificate.
 
-**Response `200`:** each statement that answered rows, in order. Values are in the database's text form, and `null` is NULL. `truncated` is true when rows were cut at 5000.
+**Response `200`:** `results` holds the statement's rows as its one entry, and is empty when the statement answered none. Values are in the database's text form, and `null` is NULL. `truncated` is true when rows were cut at 5000.
 
 ```json
 {
@@ -694,19 +703,19 @@ The query runs only under these conditions:
 
 | Status | `error`                | When                                                                                                                          |
 | ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `401`  | —                      | No session.                                                                                                                   |
+| `401`  | `authentication_required` | No session.                                                                                                                |
 | `403`  | `not_a_team_member`    | `X-Tenant-Id` names a team you are not an active member of.                                                                   |
 | `403`  | `not_a_team_workspace` | The request acts in no team workspace.                                                                                        |
 | `403`  | `not_a_team_admin`     | You are not the team's owner or an admin; the sentence says which (a member, or no active member).                         |
 | `403`  | `role_may_write`       | The stored role can write, so it is not used.                                                                                 |
 | `400`  | `bad_sql`              | The SQL is empty or over 64 KiB.                                                                                              |
-| `400`  | `query_refused`        | The database refused the query, for example a write. The message is the database's own, with the URL's user, password and host removed. |
+| `400`  | `query_refused`        | The database refused the query, for example a write or a file of several statements. The message is the database's own, with the URL's user, password and host removed. |
 | `404`  | `no_database`          | The team's store holds no `planetscale/pgq-reader` with a field `url`.                                                               |
 | `502`  | `database_unreachable` | The database could not be reached with the stored URL. The sentence is fixed and names no part of the URL.                  |
 | `503`  | `store_unavailable`    | The workspace's store could not be read.                                                                                      |
 | `503`  | `membership_unavailable` | Your role in the team could not be read; the query is refused rather than run.                                            |
 
-Every query, answered or refused once the team is known, writes an [audit row](#the-audit-record), `vault.workspace_secret_used`. Its target is the secret's path and its purpose is `db-query`. The CLI's `aegis db query` calls this route.
+Every query, answered or refused, writes an [audit row](#the-audit-record), `vault.workspace_secret_used`. Its target is the secret's path in the workspace the request acted in, its actor `anonymous` when there was no session, and its purpose `db-query`. The CLI's `aegis db query` calls this route.
 
 ---
 
