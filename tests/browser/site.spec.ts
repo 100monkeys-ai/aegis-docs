@@ -36,11 +36,13 @@ const docsPages = [
   'concepts/agents',
   'concepts/security-model',
   'concepts/tool-approvals',
+  'concepts/workload-identity',
   'concepts/provider-state',
   'guides/authentication',
   'guides/team-workspaces-cli',
   'guides/edge-key-rotation',
   'guides/workspace-secrets',
+  'guides/start-a-workflow-from-ci',
   'guides/provider-state',
   'architecture/overview',
   'architecture/event-bus',
@@ -337,4 +339,106 @@ test('the pages say what changed on 2026-12-08', async ({ page }) => {
   expect(await page.locator('#nd-page').innerText()).toContain('A read the provider refuses');
   expect((await page.goto('/docs/deployment/active-active-cluster'))?.status()).toBe(200);
   expect(await page.locator('#nd-page').innerText()).toContain('host_edge');
+});
+
+// Workload identity: the trust a workspace registers, the four changes that
+// wait for a person on every call, the routes that list them, and the node
+// setting an issuer's audience is built from.
+test('workload identity issuers and bindings are documented where a reader looks', async ({ page }) => {
+  expect((await page.goto('/docs/concepts/workload-identity'))?.status()).toBe(200);
+  const concept = await page.locator('#nd-page').innerText();
+  for (const phrase of [
+    'repository_id',
+    'repository_owner_id',
+    'https://github.com/<owner>',
+    'workflow_ref',
+    'allow_pull_request_refs',
+    'kind generic',
+  ]) {
+    expect(concept, phrase).toContain(phrase);
+  }
+  expect((await page.goto('/docs/reference/management-tools'))?.status()).toBe(200);
+  const tools = await page.locator('#nd-page').innerText();
+  for (const tool of [
+    'aegis.identity.list',
+    'aegis.identity.issuer.put',
+    'aegis.identity.issuer.delete',
+    'aegis.identity.binding.put',
+    'aegis.identity.binding.delete',
+  ]) {
+    expect(tools, tool).toContain(tool);
+  }
+  expect((await page.goto('/docs/reference/mcp-tool-reference'))?.status()).toBe(200);
+  expect(await page.locator('#nd-page').innerText()).toContain('aegis.identity.binding.put');
+  expect((await page.goto('/docs/workflows/human-approvals'))?.status()).toBe(200);
+  expect(await page.locator('#nd-page').innerText()).toContain('aegis.identity.issuer.put');
+  expect((await page.goto('/docs/reference/rest-api'))?.status()).toBe(200);
+  const rest = await page.locator('#nd-page').innerText();
+  expect(rest).toContain('/v1/identity/issuers');
+  expect(rest).toContain('/v1/identity/bindings');
+  expect((await page.goto('/docs/reference/node-config'))?.status()).toBe(200);
+  expect(await page.locator('#nd-page').innerText()).toContain('spec.workload_identity');
+});
+
+// The token exchange: the request, the answer and every refusal on the REST
+// reference, the address the refusal limit keys on in the node
+// configuration, and the exchange on the concept page.
+test('the workload identity token exchange is documented with every refusal', async ({ page }) => {
+  expect((await page.goto('/docs/reference/rest-api'))?.status()).toBe(200);
+  const rest = await page.locator('#nd-page').innerText();
+  expect(rest).toContain('/v1/identity/token');
+  expect(rest).toContain('urn:ietf:params:oauth:grant-type:token-exchange');
+  for (const reason of [
+    'exchange_malformed',
+    'unsupported_token_type',
+    'issuer_not_trusted',
+    'token_signature_invalid',
+    'token_audience_mismatch',
+    'token_expired',
+    'token_not_yet_valid',
+    'token_lifetime_too_long',
+    'token_missing_jti',
+    'token_replayed',
+    'no_binding_matches',
+    'pull_request_ref_refused',
+    'binding_ambiguous',
+    'rate_limited',
+    'issuer_keys_unavailable',
+    'exchange_unavailable',
+  ]) {
+    expect(rest, reason).toContain(reason);
+  }
+  expect((await page.goto('/docs/reference/node-config'))?.status()).toBe(200);
+  const config = await page.locator('#nd-page').innerText();
+  expect(config).toContain('trusted_proxies');
+  expect(config).toContain('CF-Connecting-IP');
+  expect(config).toContain('X-Forwarded-For');
+  expect((await page.goto('/docs/concepts/workload-identity'))?.status()).toBe(200);
+  expect(await page.locator('#nd-page').innerText()).toContain('/v1/identity/token');
+});
+
+// The machine read: the route, once per token, and every refusal on the
+// REST reference, where a reader of the vault looks, and on the concept page.
+test('the workload identity machine read is documented with every refusal', async ({ page }) => {
+  expect((await page.goto('/docs/reference/rest-api'))?.status()).toBe(200);
+  const rest = await page.locator('#nd-page').innerText();
+  expect(rest).toContain('/v1/vault/machine-read');
+  for (const reason of [
+    'machine_token_invalid',
+    'binding_withdrawn',
+    'read_malformed',
+    'path_not_granted',
+    'already_read',
+    'secret_not_found',
+    'vault_unavailable',
+  ]) {
+    expect(rest, reason).toContain(reason);
+  }
+  expect(rest).toContain('Too many calls with this token. Try again in a moment.');
+  for (const slug of ['zaru/vault', 'concepts/workload-identity']) {
+    expect((await page.goto(`/docs/${slug}`))?.status()).toBe(200);
+    const text = await page.locator('#nd-page').innerText();
+    expect(text, slug).toContain('/v1/vault/machine-read');
+    expect(text, slug).toContain('once');
+  }
 });

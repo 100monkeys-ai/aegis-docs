@@ -3127,3 +3127,120 @@ Broadcast `Cancel` to every in-flight per-node command in a fleet operation.
 ```
 
 For the broader fleet model, see [fleet operations](/docs/concepts/fleet-operations).
+
+---
+
+## Workload Identity Tools (`aegis.identity.*`)
+
+Your workspace's [workload identities](/docs/concepts/workload-identity): the OIDC issuers it trusts and the bindings under each. Every tool acts in the tenant of the calling session. The four changes wait for your approval on every call; "Always allow" is refused for them. Usage and rules are in [Management Tools](/docs/reference/management-tools#workload-identity-tools).
+
+### `aegis.identity.list`
+
+Lists the workspace's issuers and bindings.
+
+**`skip_judge`:** `true`
+
+_No parameters — accepts an empty object `{}`._
+
+**Output:**
+
+```json
+{
+  "issuers": [
+    {
+      "id": "…",
+      "tenant_id": "t-…",
+      "name": "github-actions",
+      "issuer": "https://token.actions.githubusercontent.com",
+      "jwks_url": "https://token.actions.githubusercontent.com/.well-known/jwks",
+      "kind": "github",
+      "audience": "https://api.myzaru.com/tenants/t-…",
+      "algorithms": ["RS256"],
+      "max_token_lifetime_seconds": 3600,
+      "run_url_template": null,
+      "status": "active",
+      "created_by": "…",
+      "created_at": "…",
+      "updated_at": "…"
+    }
+  ],
+  "bindings": [
+    {
+      "id": "…",
+      "issuer_id": "…",
+      "tenant_id": "t-…",
+      "name": "deploy-main",
+      "claim_matches": { "repository_id": "123456789", "repository_owner_id": "987654321", "ref": "refs/heads/main" },
+      "allow_pull_request_refs": false,
+      "profile": "…",
+      "security_context": "…",
+      "vault_paths": [],
+      "token_ttl_seconds": 300,
+      "status": "active",
+      "revision": 1,
+      "created_by": "…",
+      "created_at": "…",
+      "updated_at": "…"
+    }
+  ]
+}
+```
+
+### `aegis.identity.issuer.put`
+
+Trusts an OIDC issuer, or replaces the one of the same `issuer` URL. Waits for your approval on every call.
+
+**Inputs:**
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issuer` | string | yes | The exact `iss` of the issuer's tokens, an `https` URL. |
+| `name` | string | yes | Your label: letters, digits, `-`, `_` or `.`. |
+| `jwks_url` | string | yes | Where its signing keys are published: `https`, on the issuer's own host. |
+| `kind` | `github` \| `generic` | yes | `github` for GitHub Actions; `generic` for any other issuer, whose bindings match `sub`. |
+| `audience` | string | yes | The exact `aud` its tokens must carry: your API origin followed by `/tenants/<workspace id>`. |
+| `algorithms` | string[] | yes | `RS256`, `ES256`, or both. |
+| `max_token_lifetime_seconds` | integer | no | 1 to 3600, default 3600. |
+| `run_url_template` | string | no | An `https` URL with `{claim}` placeholders. |
+| `status` | `active` \| `disabled` | no | Default `active`. |
+
+**Output** on approval: `{"before": <issuer or null>, "after": <issuer>}`.
+
+### `aegis.identity.issuer.delete`
+
+Stops trusting an issuer, by its `issuer` URL, once it has no bindings. Waits for your approval on every call.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issuer` | string | yes | The issuer URL. |
+
+**Output** on approval: `{"deleted": true, "before": <issuer>}`.
+
+### `aegis.identity.binding.put`
+
+Binds the claims of an issuer's tokens to a profile, a security context and the vault paths a workload may read, or replaces the binding of the same `name`. Waits for your approval on every call.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issuer` | string | yes | The issuer URL the binding is under. |
+| `name` | string | yes | Letters, digits, `-`, `_` or `.`. |
+| `claim_matches` | object | yes | Claim name to the exact value, a string or a whole number. GitHub: `repository_id`, `repository_owner_id`, and `ref` or `environment`. Any other issuer: `sub`. |
+| `allow_pull_request_refs` | boolean | no | Admit tokens of `refs/pull/…`. Default `false`. |
+| `profile` | string | yes | The id of an active profile of your workspace. |
+| `security_context` | string | yes | The one security context its sessions may use. |
+| `vault_paths` | string[] | no | `<path>#<field>` entries under your workspace's secrets. |
+| `token_ttl_seconds` | integer | no | 60 to 900, default 300. |
+| `status` | `active` \| `disabled` | no | Default `active`. |
+
+**Output** on approval: `{"before": <binding or null>, "after": <binding>}`.
+
+### `aegis.identity.binding.delete`
+
+Removes a binding. Waits for your approval on every call.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `issuer` | string | yes | The issuer URL the binding is under. |
+| `name` | string | yes | The binding's name. |
+
+**Output** on approval: `{"deleted": true, "before": <binding>}`.

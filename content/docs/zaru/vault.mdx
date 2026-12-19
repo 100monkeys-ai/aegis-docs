@@ -132,6 +132,19 @@ An example is `session;dur=3.1, profile;dur=8.4, attest;dur=210.0, core;dur=140.
 
 ---
 
+## Machine Reads of Workspace Secrets
+
+A machine with no stored key, such as a CI job, can read a secret of your workspace when you have trusted it as a [workload identity](/docs/concepts/workload-identity). It exchanges its own OIDC token for a short-lived AEGIS token, then reads at `POST /v1/vault/machine-read`.
+
+- It reads only the workspace secret store, the one `aegis.secret.write` writes and a workflow step names as `((secret.PATH#FIELD))`. Credentials in The Vault, such as your keys, mailboxes and OAuth connections, are never answered to it.
+- It reads only the `<path>#<field>` entries its binding lists in `vault_paths`. You approve every binding, and every change to one.
+- Each AEGIS token reads each granted path and field once. A second read needs a fresh token.
+- Every read and every refusal is written to the audit log, with the binding and where the token came from, and never the value.
+
+The route and its refusals are in [Vault API: Machine reads](/docs/reference/rest-api#machine-reads).
+
+---
+
 ## Edge Hosts
 
 The Vault houses your **Edge Hosts** — AEGIS daemons running on your own hardware (laptops, home servers, work VMs) bound to your tenant. The section is organized into three sub-views.

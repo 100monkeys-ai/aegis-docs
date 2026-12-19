@@ -1,0 +1,204 @@
+---
+title: Workload Identity
+description: How a workspace trusts an OIDC issuer, such as GitHub Actions, and binds the claims of its tokens to a profile, a security context and the vault paths a workload may read, with no stored key.
+---
+
+# Workload Identity
+
+A workload identity lets a machine act in your workspace without a stored key. A CI job, or any other system that can obtain an OIDC token about itself, proves who it is with that token, and your workspace decides what it may do. GitHub Actions, GitLab CI and Carbon Forge pipelines all use the same exchange. Nothing long-lived is kept on the machine's side. The steps for each are in [Start a workflow from CI](/docs/guides/start-a-workflow-from-ci).
+
+Your workspace holds two kinds of record:
+
+- An **issuer**: an OIDC issuer you trust, such as GitHub Actions, with the address of its signing keys and the audience its tokens must carry.
+- A **binding**, under an issuer: the claims a token must carry, and what a workload holding such a token reaches. That is a profile, one security context and the vault paths it may read.
+
+Both are data of your workspace. Every change to them waits for a person's approval, and every change is audited. The tools are listed in [Management Tools](/docs/reference/management-tools#workload-identity-tools), and the routes that list them are in the [REST API reference](/docs/reference/rest-api#workload-identity).
+
+---
+
+## Issuers
+
+| Field | Rule |
+| --- | --- |
+| `name` | Your label: 1 to 64 letters, digits, `-`, `_` or `.`. |
+| `issuer` | The exact `iss` of the issuer's tokens, an `https` URL. A workspace trusts at most one issuer per `iss`. |
+| `jwks_url` | Where the issuer publishes its signing keys: an `https` URL on the issuer's own host. |
+| `kind` | `github` or `generic`. The kind decides which claims a binding must match. |
+| `audience` | The exact `aud` the issuer's tokens must carry: your deployment's API origin followed by `/tenants/<workspace id>`. |
+| `algorithms` | One or both of `RS256` and `ES256`. |
+| `max_token_lifetime_seconds` | The longest an issuer's token may live, from its `iat` to its `exp`: 1 to 3600, default 3600. |
+| `run_url_template` | Optional. An `https` URL with `{claim}` placeholders, filled from a token's claims to link the run that presented it. |
+| `status` | `active` (the default) or `disabled`. |
+
+An issuer of kind `github` is GitHub Actions, `https://token.actions.githubusercontent.com`, and nothing else. Every other issuer is of kind `generic`.
+
+**Keys on the issuer's own host.** A `jwks_url` on any other host is refused, so an issuer can't be registered with keys an attacker publishes elsewhere.
+
+**An audience that names your workspace.** The `audience` must be exactly `<API origin>/tenants/<workspace id>`, for example `https://api.myzaru.com/tenants/t-…` for a team. Any other audience is refused. That stops audience confusion: a token minted for another service, another AEGIS deployment or another workspace of this deployment does not carry your workspace's audience, so it can't be used here.
+
+**GitHub's default audience is refused.** A GitHub Actions token carries `https://github.com/<owner>` as its audience unless the workflow asks for another. Any workflow in the owner's repositories can request that token without asking for AEGIS, so it proves nothing about intent and can't be registered. The workflow must request your workspace's audience by name. The refusal says which audience to use.
+
+A node configured without an API origin refuses every issuer put: "Workload identity is not configured on this node: it has no API origin to name a workspace by." The setting is [`spec.workload_identity.api_origin`](/docs/reference/node-config#specworkload_identity).
+
+---
+
+## Bindings
+
+| Field | Rule |
+| --- | --- |
+| `name` | 1 to 64 letters, digits, `-`, `_` or `.`, unique under its issuer. |
+| `claim_matches` | Claim name to the exact value a token must carry. At least one claim and at most 32. |
+| `allow_pull_request_refs` | Whether a token whose `ref` is a pull request's (`refs/pull/…`) may match. Default `false`. |
+| `profile` | The id of an active profile of this workspace. It bounds the tools a workload may use, as an API key's profile does. |
+| `security_context` | The one security context a workload's session may use. It must be a security context the node knows. |
+| `vault_paths` | Up to 64 `<path>#<field>` entries under your workspace's secret store that the workload may read. |
+| `token_ttl_seconds` | How long the AEGIS token issued for this binding lives: 60 to 900, default 300. |
+| `status` | `active` (the default) or `disabled`. |
+
+Each binding also carries a `revision`, which changes every time the binding is put again.
+
+**Exact matches only.** Every claim a binding names must be present in the token and equal to the value, as a string. A numeric claim is compared as its decimal string, so `"repository_id": 123456` and `"repository_id": "123456"` match the same token. There are no wildcards or patterns.
+
+**One binding, one reach.** A token is matched against the bindings of its issuer. It gets exactly one binding's reach, never a union of several.
+
+**Vault paths stay inside the store.** Each entry is `<path>#<field>`, relative to your workspace's secret store, the one [`aegis.secret.write`](/docs/reference/builtin-tools#secret-tools) writes. A path that is absolute, climbs out with `..`, names no field, or has a segment outside `[A-Za-z0-9._-]` is refused when the binding is put.
+
+### GitHub Actions: claims that can't be borrowed
+
+A binding of a `github` issuer must match:
+
+- **`repository_id` and `repository_owner_id`**, GitHub's numeric ids. A repository or owner name can be freed and taken by someone else, and a deleted repository can be recreated under the same name. The numeric ids are never reused, so a binding that matches them matches nothing after a rename, a transfer to a squatter, or a delete. You may add `repository` and `repository_owner` as well, but a binding whose only repository match is a name is refused: "a repository matched by name alone is refused: names can be reused; match GitHub's numeric `repository_id` and `repository_owner_id`". Each id must be a decimal number.
+- **At least one of `ref` and `environment`.** A binding with neither would accept a token from any branch or tag of the repository.
+
+Pin these too, as each one closes a path:
+
+- **`ref`**, for example `refs/heads/main`, keeps tokens from other branches and tags out.
+- **`workflow_ref`**, the workflow file and the ref it ran from, for example `<owner>/<repo>/.github/workflows/deploy.yml@refs/heads/main`. A `pull_request_target` job runs with `ref` set to the base branch, so `ref` alone can't tell it apart from a push to that branch. Its `workflow_ref` names a different file or run, so pinning `workflow_ref`, and if you like `event_name` as `push`, refuses it.
+- **`environment`.** GitHub issues no token to a job that names an environment with required reviewers until a reviewer approves it. A binding that requires that environment makes a person's say-so a condition of every token it accepts.
+
+**Pull-request refs are refused unless you allow them.** A `pull_request` job, from a fork or from a branch of the same repository, runs the pull request's own workflow code with `ref` set to `refs/pull/<n>/merge`. A binding refuses such a token unless its `allow_pull_request_refs` is `true`, even when the binding names no `ref` at all, for example one that matches only `environment`. A binding whose own `ref` is a pull request's is refused when it is put, unless it sets `allow_pull_request_refs`.
+
+GitHub's `sub` is built from names, so a `github` binding need not match it.
+
+An example binding for deploys from `main` of one repository:
+
+```json
+{
+  "issuer": "https://token.actions.githubusercontent.com",
+  "name": "deploy-main",
+  "claim_matches": {
+    "repository_id": "123456789",
+    "repository_owner_id": "987654321",
+    "ref": "refs/heads/main",
+    "workflow_ref": "acme/infra/.github/workflows/deploy.yml@refs/heads/main",
+    "environment": "production"
+  },
+  "profile": "<profile id>",
+  "security_context": "<security context>",
+  "token_ttl_seconds": 300
+}
+```
+
+### GitLab CI
+
+GitLab is a generic issuer. Register `https://gitlab.com` with keys at `https://gitlab.com/oauth/discovery/keys` and algorithm `RS256`. A binding matches `sub` exactly, for example `project_path:example/app:ref_type:branch:ref:main`. A `run_url_template` such as `https://gitlab.com/{project_path}/-/pipelines/{pipeline_id}` links the pipeline on a card.
+
+### Any other issuer: `sub`, exactly
+
+A binding of an issuer of kind generic must match `sub` exactly. It may match other claims as well. A generic issuer may serve many customers from one `iss`, so `sub` is what tells one workload from another. A binding that matches anything less would accept every workload the issuer mints for.
+
+**Carbon Forge as one more generic issuer.** Carbon Forge mints ES256 tokens that live 120 seconds and never more than 300, each with a fresh `jti`. A pipeline run's `sub` is `carbon-forge:instance:<instance id>:workspace:<workspace id>:tree:<tree id>:lane:<lane>:pipeline:<name>`, with `lane:trunk` for a trunk run. An archive push uses `...:archive-push` and no lane. A binding matches that `sub` exactly: a different workspace, tree, lane or pipeline name is a different binding. There are no wildcards. Carbon Forge's own side is described in [Machine identity](https://carbonforge.dev/docs/p/guides/machine-identity). To trust it, a workspace registers:
+
+```json
+{
+  "issuer": "https://carbonforge.dev",
+  "name": "carbon-forge",
+  "jwks_url": "https://carbonforge.dev/.well-known/jwks.json",
+  "kind": "generic",
+  "audience": "https://api.myzaru.com/tenants/<workspace id>",
+  "algorithms": ["ES256"],
+  "max_token_lifetime_seconds": 300
+}
+```
+
+and binds one archive push by its `sub`:
+
+```json
+{
+  "issuer": "https://carbonforge.dev",
+  "name": "archive-push",
+  "claim_matches": {
+    "sub": "carbon-forge:instance:<instance id>:workspace:<workspace id>:tree:<tree id>:archive-push"
+  },
+  "profile": "<profile id>",
+  "security_context": "<security context>",
+  "vault_paths": ["carbon-forge/archives/gitlab/<repository>#token"]
+}
+```
+
+---
+
+## The exchange
+
+A workload proves who it is at [`POST /v1/identity/token`](/docs/reference/rest-api#post-v1identitytoken), an RFC 8693 token exchange. It sends its OIDC token, the *subject token*, and names your workspace's id as `audience`. If the token passes, it gets back a short-lived AEGIS token for the one binding its claims match. The subject token is the only credential the exchange takes.
+
+Each check stops an attack:
+
+- **A forged token.** The signature is verified against the keys the issuer publishes at its `jwks_url`, with only the algorithms the issuer lists. `none` and `HS*` are never accepted. A key the issuer removes stops working at the next fetch of its keys.
+- **A token meant for someone else.** Its `aud` must carry your workspace's audience exactly. A token for another service, another deployment or another workspace is refused `token_audience_mismatch`.
+- **A stolen token, replayed.** Every token must carry a `jti`, and each `jti` is exchanged once, across every node of the deployment. Whoever presents it second, the thief or the real job, is refused `token_replayed`. A token that lives longer than the issuer's `max_token_lifetime_seconds` is refused, so a stolen one is useful only briefly.
+- **A token from code you didn't approve.** Only an active binding whose every claim matches can be chosen, and a pull request's `ref` is refused unless that binding allows it. The refusal does not tell the caller which claim differed; your workspace's audit record does.
+- **A token that matches more than one binding.** It gets no union of their reach. It is refused `binding_ambiguous` until the request names one binding with `scope=binding:<name>`.
+
+The AEGIS token lives for the binding's `token_ttl_seconds`, 300 s by default and never more than 900 s, however long the subject token had left. It names the binding and the binding's revision, and records where it came from: the subject token's `iss`, `sub` and matched claims, and for GitHub the repository, commit, ref, workflow and run. The subject token itself is never stored, logged or audited, only its SHA-256 fingerprint. The token is accepted at the [machine read](#machine-reads) and at [`POST /v1/seal/attest`](/docs/reference/rest-api#post-v1sealattest). Every other route that takes a person's sign-in refuses it.
+
+Every exchange for your workspace's issuers is written to its audit log, as `identity.token_exchanged` or `identity.exchange_refused`. The full request, answer, refusal table and rate limits are in the [REST API reference](/docs/reference/rest-api#post-v1identitytoken).
+
+---
+
+## Machine reads
+
+A workload reads a secret its binding grants at [`POST /v1/vault/machine-read`](/docs/reference/rest-api#machine-reads), with its AEGIS token as `Bearer` and the body `{"path", "field"}`. The answer is the value and the version read, with `Cache-Control: no-store`.
+
+- **Only what the binding lists.** `<path>#<field>` must be exactly one of the binding's `vault_paths`, in your workspace's secret store. Anything else is refused `path_not_granted`, whether or not it exists, so a token can't probe which secrets exist.
+- **Once per token.** Each AEGIS token reads each granted path and field once, across every node; a second read is refused `already_read`. A stolen token is worth at most one read of each path its binding lists, within its few minutes of life. A job that needs a value twice exchanges again.
+- **The binding as it stands now.** Every read checks the binding again. A binding that has been deleted, disabled or put again since the token was issued, or whose issuer has been deleted or disabled, refuses the read `binding_withdrawn`. Narrowing a binding takes effect on the next read.
+- **Never the value in a record.** The value is held in memory only until the answer is built. It is never logged, and the audit row of a read, `vault.machine_value_read`, carries the path, field, version, binding, the token's origin and the subject token's fingerprint, never the value or anything derived from it.
+
+The machine read never reads a credential you keep in [The Vault](/docs/zaru/vault), and no tool answers a value.
+
+---
+
+## A session
+
+Attest with the AEGIS token opens a SEAL session for the binding. The session may use only the binding's security context, and it ends no later than the token. Every tool call is bounded by the binding's profile: a tool the profile does not admit is refused, and a tool it admits is not refused by the profile. There is no separate route for starting a workflow. A session whose profile admits `aegis.workflow.run` starts a workflow over SEAL, the same way a person's session does. A gated tool the session calls itself waits for the workspace's approvers each time: your own workspace's person, or a team's managers. No standing allow passes a workload's own call, and "Always allow" on its card is refused. A workflow the session starts runs as its registered manifest version declares ([workflow approvals](/docs/reference/workflow-manifest)): a gated step declared `unattended` proceeds, and one left at `ask` waits on a card for the same approvers.
+
+The binding does not list workflow names, and it does not grant any other REST route. What the workload may start is the profile.
+
+---
+
+## Changes wait for a person
+
+Four tools change the registry: `aegis.identity.issuer.put`, `aegis.identity.issuer.delete`, `aegis.identity.binding.put` and `aegis.identity.binding.delete`. They change who may act in your workspace without a person, so:
+
+- **Each call waits for your approval** unless you answered one "Always allow", which is granted only once you acknowledge its warning ([Tools whose standing allow warns](/docs/workflows/human-approvals#tools-whose-standing-allow-warns)).
+- **A person makes them, from their own session.** In your own workspace, that is you. In a team's workspace, only a manager of the team (an owner or an admin) may: "Only a manager of this team (an owner or an admin) may change its workload identities." An agent running in a workflow or a task can't call them.
+- **The card shows the whole record**: the record as you put it, and the record as it now stands, under `current`.
+- **Every rule is checked twice**: when the call arrives, so a change that would be refused never reaches you, and again when you approve it.
+- **Each change is written with its audit row**, in one transaction. The row's action is `identity.issuer_put`, `identity.issuer_deleted`, `identity.binding_put` or `identity.binding_deleted`, and it carries the record before and after. Neither record holds a secret.
+
+An issuer is deleted only once it has no bindings. Until then the delete is refused with `The issuer "<issuer>" still has <n> binding(s); delete them first.`
+
+Any member of the workspace may list its issuers and bindings, with `aegis.identity.list` or the REST routes. Nothing writes them over REST, and there is no CLI command for them.
+
+---
+
+## Learn more
+
+- [Start a workflow from CI](/docs/guides/start-a-workflow-from-ci) — GitHub Actions, GitLab CI, and the same exchange for a Carbon Forge pipeline.
+- [Management Tools: Workload Identity Tools](/docs/reference/management-tools#workload-identity-tools) — the five tools and their answers.
+- [REST API: Workload Identity](/docs/reference/rest-api#workload-identity) — the list routes.
+- [REST API: `POST /v1/identity/token`](/docs/reference/rest-api#post-v1identitytoken) — the exchange, its refusals and its limits.
+- [REST API: Machine reads](/docs/reference/rest-api#machine-reads) — `POST /v1/vault/machine-read` and its refusals.
+- [Node configuration: `spec.workload_identity`](/docs/reference/node-config#specworkload_identity) — the API origin an audience names, and the proxies whose client address is believed.
+- [Secrets and Identity](/docs/concepts/secrets-and-identity) — where the vault and sign-in fit.

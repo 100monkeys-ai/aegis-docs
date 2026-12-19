@@ -16,6 +16,9 @@ The AEGIS Orchestrator exposes an HTTP API on port `8080` (default). All request
 | Most endpoints               | Keycloak Bearer JWT: `Authorization: Bearer <token>`     |
 | `POST /v1/webhooks/{source}` | HMAC-SHA256 signature with the registered source's secret: `X-Hub-Signature-256` or `X-Aegis-Signature: sha256=<hex>` |
 | `POST /v1/dispatch-gateway`  | Internal — no external auth (agent containers only)      |
+| `POST /v1/identity/token`   | The workload's OIDC token in the request body; see [`POST /v1/identity/token`](#post-v1identitytoken) |
+| `POST /v1/vault/machine-read` | The AEGIS token a workload got from the exchange, as `Authorization: Bearer`; see [Machine reads](#machine-reads) |
+| `POST /v1/seal/attest` | A person's sign-in, an `aegis_` key, or the AEGIS token a workload got from the exchange; see [`POST /v1/seal/attest`](#post-v1sealattest) |
 | `GET /health`                | None                                                     |
 
 ### Service Account Tenant Delegation
@@ -490,7 +493,7 @@ A `note` is 1 to 128 characters once trimmed, and is stored trimmed. A blank one
 
 ## Vault API
 
-The vault is where AEGIS keeps credentials: the connections you store for your agents' tools, and the platform's own secret paths. These routes are how the web client, the CLI and an SDK manage it. Only the orchestrator reaches the secret store behind them, and only one route answers a stored value: your own key, read from your own signed-in session. In the tables below, the Scope column names who a route serves. Every route takes a Keycloak session; an `aegis_` API key is refused `401`.
+The vault is where AEGIS keeps credentials: the connections you store for your agents' tools, and the platform's own secret paths. These routes are how the web client, the CLI and an SDK manage it. Only the orchestrator reaches the secret store behind them, and two routes answer a stored value: your own key, read from your own signed-in session, and a workspace secret a workload identity's binding grants, read once per token ([Machine reads](#machine-reads)). In the tables below, the Scope column names who a route serves. Every route but the machine read takes a Keycloak session; an `aegis_` API key is refused `401`.
 
 ### Connections
 
@@ -558,6 +561,57 @@ A confidential client declared in the node configuration's `spec.vault.client_se
 | `DELETE` | `/v1/vault/client-secrets/{kind}/{id}` | Declared client | Delete it. |
 
 `{kind}` is `session` or `revocation`, and `{id}` is the client's own row id, a UUID. Only the declared client's service account, with a token from its client-credentials grant, may call these routes, and it reaches only the secrets it wrote: another client's secret answers `404` `{"error": "Client secret not found"}`, as one that does not exist. Every other caller is refused `403` `vault_client_not_declared`, "This client may not keep secrets in the vault.", and an `aegis_` API key `401`. A missing purpose is refused `400` `vault_purpose_required`, and a vault that cannot be read `503` `vault_unavailable`, as for a key's value.
+
+### Machine reads
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `POST` | `/v1/vault/machine-read` | A workload's AEGIS token | One field of one secret in the workspace's secret store, once per token. |
+
+A workload that has exchanged its OIDC token at [`POST /v1/identity/token`](/docs/reference/rest-api#post-v1identitytoken) reads a secret its binding grants. Send the AEGIS token as `Authorization: Bearer <token>` and the body `{"path": "<path>", "field": "<field>"}`, at most 4 KiB. The path is relative to the workspace's secret store, the one [`aegis.secret.write`](/docs/reference/builtin-tools#secret-tools) writes with `store: workspace`, and `<path>#<field>` must be exactly one of the binding's `vault_paths`.
+
+```bash
+curl -s https://api.myzaru.com/v1/vault/machine-read \
+  -H "Authorization: Bearer $AEGIS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"path": "deploy/registry", "field": "token"}'
+```
+
+**Response `200`**, with `Cache-Control: no-store`:
+
+```json
+{
+  "path": "deploy/registry",
+  "field": "token",
+  "version": 3,
+  "value": "<the value>"
+}
+```
+
+`version` is the secret's stored version that was read.
+
+**Each token reads each granted path and field once.** The read is recorded before the vault is read, shared by every node of the deployment, so a second read of the same `<path>#<field>` with the same token is refused `409` `already_read`, on any node. A read that is refused after that point, `404` `secret_not_found` or `503` `vault_unavailable`, has still used its one read. Exchange a fresh token to read again.
+
+**The token's binding is read again on every call.** If the binding has been deleted, disabled or put again since the token was issued, or its issuer has been deleted or disabled, the read is refused `binding_withdrawn`. Nothing else revokes an AEGIS token; it ends with its binding, or at its `exp`.
+
+**Refusals**, checked in this order, carry the exchange's body shape, `{"error", "error_description", "reason"}`, and `Cache-Control: no-store`:
+
+| Status | `error` | `reason` | `error_description` |
+| ------ | ------- | -------- | ------------------- |
+| `401` | `invalid_token` | `machine_token_invalid` | "The machine token is not valid: its signature, expiry, type or audience is wrong. Exchange a fresh token." Also no token at all. Carries `WWW-Authenticate: Bearer error="invalid_token"`. |
+| `403` | `access_denied` | `binding_withdrawn` | "The binding this token was issued under has been removed, deactivated or changed. Exchange a fresh token." |
+| `429` | `slow_down` | `rate_limited` | "Too many calls with this token. Try again in a moment." More than 30 calls a minute with one token, counted on each node. |
+| `400` | `invalid_request` | `read_malformed` | "The read request must be a JSON object with a string path and field." Also an empty `path` or `field`, any other member, or a body over 4 KiB. |
+| `403` | `insufficient_scope` | `path_not_granted` | "This identity may not read &lt;path&gt;#&lt;field&gt;." |
+| `409` | `already_used` | `already_read` | "This token has already read &lt;path&gt;#&lt;field&gt;. Exchange a fresh token." |
+| `404` | `not_found` | `secret_not_found` | "No secret is stored at &lt;path&gt;#&lt;field&gt;." Also a secret without that field. |
+| `503` | `temporarily_unavailable` | `vault_unavailable` | "The vault is unavailable. Try again shortly." Also when the read's audit row can't be written, and on a node with no database or no `spec.workload_identity.api_origin`. |
+
+`secret_not_found` is answered only after the grant check passes, so an ungranted path answers `403` whether or not it exists, and the read can't be used to find out which paths exist.
+
+**The value** is held in memory only until the answer is built. It is never written to a log line, trace, event, error or audit row.
+
+**The audit record.** A read writes `vault.machine_value_read` before it answers, and a refusal writes `vault.machine_value_refused`, with the refusal's `reason` as its outcome. The row carries the path, the field, the version read, the binding and its revision, the token's `src` claims, the subject token's fingerprint (`src_fp`), the token's `jti` and the outcome; never the value, nor anything derived from it. A token that is not valid is logged by the node and audited to no workspace, as no verified binding stands behind it. A read whose row can't be written answers `503` `vault_unavailable` and no value.
 
 ### Who may call each operation
 
@@ -633,6 +687,118 @@ Every query, answered or refused, writes an [audit row](#the-audit-record), `vau
 
 ---
 
+## Workload Identity
+
+The OIDC issuers your workspace trusts and the bindings under each ([Workload Identity](/docs/concepts/workload-identity)). The two `GET` routes only list them. Every change is one of the approval-gated `aegis.identity.*` tools ([Management Tools](/docs/reference/management-tools#workload-identity-tools)); nothing writes them over REST. A workload exchanges its own OIDC token at [`POST /v1/identity/token`](#post-v1identitytoken).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/v1/identity/issuers` | The workspace's issuers, `{"count", "issuers"}`. |
+| `GET` | `/v1/identity/bindings` | The workspace's bindings, `{"count", "bindings"}`. |
+
+The workspace is the one the request acts in: your own, or a team's you are an active member of. Every member may list a team's issuers and bindings.
+
+- An issuer carries `id`, `tenant_id`, `name`, `issuer`, `jwks_url`, `kind`, `audience`, `algorithms`, `max_token_lifetime_seconds`, `run_url_template`, `status`, `created_by`, `created_at` and `updated_at`.
+- A binding carries `id`, `issuer_id`, `tenant_id`, `name`, `claim_matches`, `allow_pull_request_refs`, `profile`, `security_context`, `vault_paths`, `token_ttl_seconds`, `status`, `revision`, `created_by`, `created_at` and `updated_at`.
+
+A request with no sign-in is refused `401` `{"error": "Authentication required"}`. An operator's session or a service account is refused `403` `{"error": "A workspace's workload identities are read by its members."}`. A node with no workload identity registry answers `503` `{"error": "Workload identity is not available on this node."}`.
+
+### `POST /v1/identity/token`
+
+The token exchange, [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693). A workload presents an OIDC token from an issuer your workspace trusts, the *subject token*, and gets back a short-lived AEGIS token for the one binding its claims match. The subject token is the only credential: the route takes no sign-in and no API key.
+
+**Request:** `Content-Type: application/x-www-form-urlencoded`, each parameter at most once, at most 64 KiB.
+
+| Parameter | Required | Value |
+| --------- | -------- | ----- |
+| `grant_type` | yes | `urn:ietf:params:oauth:grant-type:token-exchange` |
+| `subject_token` | yes | The workload's OIDC token, a JWT. |
+| `subject_token_type` | yes | `urn:ietf:params:oauth:token-type:jwt` or `urn:ietf:params:oauth:token-type:id_token`, treated the same. |
+| `requested_token_type` | no | Only `urn:ietf:params:oauth:token-type:access_token`. |
+| `audience` | yes | The id of the workspace whose issuers and bindings decide: `u-…` for a person's, `t-…` for a team's. |
+| `scope` | no | `binding:<name>`, naming one binding. Needed only when more than one binding matches. |
+
+Any other parameter, or one given twice, refuses the request.
+
+```bash
+curl -s https://api.myzaru.com/v1/identity/token \
+  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+  --data-urlencode subject_token="$OIDC_TOKEN" \
+  --data-urlencode subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+  --data-urlencode audience=t-…
+```
+
+**Response `200`**, with `Cache-Control: no-store`:
+
+```json
+{
+  "access_token": "<the AEGIS token>",
+  "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+  "token_type": "Bearer",
+  "expires_in": 300,
+  "scope": "binding:deploy-main"
+}
+```
+
+`expires_in` is the binding's `token_ttl_seconds`, whatever life the subject token has left. `scope` names the binding that matched.
+
+**The checks, in order.** The first that fails answers.
+
+1. The request's parameters.
+2. The workspace named by `audience` has an active issuer whose `issuer` is the token's `iss`. The `iss` is read before the signature is checked only to choose the issuer; nothing else in the token is believed until then.
+3. The header: a `kid`, and an `alg` the issuer lists, `RS256` or `ES256`. `none` and `HS*` are never accepted.
+4. The signature, against the issuer's published keys. The keys are cached for 300 s. A `kid` the cache doesn't hold fetches the keys again, at most once every 30 s per issuer. If a fetch fails, the keys last fetched are used for up to an hour; if it succeeds without the `kid`, the token is refused, so a key the issuer removed stops working at the next fetch.
+5. The claims: `aud` carries the issuer's `audience`; `exp` and, when present, `nbf` hold, with 60 s of leeway; `iat` is present and `exp − iat` is at most the issuer's `max_token_lifetime_seconds`; `jti` is present.
+6. The rate limits, below.
+7. Single use: the token's `jti` is recorded for its issuer, shared by every node of the deployment, until 60 s after its `exp`. A `jti` already recorded refuses the token.
+8. The binding: exactly one active binding of the issuer matches every one of its claims, or the one `scope` names. A token whose `ref` starts with `refs/pull/` is then refused unless that binding sets `allow_pull_request_refs`.
+9. The audit row is written, then the token is answered. If the row can't be written, no token is answered.
+
+**The issuer's keys are fetched with guards**, because the `jwks_url` is your data and the deployment fetches it: `https` only; no redirect followed; every address the host resolves to must be public (no loopback, private, link-local, CGNAT or unique-local range), and the connection is pinned to the addresses checked; 5 s to connect, 8 s for the whole request; a body of at most 64 KiB; at most 20 keys read. Keys are fetched only on an exchange, never when an issuer is put, so a wrong `jwks_url` shows up on the first exchange, and that refusal names it.
+
+**Refusals** carry RFC 6749's error body with a stable code, and `Cache-Control: no-store`:
+
+```json
+{
+  "error": "invalid_grant",
+  "error_description": "This token has already been exchanged. Request a fresh one.",
+  "reason": "token_replayed"
+}
+```
+
+| Status | `error` | `reason` | `error_description` |
+| ------ | ------- | -------- | ------------------- |
+| `400` | `invalid_request` | `exchange_malformed` | "The exchange request is missing a parameter or has one it does not accept." Also a body that is not a form, is over 64 KiB, or carries a `subject_token` that is not a JWT. |
+| `400` | `invalid_request` | `unsupported_token_type` | "Only a JWT subject token exchanged for an access token is accepted." |
+| `400` | `invalid_grant` | `issuer_not_trusted` | "This tenant trusts no issuer named by this token." The same for a workspace that does not exist, an issuer that is disabled, and a token with no `iss`. |
+| `400` | `invalid_grant` | `token_signature_invalid` | "The token's signature does not verify against the issuer's published keys." Also a missing `kid`, a `kid` the issuer does not publish, or an `alg` the issuer does not list. |
+| `400` | `invalid_grant` | `token_audience_mismatch` | "The token was not issued for this exchange." |
+| `400` | `invalid_grant` | `token_expired` | "The token has expired, or carries no expiry." |
+| `400` | `invalid_grant` | `token_not_yet_valid` | "The token is not valid yet." |
+| `400` | `invalid_grant` | `token_lifetime_too_long` | "The token carries no issue time, or lives longer than this issuer allows." |
+| `400` | `invalid_grant` | `token_missing_jti` | "The token carries no jti, so its single use can't be checked." |
+| `400` | `invalid_grant` | `token_replayed` | "This token has already been exchanged. Request a fresh one." |
+| `400` | `invalid_grant` | `no_binding_matches` | "No binding of this tenant matches this token's claims." |
+| `400` | `invalid_grant` | `pull_request_ref_refused` | "Tokens from pull-request refs are not accepted by this binding." |
+| `400` | `invalid_scope` | `binding_ambiguous` | "More than one binding matches this token. Name one with scope=binding:&lt;name&gt;." |
+| `429` | `slow_down` | `rate_limited` | "Too many exchanges. Try again in a moment." |
+| `503` | `temporarily_unavailable` | `issuer_keys_unavailable` | "The issuer's published keys could not be fetched from &lt;jwks_url&gt;. Try again shortly." |
+| `503` | `temporarily_unavailable` | `exchange_unavailable` | "The exchange is unavailable. Try again shortly." Also when the audit row can't be written, and on a node with no database or no [`spec.workload_identity.api_origin`](/docs/reference/node-config#specworkload_identity). |
+
+A `no_binding_matches` refusal does not say which claim differed. Your workspace's audit row does: it names the first claim the closest binding did not match.
+
+**Rate limits.** Each node counts on its own, so across a cluster the ceilings are up to the number of nodes times these:
+
+- 60 exchanges a minute per workspace, in bursts of up to 10;
+- 600 exchanges a minute per issuer `iss`, across every workspace that trusts it;
+- 20 refused requests a minute per client address. Every `400` counts. An address past its budget is refused `rate_limited`, and for the next 3 s every request from it is refused `rate_limited` before it is read. The client address is the socket peer, or the `CF-Connecting-IP` a trusted proxy sends ([`trusted_proxies`](/docs/reference/node-config#specworkload_identity)); `X-Forwarded-For` is never read.
+
+**The AEGIS token** is a JWT signed `RS256` through OpenBao Transit with a key used for nothing else. Its header's `typ` is `aegis-machine+jwt`. Its claims are `iss` (the deployment's API origin), `aud` `aegis-machine`, `sub` `wi:<workspace id>:<issuer id>`, `tenant_id`, `binding` (`id` and `revision`), `jti`, `iat`, `exp`, `src` (the subject token's `iss` and `sub`, the claims the binding matched, for GitHub also `repository`, `sha`, `ref`, `workflow_ref`, `run_id` and `event_name`, and `run_url` when the issuer has a `run_url_template`) and `src_fp`, the SHA-256 of the subject token. The subject token itself is never stored, logged or audited. The token is accepted at [`POST /v1/vault/machine-read`](#machine-reads) and at [`POST /v1/seal/attest`](#post-v1sealattest). Every other route that takes a person's sign-in refuses it.
+
+**The audit record.** Each exchange the workspace's issuer is found for writes one row to the audit log: `identity.token_exchanged`, or `identity.exchange_refused` with the refusal's `reason` as its outcome. The row carries the workspace, the issuer, `iss`, `sub`, the claims matched, the subject token's `jti` and fingerprint, the issued token's `jti`, and the binding and its revision. A refusal before the issuer is known (bad parameters, an unknown workspace or issuer) is logged by the node and audited to no workspace. A refusal whose row can't be written answers `503` `exchange_unavailable`.
+
+---
+
 ## SEAL Endpoints
 
 ### `POST /v1/seal/attest`
@@ -651,6 +817,8 @@ Attestation handshake: a process establishes its own SEAL session (`bootstrap.py
 ```
 
 A caller outside an agent container, such as an MCP server attesting for its user, authenticates the request with its own bearer, an `aegis_` API key or a Keycloak token. The session's user is always that credential's own subject: the key's owner, or the token's `sub`. The body cannot name the user: a `user_id` field is ignored. The session records the credential that attested it: the person's own sign-in token, or an `aegis_` key with the profile stored for that key, and reaches the person's connections as that credential does ([What a key reaches](/docs/zaru/mcp-tools#connections-and-profiles)).
+
+A workload authenticates with the AEGIS token from [`POST /v1/identity/token`](#post-v1identitytoken), header `typ` `aegis-machine+jwt`. The session is the workload's, not a person's. It may use only the binding's security context, it ends no later than the token, and every tool call is bounded by the binding's profile. A tool the profile does not admit is refused. There is no separate route for starting a workflow: a session whose profile admits `aegis.workflow.run` starts one over [SEAL invoke](#post-v1sealinvoke), the same way a person's session does. A gated tool still waits for a person of the workspace, and a standing allow set in the UI does not pass that call.
 
 **Response `200`:**
 

@@ -148,6 +148,24 @@ AWAIT_APPROVAL:
 
 See the [Template Syntax Reference](/docs/reference/template-syntax) for the full variable namespace.
 
+
+---
+
+## Tools whose standing allow warns
+
+A `kind: Human` state is one kind of approval. A tool call can also wait for a person: Zaru shows it as an approval card, which you answer Approve, Always allow or Decline. An "Always allow" answer lets later calls through without a card. A few tools change what others can do in your workspace, so their "Always allow" comes with a warning:
+
+| Tool | What it changes |
+| --- | --- |
+| `aegis.secret.write`, `aegis.secret.delete` | A secret every later run reads ([Secret Tools](/docs/reference/builtin-tools#secret-tools)). |
+| `aegis.identity.issuer.put`, `aegis.identity.issuer.delete`, `aegis.identity.binding.put`, `aegis.identity.binding.delete` | Who may act in your workspace without a person ([Workload Identity](/docs/concepts/workload-identity)). |
+
+For these tools:
+
+- "Always allow" is refused with `409 standing_allow_warning`, carrying the warning's sentence, until you acknowledge the warning. Once you acknowledge it, the allow is granted: the choice is yours.
+- An agent running in a workflow or task can't call them. They are a person's own calls, made from their session, such as a conversation or a connected MCP client.
+
+
 ---
 
 ## See Also

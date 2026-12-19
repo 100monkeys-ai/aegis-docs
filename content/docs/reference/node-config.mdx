@@ -863,6 +863,29 @@ Optional. Controls IAM/OIDC JWT enforcement on the gRPC endpoint. Requires `spec
 
 ---
 
+### `spec.workload_identity`
+
+Optional. What a workspace's [workload identities](/docs/concepts/workload-identity) need of the deployment. An unknown key inside the block refuses the configuration.
+
+| Key          | Type   | Default | Description |
+| ------------ | ------ | ------- | ----------- |
+| `api_origin` | string | —       | The deployment's public API origin, such as `https://api.myzaru.com`: an `https` URL with a host and no path, query or fragment. Literal or `env:VAR_NAME`. |
+| `trusted_proxies` | string[] | `[]` | The socket peers whose `CF-Connecting-IP` header the node believes, as CIDR blocks such as `10.0.0.0/8` or `fd00::/8` (a bare address is a block of one): the edge proxies in front of the node. |
+
+A trusted issuer's tokens must carry the audience `<api_origin>/tenants/<workspace id>`, which names the one workspace they reach, so the origin is what every issuer's `audience` is checked against. While `api_origin` is unset, the daemon warns at startup ("spec.workload_identity.api_origin is not set: no workspace can trust an OIDC issuer") and every issuer put is refused: "Workload identity is not configured on this node: it has no API origin to name a workspace by." A value that is not an `https` origin refuses the configuration.
+
+**`trusted_proxies` decides which client address the token exchange limits refusals by.** A request whose socket peer is inside one of these blocks is keyed on the address in its `CF-Connecting-IP` header, the one the edge sets; any other request is keyed on its socket peer, whatever headers it carries. A header that is not one well-formed address is ignored. `X-Forwarded-For` is never read, because any client can send one. The default is empty: every request is keyed on its socket peer. List only proxies that set `CF-Connecting-IP` themselves, because a listed peer is believed. An entry that is not an address or a CIDR block refuses the configuration.
+
+```yaml
+spec:
+  workload_identity:
+    api_origin: "https://api.myzaru.com"
+    trusted_proxies:
+      - "10.0.0.0/8"
+```
+
+---
+
 ### `spec.secrets`
 
 Optional. Configures OpenBao as the secrets backend. Follows the Keymaster Pattern — agents never access OpenBao directly.

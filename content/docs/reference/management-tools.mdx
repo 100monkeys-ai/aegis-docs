@@ -1008,6 +1008,42 @@ Returns the same shape as `aegis.workflow.wait` — a completed execution with `
 
 ---
 
+## Workload Identity Tools
+
+Five tools read and change your workspace's [workload identities](/docs/concepts/workload-identity): the OIDC issuers it trusts and the bindings under each. Each acts in the tenant of your session, which is your team's when your conversation is in your team's workspace. No record holds a secret.
+
+| Tool | Arguments | Waits for approval |
+| --- | --- | --- |
+| `aegis.identity.list` | none | no |
+| `aegis.identity.issuer.put` | `issuer`, `name`, `jwks_url`, `kind`, `audience`, `algorithms`; optional `max_token_lifetime_seconds`, `run_url_template`, `status` | yes, on every call |
+| `aegis.identity.issuer.delete` | `issuer` | yes, on every call |
+| `aegis.identity.binding.put` | `issuer`, `name`, `claim_matches`, `profile`, `security_context`; optional `allow_pull_request_refs`, `vault_paths`, `token_ttl_seconds`, `status` | yes, on every call |
+| `aegis.identity.binding.delete` | `issuer`, `name` | yes, on every call |
+
+- **A put creates or replaces.** `aegis.identity.issuer.put` replaces the issuer of the same `issuer` URL; `aegis.identity.binding.put` replaces the binding of the same `name` under that issuer, and gives it a new `revision`. The rules each field must meet are on [Workload Identity](/docs/concepts/workload-identity).
+- **You answer every change.** "Always allow" is refused for the four changes, and no standing allow lets one through. Your card shows the arguments and, under `current`, the record as it stands now (`null` for a new one).
+- **A person's own call.** In a team's workspace only a manager of the team (an owner or an admin) may make a change. An agent running in a workflow or task can't call the four changes: `<tool> is a person's own call through their session; a run's agent cannot make it`.
+- **Checked twice.** A change is checked when the call arrives, and refused before any card is made if it breaks a rule. It is checked again, against the registry and your role as they then stand, when you approve it. A refusal at arrival is answered `422` `INVALID_ARGUMENTS` with the rule's sentence ([Refusals and Errors](/docs/reference/builtin-tools#refusals-and-errors)).
+- **An issuer with bindings can't be deleted.** Delete its bindings first.
+- **The answers.** `aegis.identity.list` answers `{"issuers": [...], "bindings": [...]}`. A put answers `{"before", "after"}`, with `before` `null` for a new record; a delete answers `{"deleted": true, "before"}`. A failed list is answered `{ "tool": "<name>", "error": "<sentence>" }`.
+- A node with no database has no registry: "Workload identity is not available on this node."
+
+```json
+{
+  "issuer": "https://token.actions.githubusercontent.com",
+  "name": "github-actions",
+  "jwks_url": "https://token.actions.githubusercontent.com/.well-known/jwks",
+  "kind": "github",
+  "audience": "https://api.myzaru.com/tenants/t-…",
+  "algorithms": ["RS256"],
+  "run_url_template": "https://github.com/{repository}/actions/runs/{run_id}"
+}
+```
+
+Each change writes one audit row with the record before and after: `identity.issuer_put`, `identity.issuer_deleted`, `identity.binding_put` or `identity.binding_deleted`.
+
+---
+
 ## System Management Tools
 
 System tools provide read-only introspection into the AEGIS node's status and active configuration.
