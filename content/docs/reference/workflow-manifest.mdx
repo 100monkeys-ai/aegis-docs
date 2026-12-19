@@ -415,6 +415,7 @@ In this example, when the workflow completes, the engine renders each template v
 | `default_schedule` | object | | A recommended timing for a [schedule](/docs/workflows/schedules) of this workflow: `cron` (five fields, required), `timezone` (default `UTC`) and `jitter_seconds` (default `0`, at most `3600`). It starts nothing by itself. A manifest that carries `spec.schedule` is refused at registration. |
 | `repositories` | integer | | The number of repositories every run of this workflow must name with the starting call's `repositories` (see [Repositories of a Run](#repositories-of-a-run)). A start naming another number is refused before anything is held: `workflow '<name>' works on exactly <n> repository; this run names <m>` (`repositories` when `<n>` is not 1). Absent: any number. |
 | `profile` | string | | One of your [profiles](/docs/zaru/profiles#an-agents-or-workflows-own-profile), by id. Every run of this workflow, and each of its agent states, may use only the tools and connections both this profile and the profile it is started on allow. A profile that is not yours is refused at registration: "The profile this definition names is not one of your profiles."; a platform-wide workflow names none. A run started by anyone else is refused: "The profile chosen for this run no longer exists." |
+| `approvals` | list | | How the gated tools an Agent state's agent calls are approved in a run: `[{tool_pattern, approval}]`, the first rule whose pattern names the tool deciding. See [A run's approvals](#a-runs-approvals-approval-and-specapprovals). A tool no rule names asks. |
 | `states` | `map[string, WorkflowState]` | ✓ | State machine definition. Must contain `initial_state`. |
 
 ### Repositories of a Run
@@ -596,6 +597,7 @@ An `Action` state is one of the workflow's own operations. The state machine run
 |---|---|---|---|
 | `action` | string | ✓ | The operation, one of the five below. A literal, never a template: it is fixed when the manifest is parsed, so the manifest alone says what the state does. |
 | `args` | `map[string]string` | | The operation's arguments. Values support Handlebars and are rendered against the Blackboard when the state runs. |
+| `approval` | string | | `unattended` or `ask` (the default), on an action that touches the world only. See [A run's approvals](#a-runs-approvals-approval-and-specapprovals). |
 
 ```yaml
 COMMIT:
@@ -659,6 +661,64 @@ DRAW:
     - condition: on_success
       target: DONE
 ```
+
+#### A run's approvals: `approval` and `spec.approvals`
+
+A run's call of a [gated tool](/docs/concepts/tool-approvals) is decided by the workflow version the run started from. A person's standing **Always allow** or **Always deny** is never consulted for it.
+
+- **An `Action` state** whose action touches the world (`repository_land`, `tree_land`, `archive_push`, `host_state_apply`, `provider_state_apply`, `edge_fleet_invoke`, `edge_daemon_release`, `tool_call`) may declare `approval`. Without one, it asks.
+- **`spec.approvals`** decides the calls an `Agent` state's agent makes. Each rule has a `tool_pattern` and an `approval`. A pattern is a tool's exact name, `<prefix>.*` for every tool under a prefix, or `*` for every tool. The first matching rule decides, and a tool no rule names asks.
+- **`unattended`**: the call runs at once. Its request is recorded `auto_allowed`, with `admitted_by: {workflow_id, version}` naming the registered version that allowed it.
+- **`ask`**: the call waits for the run's person, and the run waits with it.
+
+```yaml
+spec:
+  initial_state: PLAN
+  approvals:
+    - tool_pattern: "aegis.provider_state.*"
+      approval: unattended
+    - tool_pattern: "*"
+      approval: ask
+  states:
+    APPLY:
+      kind: Action
+      action: host_state_apply
+      approval: unattended
+      args:
+        name: web
+      transitions:
+        - condition: on_success
+          target: VERIFY
+```
+
+Each step's call is checked against its state in the registered version: the state must exist, be an `Action` state, and name the call's action and arguments. A call that does not match asks.
+
+A platform-wide workflow's `unattended` decides nothing: every gated call of its runs asks. To run one unattended, register your own copy of it in your workspace and declare `approval` there.
+
+`approval` on an action that does not touch the world, or on any other kind of state, is refused at parse: "approval is declared only on an action that touches the world; host_state_plan does not". A `tool_pattern` that is not a tool's name, `<prefix>.*` or `*` is refused: "spec.approvals: '&lt;pattern&gt;' is not a tool pattern: name one tool, every tool under a prefix as &lt;prefix&gt;.*, or every tool as *". [`aegis.schema.validate`](/docs/reference/management-tools#aegisschemavalidate) gives the same refusals.
+
+**Registering is the consent.** A version that declares `unattended` anywhere is registered only by the workspace's authority: the person, in a personal workspace, or an owner or admin of the team, in a team's. Anyone else is refused with `403` and `"error": "unattended_needs_authority"`.
+
+An agent does not consent for a person. When an agent's [`aegis.workflow.create`](/docs/reference/management-tools#aegisworkflowcreate) or `aegis.workflow.update` names a manifest that declares `unattended`, nothing is registered yet. The call answers `"status": "approval_pending"` with an `approval_id`, and a card waits for you, as `aegis.workflow.register_unattended`, in the conversation that asked when the call came from one. The card shows the workflow, its version, what runs unattended, each warning, and the manifest's SHA-256.
+
+- **Approve** registers exactly the manifest the card showed, and is your consent and your acknowledgement of each warning. The approval registers only when you hold the workspace's authority.
+- **Decline** registers nothing.
+- A changed manifest raises a card of its own.
+- No standing choice answers the card. **Always allow** and **Always deny** are refused with `409` and `"error": "each_call"`, because the card is consent to one manifest.
+
+When a version runs `aegis.host_state.apply`, `aegis.provider_state.apply` or `aegis.edge.fleet.invoke` unattended, each tool's warning is shown at registration, once, and never per run:
+
+> Registering deploy-web 1.2.0 lets every run of it call aegis.provider_state.apply without asking anyone, including scheduled and CI-started runs. It changes real infrastructure. We strongly advise declaring ask.
+
+`aegis workflow deploy` shows each warning and asks you to confirm. `--acknowledge-warnings` acknowledges them all without a prompt, and with no terminal and no flag the deploy is refused with the warnings. Over REST, name the tools in the query, comma-separated:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/x-yaml" \
+  --data-binary @deploy-web.yaml \
+  "https://aegis.example.com/v1/workflows?acknowledged_warnings=aegis.host_state.apply,aegis.provider_state.apply"
+```
+
+A warning not acknowledged is answered `409` with `"error": "standing_allow_warning"`, the warnings as `warnings: [{tool, sentence}]`, and nothing registered.
 
 ### `kind: Human`
 

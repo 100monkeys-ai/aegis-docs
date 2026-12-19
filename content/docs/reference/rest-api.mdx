@@ -418,6 +418,7 @@ With `limit`, while more requests follow, the answer carries `next`, a cursor `<
       "decided_by": null,
       "result": null,
       "error": null,
+      "admitted_by": null,
       "standing_allow_warning": null
     }
   ]
@@ -435,10 +436,11 @@ With `limit`, while more requests follow, the answer carries `next`, a cursor `<
 | `conversation_id` | The Zaru conversation the call was made in, or `null`. |
 | `schedule_id`, `schedule_name` | The schedule whose run made the call, or `null`. |
 | `profile_id` | The profile the call carried, or `null` for a call on raw connections. |
-| `status` | `pending`, waiting for its person; `approved_once` or `approved_always`, approved and run; `denied`, refused and not run; `expired`, not answered within 72 hours and not run; `auto_allowed` or `auto_denied`, settled at once by the person's standing "always allow" or "always deny". |
+| `status` | `pending`, waiting for its person; `approved_once` or `approved_always`, approved and run; `denied`, refused and not run; `expired`, not answered within 72 hours and not run; `auto_allowed` or `auto_denied`, settled at once by the person's standing "always allow" or "always deny", or, for a workflow run's call, `auto_allowed` by its manifest's `approval: unattended`. |
 | `created_at` | When the call was held. |
 | `decided_at`, `decided_by` | When it was answered and who answered it, or `null`. |
 | `result`, `error` | What the approved call answered, or why it failed; `null` until then. |
+| `admitted_by` | For a workflow run's call its manifest declared `approval: unattended`, the registered version that allowed it, `{"workflow_id": "...", "version": "..."}`; otherwise `null`. See [A run's approvals](/docs/reference/workflow-manifest#a-runs-approvals-approval-and-specapprovals). |
 | `standing_allow_warning` | The sentence to show the person before granting **Always allow** for this tool, or `null` when the tool's standing allow warns of nothing. See [A standing allow that warns](/docs/concepts/tool-approvals#a-standing-allow-that-warns). |
 
 The list opens only what it shows. A request that is no longer `pending` is listed without `arguments` and `result`, which are not read for the list; read them with [`GET /v1/tool-approvals/{id}`](#get-v1tool-approvalsid). A `pending` request is listed with its `arguments`, and every request with its `summary` and `error`.

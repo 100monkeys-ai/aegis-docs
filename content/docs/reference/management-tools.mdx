@@ -189,7 +189,7 @@ Checks a workflow manifest, starts a run that judges it, and registers it in you
 
 The call answers at once. It checks that the manifest parses, has no cycle, routes its thresholded states by score, and that each judge exists among the agents your workspace sees; a manifest that fails a check is refused in the answer. Otherwise it starts the built-in workflow `builtin-workflow-create` and answers with its `execution_id`, before any judge has judged. The workflow is not registered yet: call `aegis.workflow.wait` with that `execution_id` and `timeout_seconds: 45`, and call it again while it answers `timed_out: true`. Judging can take minutes, so a single wait may end before the run does.
 
-This is the MCP equivalent of `aegis workflow deploy`; set `force: true` when you intentionally want to overwrite an existing workflow with the same name and version.
+This is the MCP equivalent of `aegis workflow deploy`; set `force: true` when you intentionally want to overwrite an existing workflow with the same name and version. A manifest that declares `approval: unattended` anywhere is not registered by the call: it answers `"status": "approval_pending"` with an `approval_id`, and the person's approval of the card registers exactly that manifest (see [A run's approvals](/docs/reference/workflow-manifest#a-runs-approvals-approval-and-specapprovals)).
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -969,7 +969,7 @@ Validates a manifest YAML string against its canonical schema without deploying 
 | `kind` | `string` | ✅ | — | The manifest kind to validate against: `"agent"` or `"workflow"`. |
 | `manifest_yaml` | `string` | ✅ | — | The manifest YAML text to validate. |
 
-**Returns:** A JSON object with `valid` (boolean) and an optional `errors` array listing any validation failures.
+**Returns:** A JSON object with `valid` (boolean) and an optional `errors` array listing any validation failures. A workflow the schema admits is also checked as registration parses it, so an `approval` on an action that does not touch the world, or a `spec.approvals` pattern that names no tool, is an error here too.
 
 ---
 

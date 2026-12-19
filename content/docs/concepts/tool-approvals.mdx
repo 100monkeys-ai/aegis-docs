@@ -106,7 +106,9 @@ The commands that call a gated tool (`aegis secret write`, `aegis secret delete`
 
 ## What a standing choice covers
 
-**Always allow** and **Always deny** are standing choices, and each one is yours alone. A choice matches a call by three things, and only by these:
+**Always allow** and **Always deny** are standing choices, and each one is yours alone. They decide the calls made from your conversations, your connected MCP clients and your agent sessions. A workflow run's call follows its manifest instead, and no standing choice lets it through or stops it, whenever the choice was made: see [In a workflow](#in-a-workflow).
+
+A choice matches a call by three things, and only by these:
 
 - **The tool**, by its exact name.
 - **The connection** the call acts through, for a tool that names one: a mailbox, a calendar account, a GitHub token, one of your MCP servers. Always allowing `mail.send` on your work mailbox does not allow it on your personal one.
@@ -128,7 +130,7 @@ Every gated tool takes **Always allow**. How autonomous your agents run is your 
 
 | Tools | What a call changes |
 | --- | --- |
-| `aegis.host_state.apply`, `aegis.provider_state.apply`, `aegis.edge.fleet.invoke` | Real infrastructure: a host's packages, users and firewall, a cloud account's resources, or every node a fleet command reaches. Its allow covers the calls a schedule or a workflow run makes while you are away. |
+| `aegis.host_state.apply`, `aegis.provider_state.apply`, `aegis.edge.fleet.invoke` | Real infrastructure: a host's packages, users and firewall, a cloud account's resources, or every node a fleet command reaches. Its allow covers the calls your conversations, connected clients and agent sessions make while you are away. |
 | `aegis.secret.write`, `aegis.secret.delete` | What every later run reads from your vault. |
 | `aegis.identity.issuer.put`, `aegis.identity.issuer.delete`, `aegis.identity.binding.put`, `aegis.identity.binding.delete` | Which outside workloads may act in your workspace without a person, and what they may read. |
 
@@ -136,7 +138,7 @@ A mistaken plan, a changed host state or a prompt-injected agent then changes yo
 
 The warning for an infrastructure tool, for a call made in a profile, reads:
 
-> This lets every future aegis.host_state.apply call in this profile run without asking you, including scheduled and workflow runs. It changes real infrastructure. We strongly advise approving each call.
+> This lets every future aegis.host_state.apply call in this profile run without asking you, from your conversations, connected clients and agent sessions. Workflow runs follow their manifest, not this choice. It changes real infrastructure. We strongly advise approving each call.
 
 For a secret tool, it reads (with "delete secrets" for `aegis.secret.delete`):
 
@@ -172,19 +174,32 @@ The product enforces this floor:
 
 ## In a workflow
 
-A workflow step that calls a gated tool waits the same way, and the run waits with it. The person asked is the one who started the run. An `Action` state with `action: host_state_apply` takes its `on_success` transition once you approve and the apply succeeds. It takes `on_failure` when you decline, when the request expires, or when a host fails. A standing **Always allow** lets the step run at once:
+A workflow run's gated call is decided by the workflow version the run started from, as its manifest declares it, and by nothing else. Your standing **Always allow** and **Always deny** are not consulted for it.
+
+- **`approval: ask`**, the default, waits for the person who started the run, and the run waits with it. An `Action` state with `action: host_state_apply` takes its `on_success` transition once you approve and the apply succeeds. It takes `on_failure` when you decline, when the request expires, or when a host fails.
+- **`approval: unattended`** runs the call at once, in every run of that version: a scheduled run, a CI-started run, or one you start. Its request is recorded `auto_allowed` with `admitted_by`, the workflow id and version that allowed it.
+
+An `Action` state that touches the world declares `approval` itself. The calls an `Agent` state's agent makes are decided by `spec.approvals`, by tool pattern, and a tool no rule names asks:
 
 ```yaml
-APPLY:
-  kind: Action
-  action: host_state_apply
-  args:
-    name: "{{input.name}}"
-  transitions:
-    - condition: on_success
-      target: VERIFY
-    - condition: on_failure
-      target: APPLY_FAILED
+spec:
+  approvals:
+    - tool_pattern: "aegis.provider_state.*"
+      approval: unattended
+  states:
+    APPLY:
+      kind: Action
+      action: host_state_apply
+      approval: unattended
+      args:
+        name: "{{input.name}}"
+      transitions:
+        - condition: on_success
+          target: VERIFY
+        - condition: on_failure
+          target: APPLY_FAILED
 ```
+
+Registering the version is the consent. Only the workspace's own person, or an owner or admin of its team, registers a version that declares `unattended`. An agent that registers one raises a card instead, and your approval of it registers that exact manifest. For `aegis.host_state.apply`, `aegis.provider_state.apply` and `aegis.edge.fleet.invoke`, each tool's warning is shown at registration and acknowledged there, never per run. A new version is a new consent, and a run keeps the version it started from. A platform-wide workflow's runs always ask; register your own copy of it to declare `unattended`. See [A run's approvals](/docs/reference/workflow-manifest#a-runs-approvals-approval-and-specapprovals).
 
 The [infrastructure workflow templates](/docs/guides/host-state-workflows) build the whole plan, apply, and verify sequence.
