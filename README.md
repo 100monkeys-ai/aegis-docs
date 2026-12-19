@@ -33,83 +33,23 @@ npm run types:check
 
 ---
 
-## Deploying to Cloudflare Pages
+## Deploy
 
-### Option 1: Wrangler CLI (recommended for CI / manual deploys)
+The site ships from GitHub Actions on this repository to the Cloudflare Pages project `aegis-docs`, which serves docs.100monkeys.ai.
 
-Requires [Wrangler](https://developers.cloudflare.com/workers/wrangler/install-and-update/) v3+ and a Cloudflare account with Pages access.
+1. **Browser Check** (`.github/workflows/browser-check.yml`) builds `out/` and runs the browser check. On a push to `main` where every step passed, it keeps `out/` as the artifact `site` for 7 days.
+2. **Deploy** (`.github/workflows/deploy.yml`) runs when that check completes. It checks out the same commit, for `functions/` and `wrangler.toml`, downloads `site`, and runs `wrangler pages deploy out` with a pinned wrangler version from the repository root. So the bytes that go live are the bytes that were checked.
+3. It deploys only a push run that succeeded, and only while its commit is still the head of `main`. One deploy runs at a time, so an older run cannot replace a newer site. Afterwards it checks that the live sitemap is this build's and that every page in it answers 200. It writes the deployment URL and the commit to the job summary.
+
+It needs the repository secret `CLOUDFLARE_API_TOKEN`, a token with **Cloudflare Pages: Edit**, and the repository variable `CLOUDFLARE_ACCOUNT_ID`. If either is missing, the job fails and names it.
+
+To deploy by hand, for example to redeploy the head of `main`, run:
 
 ```bash
-# Install Wrangler globally if not already installed
-npm install -g wrangler
-
-# Authenticate with Cloudflare
-wrangler login
-
-# Build then deploy
-npm run build
-wrangler pages deploy
+gh workflow run deploy.yml -f ref=main
 ```
 
-`wrangler.toml` is already configured:
-
-```toml
-name = "aegis-docs"
-compatibility_date = "2025-01-01"
-pages_build_output_dir = "out"
-```
-
-Wrangler reads these values automatically — no extra flags needed.
-
-### Option 2: Cloudflare Pages Dashboard (Git integration)
-
-1. In the [Cloudflare Dashboard](https://dash.cloudflare.com/), go to **Workers & Pages → Create → Pages → Connect to Git**.
-2. Select the `aegis-docs` repository.
-3. Set the following build settings:
-
-   | Setting | Value |
-   | --- | --- |
-   | Framework preset | Next.js (Static HTML Export) |
-   | Build command | `npm run build` |
-   | Build output directory | `out` |
-   | Node.js version | Read from `.nvmrc` (24). Do not set `NODE_VERSION`: the build checks that it runs on the Node `.nvmrc` names |
-
-4. Click **Save and Deploy**.
-
-Subsequent pushes to `main` trigger automatic deployments.
-
-### Option 3: GitHub Actions
-
-Example workflow (`.github/workflows/deploy.yml`):
-
-```yaml
-name: Deploy to Cloudflare Pages
-
-on:
-  push:
-    branches: [main]
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      - run: npm ci
-      - run: npm run build
-
-      - uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          command: pages deploy out --project-name=aegis-docs
-```
-
-Add `CLOUDFLARE_API_TOKEN` (with **Cloudflare Pages: Edit** permission) to the repository secrets.
+`ref` may also be a commit sha. Either way it deploys only when the latest Browser Check push run at that commit succeeded, its `site` artifact is still kept, and the commit is the head of `main`.
 
 ---
 
@@ -125,7 +65,7 @@ Both files are generated from `scripts/search-console-redirects.mjs`. The prebui
 node scripts/search-console-redirects.mjs --write
 ```
 
-Cloudflare Pages reads `functions/` from the repository root, beside `out/`, on the Git deployment. `wrangler pages deploy` from this directory does the same because `wrangler.toml` sets the asset directory.
+`wrangler pages deploy` builds `functions/` from the directory it runs in, so the deploy runs it from the repository root, beside `out/`.
 
 ---
 

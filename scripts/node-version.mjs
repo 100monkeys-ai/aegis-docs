@@ -55,8 +55,8 @@ for (const file of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
     problems.push(`${file}: names its own Node version: ${line.trim()}`);
   }
 }
-// browser-check.yml and security.yml each set up Node once.
-expect(steps === 2, `expected 2 setup-node steps in the workflows, found ${steps}`);
+// browser-check.yml, deploy.yml and security.yml each set up Node once.
+expect(steps === 3, `expected 3 setup-node steps in the workflows, found ${steps}`);
 
 if (problems.length > 0) {
   console.error(`Node version check failed (.nvmrc says ${major}):`);
