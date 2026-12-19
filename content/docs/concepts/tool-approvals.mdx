@@ -19,7 +19,9 @@ A call waits when its tool is marked. A tool can be marked in two places, and an
 | --- | --- |
 | `mail.send`, `mail.reply`, `mail.forward`, `mail.delete`, `mail.archive` | They send or move your mail |
 | `calendar.create`, `calendar.update`, `calendar.delete`, `calendar.respond` | They change your calendar or answer for you |
+| `aegis.host_state.apply` | It converges hosts to a declared state |
 | `aegis.provider_state.apply` | It changes objects at a provider |
+| `aegis.edge.fleet.invoke` | It runs a tool on every host a target matches |
 | `aegis.edge.spoke.bootstrap`, `aegis.edge.daemon.release` | They install or replace daemons on hosts |
 | `aegis.secret.write`, `aegis.secret.delete` | They change what every later run reads |
 | `aegis.git.land`, `aegis.tree.land`, `aegis.archive.push` | They land a workflow's work; only a workflow's own landing step calls them |
@@ -29,15 +31,13 @@ A call waits when its tool is marked. A tool can be marked in two places, and an
 ```yaml
 spec:
   tool_capabilities:
-    - tool_pattern: "aegis.host_state.apply"
-      requires_approval: true
     - tool_pattern: "github.merge_pull_request"
       requires_approval: true
     - tool_pattern: "example-crm.*"
       requires_approval: true
 ```
 
-A configuration adds marks; it never removes one from the catalogue. What myzaru.com marks is listed under [Which calls wait](/docs/zaru/mcp-tools) in the Zaru MCP reference.
+A configuration adds marks; it never removes one from the catalogue. A node that has no approval store refuses every marked call, saying `<tool> waits for its person's approval, and this node has no approval store to ask in; nothing was run`, and runs nothing. What myzaru.com marks is listed under [Which calls wait](/docs/zaru/mcp-tools) in the Zaru MCP reference.
 
 **Your own MCP servers.** Every tool of an MCP server you added waits the first time, including a tool the server calls read-only. See [Your own MCP servers](/docs/zaru/mcp-servers).
 
