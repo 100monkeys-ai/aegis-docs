@@ -634,6 +634,8 @@ COMMIT:
 | `repository_commit` | `message`, required | The run's repository | No: the commit stays on the work branch in the person's volume. | By the orchestrator, on the repository the run holds. |
 | `repository_land` | None | The run's repository | Yes | By the orchestrator, as the call [`aegis.git.land`](/docs/reference/mcp-tool-reference#aegisgitland), after the person's approval. |
 | `image_generate` | `prompt`, required; `alias`, `size`, `count` (1 to 4), `path` (default `generated/`) | An [image generation model](/docs/deployment/llm-providers#image-generation-models) on the node | No | By the orchestrator, as the call [`aegis.image.generate`](/docs/reference/mcp-tool-reference#aegisimagegenerate) makes it, writing into the run's volume. |
+| `alert_raise` | `source`, `severity`, `subject`, `dedupe_key`, required; `link`, `details` | The run's [tree](#trees-of-a-run) | No: an alert never waits for approval. | By the orchestrator, as the Carbon Forge call `alerts.raise` in the tree's workspace, with the run's execution token. |
+| `alert_resolve` | `source`, `dedupe_key`, required | The run's [tree](#trees-of-a-run) | No | By the orchestrator, as the Carbon Forge call `alerts.resolve` in the tree's workspace, with the run's execution token. |
 
 A manifest is checked against its actions when it is parsed. An unknown action is refused with "unknown action '&lt;name&gt;'; the actions are update_blackboard, repository_diff, repository_commit, repository_land, image_generate". An argument the action does not take is refused with "action 'repository_commit' takes message; '&lt;key&gt;' is not one" (for `repository_diff` and `repository_land`, "takes no arguments"), and a missing `message` with "action 'repository_commit' needs the argument 'message'". A repository action in a workflow whose `spec.repositories` is absent or `0` is refused with "action '&lt;name&gt;' works on the run's repository; this workflow declares none". `image_generate` takes `prompt`, `alias`, `size`, `count` and `path`, and a missing `prompt` is refused with "action 'image_generate' needs the argument 'prompt'". A workflow with an `image_generate` state is refused at registration, not at parse, on a node with no image generation model: "this node has no image generation model".
 
@@ -676,6 +678,44 @@ DRAW:
     - condition: on_success
       target: DONE
 ```
+
+**Alert actions.** `alert_raise` and `alert_resolve` raise and resolve an alert in Carbon Forge, in the workspace of the tree the run names, so the people subscribed to the alert's source hear of it: a failed deploy, a check that went red, a job that stopped. The call is made with the run's execution token, which reaches only the alert tool the workflow names; no credential is stored for it. Carbon Forge takes the call only from a run whose execution token carries a verified attestation, and records the alert as raised by an attested run. The alert's `source` is one an administrator registered in the workspace (Settings, Alert sources) to authenticate by a grant.
+
+| `args` key | What it is |
+|---|---|
+| `source` | The alert source's name in the workspace. |
+| `severity` | `info`, `low`, `medium`, `high` or `critical`. A critical alert rings its subscribers' bell and emails them at once. |
+| `subject` | One line, at most 200 characters. |
+| `dedupe_key` | Chosen by the workflow, at most 200 characters. A raise on a key that is already open counts as a repeat of that alert and rings no one again; `alert_resolve` names the same key. |
+| `link` | Optional: an https URL to the run, log or page that shows the condition. |
+| `details` | Optional: a JSON object, at most 8 KB, written as a string, such as `'{"stage": "deploy"}'`. Shown as data, never as Markdown. |
+
+The state's output is `ref` (the alert's key, such as `ALERT-4`), `branch` (the outcome: `raised`, `repeated`, `resolved`, or `not_open` when there was nothing to resolve) and `diff` (Carbon Forge's whole answer). `not_open` is an outcome, not a failure. A refusal fails the state with Carbon Forge's sentence as `{state_name}.output.sentence`, so its `on_failure` transition takes it. Arguments that do not read, such as a `details` that is not a JSON object, fail the state with "alert_raise takes source, severity, subject and dedupe_key, and optionally link and details (a JSON object); alert_resolve takes source and dedupe_key; nothing was sent", and nothing is sent.
+
+```yaml
+DEPLOY_FAILED:
+  kind: Action
+  action: alert_raise
+  args:
+    source: aegis
+    severity: high
+    subject: "The deploy of {{input.cut}} failed"
+    dedupe_key: "deploy:{{input.cut}}"
+    details: '{"stage": "deploy"}'
+  transitions:
+    - condition: always
+      target: FAILED
+DEPLOYED:
+  kind: Action
+  action: alert_resolve
+  args:
+    source: aegis
+    dedupe_key: "deploy:{{input.cut}}"
+  transitions:
+    - condition: always
+      target: COMPLETE
+```
+
 
 #### A run's approvals: `approval` and `spec.approvals`
 
