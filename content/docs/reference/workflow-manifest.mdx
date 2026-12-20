@@ -555,6 +555,7 @@ The built-in [Carbon Tree Check](/docs/workflows/overview#carbon-tree-check) is 
 | `volumes[].access_mode` | `read-write` \| `read-only` | ✓ | | Access mode enforced by AegisFSAL. |
 | `transitions` | `object[]` | ✓ | | Ordered transition rules. Evaluated top-to-bottom; first match wins. An empty list makes the state terminal: the run ends there. |
 | `outcome` | `completed` \| `failed` | | `completed` | How the run ends when it ends in this terminal state. Only a state with `transitions: []` may say `failed`. See [How a run ends](#how-a-run-ends). |
+| `needs` | `string[]` | | | The states this one waits for. The state starts once every one of them has succeeded, at the same time as anything else that is ready. No transition may enter it, and the initial state cannot have it. See [States that run at once: `needs`](#states-that-run-at-once-needs). |
 
 ### How a run ends
 
@@ -587,6 +588,58 @@ FAILED:
 ```
 
 A state that has transitions and says `outcome: failed` is refused when the workflow is registered: "state 'CHECK' has transitions, so it cannot end the run: only a terminal state (transitions: []) may say outcome: failed". Any value other than `completed` or `failed` is refused as well.
+
+### States that run at once: `needs`
+
+A state can name the states it waits for in `needs`. When every state it needs has finished without failing, it starts, together with every other state that became ready at the same moment. This is how a pipeline fans out (lint and test after build) and fans back in (deploy after both):
+
+```yaml
+spec:
+  initial_state: BUILD
+  states:
+    BUILD:
+      kind: ContainerRun
+      name: build
+      image: "rust:1.88"
+      command: ["cargo", "build", "--locked"]
+      transitions: []
+    LINT:
+      kind: ContainerRun
+      name: lint
+      image: "rust:1.88"
+      command: ["cargo", "clippy", "--", "-D", "warnings"]
+      needs: [BUILD]
+      transitions: []
+    TEST:
+      kind: ContainerRun
+      name: test
+      image: "rust:1.88"
+      command: ["cargo", "test", "--locked"]
+      needs: [BUILD]
+      transitions: []
+    PUBLISH:
+      kind: ContainerRun
+      name: publish
+      image: "rust:1.88"
+      command: ["cargo", "publish", "--dry-run"]
+      needs: [LINT, TEST]
+      transitions: []
+```
+
+`LINT` and `TEST` run at the same time once `BUILD` has succeeded. `PUBLISH` starts after both have succeeded.
+
+- **Transitions still work.** A state started by its `needs` follows its own transitions, so it can branch and loop like any other state. The run's limits count across everything that runs: `max_state_visits` counts every visit of a state, and `max_total_transitions` counts every state entered.
+- **What a state may not do.** No transition may enter a state that has `needs`, and the initial state cannot have `needs`. Each of these is refused when the workflow is registered, with its own message:
+  - a name that is not a state ("state 'D' needs 'NOPE', which is not a state of this workflow");
+  - a state that needs itself;
+  - a name listed twice;
+  - `needs` that form a cycle, quoted ("the needs of states form a cycle: B → C → B");
+  - `needs` on the initial state;
+  - a transition into a state with `needs` ("state 'D' is started by its needs; remove the transition into it from state 'A'").
+- **When something fails.** If a state fails and no transition takes the failure, nothing that needs it starts. States that do not depend on it still start, and anything already running finishes. Then the run fails with an error that names the failed state and the states it held back, for example "… (held back: PUBLISH)".
+- **When a state never becomes ready.** A state whose needed states never all succeed, because the run took another path or a transition routed a failure elsewhere, is skipped. The run's completion lists it in `skipped_states`.
+- **Human states take turns.** When two `Human` states are reached at once, the second waits for the first to be answered before it asks.
+- **Following a run.** An execution reports `running_states`, every state running right now, beside `current_state`, the state entered most recently.
 
 ### A state's timeout
 
