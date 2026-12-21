@@ -415,6 +415,7 @@ In this example, when the workflow completes, the engine renders each template v
 | `default_schedule` | object | | A recommended timing for a [schedule](/docs/workflows/schedules) of this workflow: `cron` (five fields, required), `timezone` (default `UTC`) and `jitter_seconds` (default `0`, at most `3600`). It starts nothing by itself. A manifest that carries `spec.schedule` is refused at registration. |
 | `repositories` | integer | | The number of repositories every run of this workflow must name with the starting call's `repositories` (see [Repositories of a Run](#repositories-of-a-run)). A start naming another number is refused before anything is held: `workflow '<name>' works on exactly <n> repository; this run names <m>` (`repositories` when `<n>` is not 1). Absent: any number. |
 | `profile` | string | | One of your [profiles](/docs/zaru/profiles#an-agents-or-workflows-own-profile), by id. Every run of this workflow, and each of its agent states, may use only the tools and connections both this profile and the profile it is started on allow. A profile that is not yours is refused at registration: "The profile this definition names is not one of your profiles."; a platform-wide workflow names none. A run started by anyone else is refused: "The profile chosen for this run no longer exists." |
+| `concurrency` | object | | `{group, cancel_in_progress}`: the group every run of this workflow holds while it runs. See [One run at a time: `concurrency`](#one-run-at-a-time-concurrency). |
 | `approvals` | list | | How the gated tools an Agent state's agent calls are approved in a run: `[{tool_pattern, approval}]`, the first rule whose pattern names the tool deciding. See [A run's approvals](#a-runs-approvals-approval-and-specapprovals). A tool no rule names asks. |
 | `states` | `map[string, WorkflowState]` | ✓ | State machine definition. Must contain `initial_state`. |
 
@@ -556,6 +557,7 @@ The built-in [Carbon Tree Check](/docs/workflows/overview#carbon-tree-check) is 
 | `transitions` | `object[]` | ✓ | | Ordered transition rules. Evaluated top-to-bottom; first match wins. An empty list makes the state terminal: the run ends there. |
 | `outcome` | `completed` \| `failed` | | `completed` | How the run ends when it ends in this terminal state. Only a state with `transitions: []` may say `failed`. See [How a run ends](#how-a-run-ends). |
 | `needs` | `string[]` | | | The states this one waits for. The state starts once every one of them has succeeded, at the same time as anything else that is ready. No transition may enter it, and the initial state cannot have it. See [States that run at once: `needs`](#states-that-run-at-once-needs). |
+| `concurrency` | object | | | `{group, cancel_in_progress}`: a group this state holds only while it runs. See [One run at a time: `concurrency`](#one-run-at-a-time-concurrency). |
 
 ### How a run ends
 
@@ -640,6 +642,29 @@ spec:
 - **When a state never becomes ready.** A state whose needed states never all succeed, because the run took another path or a transition routed a failure elsewhere, is skipped. The run's completion lists it in `skipped_states`.
 - **Human states take turns.** When two `Human` states are reached at once, the second waits for the first to be answered before it asks.
 - **Following a run.** An execution reports `running_states`, every state running right now, beside `current_state`, the state entered most recently.
+
+### One run at a time: `concurrency`
+
+A workflow, or one of its states, can name a concurrency group. At most one run (or one state) of your workspace holds a group at a time, so two deploys of the same environment never overlap:
+
+```yaml
+spec:
+  concurrency:
+    group: "deploy-{{input.environment}}"
+    cancel_in_progress: false
+```
+
+- **`group`** is a template, filled in from the run's input when the run starts. Groups belong to your workspace: another workspace's group of the same name never meets yours. An empty group, one longer than 256 bytes, or one holding a control character is refused when the workflow is registered: "the concurrency group of the workflow is refused: `group` is empty".
+- **When the group is free,** the run takes it and starts.
+- **When another run holds it,** the new run waits, and its events show `WorkflowConcurrencyWaiting` with the group and the run holding it. It starts when that run ends, however it ends. Only one run waits per group: a newer run that arrives supersedes the one waiting, which ends cancelled with "superseded by &lt;execution&gt;".
+- **With `cancel_in_progress: true`,** the new run does not wait: the run holding the group is cancelled, ending with "superseded by &lt;execution&gt;", and the new run takes the group.
+- **On a state,** the same block holds the group only while that state runs, so the rest of the run is not held back:
+
+```yaml
+    MIGRATE:
+      kind: ContainerRun
+      concurrency: { group: deploy-production }
+```
 
 ### A state's timeout
 
