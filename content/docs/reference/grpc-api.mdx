@@ -38,6 +38,8 @@ service AegisRuntime {
   rpc InvokeTool(InvokeToolRequest) returns (InvokeToolResponse);
   rpc IngestStimulus(IngestStimulusRequest) returns (IngestStimulusResponse);
   rpc ExecuteContainerRun(ExecuteContainerRunRequest) returns (ExecuteContainerRunResponse);
+  rpc StartStateServices(StartStateServicesRequest) returns (StartStateServicesResponse);
+  rpc StopStateServices(StopStateServicesRequest) returns (StopStateServicesResponse);
   rpc SearchAgents(SearchAgentsRequest) returns (SearchAgentsResponse);
   rpc SearchWorkflows(SearchWorkflowsRequest) returns (SearchWorkflowsResponse);
   rpc CreateWorkspaceVolume(CreateWorkspaceVolumeRequest) returns (CreateWorkspaceVolumeResponse);
@@ -368,18 +370,48 @@ In this version the orchestrator answers every `IngestStimulus` call `UNAVAILABL
 
 ## `ExecuteContainerRun`
 
-Runs one workflow `ContainerRun` step: the image with its command, with no model loop, answering the exit code, stdout and stderr once the container exits. Called by the Temporal worker. Among its request's fields, `volumes` passes a volume named `repository` or `repository:<label>` as the manifest wrote it, which the orchestrator mounts as the run's repository's working tree, and `network_mode` carries the step's network mode:
+Runs one workflow `ContainerRun` step: the image with its command, with no model loop, answering the exit code, stdout and stderr once the container exits. Called by the Temporal worker. Among its request's fields, `volumes` passes a volume named `repository` or `repository:<label>` as the manifest wrote it, which the orchestrator mounts as the run's repository's working tree, and `network` carries the state's network policy:
 
 ```protobuf
 message ExecuteContainerRunRequest {
   // ... fields 1 to 15: the step's execution, name, image, command, env,
   // workdir, volumes, resources, registry credentials, shell, state name,
   // attempts, tenant and workflow execution
-  string network_mode = 16;  // "egress": the node's step network; empty: the default
+  reserved 16;                // the network mode the policy replaced
+  NetworkPolicy network = 17; // absent: the step reaches nothing but the orchestrator
 }
 ```
 
-A step with `network_mode` `egress` on a node with no step network, or naming a repository its run does not hold, is refused before any container, in the sentences of the [workflow manifest reference](/docs/reference/workflow-manifest#kind-containerrun).
+The orchestrator validates the policy again on receipt and bounds it by the run's security context, so a caller cannot widen what the manifest declared. A step on a node with no network layer, or naming a repository its run does not hold, is refused before any container, in the sentences of the [workflow manifest reference](/docs/reference/workflow-manifest#kind-containerrun).
+
+---
+
+## `StartStateServices` and `StopStateServices`
+
+Start a container state's [services](/docs/reference/workflow-manifest#a-states-services-services) before its steps, and remove them when it ends. Called by the Temporal worker.
+
+```protobuf
+message ContainerService {
+  string name = 1;                  // the peer name the state's steps reach it by
+  string image = 2;
+  map<string, string> env = 3;      // already rendered against the blackboard
+  repeated string command = 4;      // empty: the image's own
+  repeated uint32 ports = 5;        // the TCP ports it listens on
+  string registry_credentials = 6;
+  NetworkPolicy network = 7;        // absent: no egress of its own
+}
+
+message StartStateServicesRequest {
+  string execution_id = 1;
+  string state_name = 2;
+  string tenant_id = 3;
+  repeated ContainerService services = 4;
+}
+```
+
+- **`StartStateServices`** answers each service with its address once every declared port accepts a connection from the network layer. Asked again for a state whose services run, it answers the same and starts nothing. A service that exits or does not open its ports is answered `FAILED_PRECONDITION` with "service &lt;name&gt; of state &lt;STATE&gt; did not start: &lt;reason&gt;", and every service of the state has been removed by then.
+- **`StopStateServices`** removes the state's services and answers how many. A state with none running is a no-op.
+- **At the run's end,** the orchestrator removes any service still running.
 
 ---
 

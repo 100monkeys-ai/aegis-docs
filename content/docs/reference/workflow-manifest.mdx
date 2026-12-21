@@ -558,6 +558,7 @@ The built-in [Carbon Tree Check](/docs/workflows/overview#carbon-tree-check) is 
 | `outcome` | `completed` \| `failed` | | `completed` | How the run ends when it ends in this terminal state. Only a state with `transitions: []` may say `failed`. See [How a run ends](#how-a-run-ends). |
 | `needs` | `string[]` | | | The states this one waits for. The state starts once every one of them has succeeded, at the same time as anything else that is ready. No transition may enter it, and the initial state cannot have it. See [States that run at once: `needs`](#states-that-run-at-once-needs). |
 | `concurrency` | object | | | `{group, cancel_in_progress}`: a group this state holds only while it runs. See [One run at a time: `concurrency`](#one-run-at-a-time-concurrency). |
+| `services` | `object[]` | | | `ContainerRun` and `ParallelContainerRun` only. Containers the state's steps reach, such as a test database, started before the steps and removed when the state ends. See [A state's services: `services`](#a-states-services-services). |
 
 ### How a run ends
 
@@ -665,6 +666,46 @@ spec:
       kind: ContainerRun
       concurrency: { group: deploy-production }
 ```
+
+### A state's services: `services`
+
+A `ContainerRun` or `ParallelContainerRun` state can declare services: containers its steps reach, such as the database an integration test needs. A step reaches a service only when its `network.peers` names that service and port:
+
+```yaml
+    TEST:
+      kind: ContainerRun
+      name: test
+      image: "node:24"
+      command: ["npm", "test"]
+      env:
+        DATABASE_URL: "postgres://postgres:test@postgres:5432/postgres"
+      network:
+        peers:
+          - { service: postgres, ports: [5432] }
+      services:
+        - name: postgres
+          image: "pgvector/pgvector:pg18"
+          env:
+            POSTGRES_PASSWORD: test
+          ports: [5432]
+      transitions: []
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | ✓ | The name the state's steps reach the service by. Lowercase letters, digits and `-`, starting with a letter; unique within the state. |
+| `image` | string | ✓ | The service's image. |
+| `env` | `map[string, string]` | | Environment variables, templates rendered against the blackboard when the state starts. |
+| `command` | `string[]` | | The command. Absent: the image's own. |
+| `ports` | `integer[]` | ✓ | The TCP ports the service listens on. |
+| `registry_credentials` | string | | A private registry's credentials, `secret:kv/<path>` in your tenant, as a `ContainerRun`'s. |
+| `network` | object | | What the service itself may reach. Absent: nothing. |
+
+- **When they start.** The services start before any of the state's steps. The steps start once every declared port of every service accepts a connection, within the state's `timeout`.
+- **When they end.** The services are removed when the state ends, whether it succeeded or failed, and when the run is cancelled. Nothing a service writes outlives the state.
+- **When one does not start.** A service that exits, or does not open its ports in time, fails the state with "service &lt;name&gt; of state &lt;STATE&gt; did not start: &lt;reason&gt;". The reason says how it exited and its last output. Every other service of the state is removed.
+- **Reaching a service.** A step reaches a service only through the run's network layer, under a `peers` rule naming the service and a port it declares. A step without the rule cannot reach the service, even by its address.
+- **What registration refuses.** A `peers` rule naming a service the state does not declare, or a port the service does not declare; a service name used twice; a service with no image or no ports; `services` on any other kind of state; and a `spec.network` peer rule that names a service no state declares.
 
 ### A state's timeout
 
