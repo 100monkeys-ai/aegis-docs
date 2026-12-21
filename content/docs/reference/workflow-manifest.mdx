@@ -707,6 +707,63 @@ A `ContainerRun` or `ParallelContainerRun` state can declare services: container
 - **Reaching a service.** A step reaches a service only through the run's network layer, under a `peers` rule naming the service and a port it declares. A step without the rule cannot reach the service, even by its address.
 - **What registration refuses.** A `peers` rule naming a service the state does not declare, or a port the service does not declare; a service name used twice; a service with no image or no ports; `services` on any other kind of state; and a `spec.network` peer rule that names a service no state declares.
 
+### A step's dependency cache: `cache`
+
+A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep a directory between runs, such as a package manager's download cache, so a later step starts with it:
+
+```yaml
+    TEST:
+      kind: ContainerRun
+      name: test
+      image: "node:24"
+      command: ["npm", "ci"]
+      cache:
+        key: "npm-{{input.lockfile_sha}}"
+        restore_keys: ["npm-"]
+        paths: ["/root/.npm"]
+      transitions: []
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `key` | string | ✓ | The entry's key, a template rendered against the blackboard when the step starts. Rendered, it is 1 to 512 characters of letters, digits, `.`, `_` and `-`. |
+| `restore_keys` | `string[]` | | Templates tried in order when no entry has exactly `key`: the newest entry whose key starts with one is restored. |
+| `paths` | `string[]` | ✓ | 1 to 16 absolute paths in the step's container. |
+
+- **Restore.** Before the step's container starts, the entry with exactly `key` is put back at its paths; failing that, the newest entry whose key starts with the first restore key that matches any. A miss restores nothing.
+- **Save.** When the step exits 0 and no entry has exactly `key`, its paths are saved as that entry. An entry never changes once saved, so put what decides its contents in the key, such as a hash of your lockfile; a key that never changes keeps restoring its first save. A path that does not exist is skipped.
+- **A cache never fails a step.** A restore or save that fails is logged, and the step runs or ends as it would have without one.
+- **Scope and limits.** Entries belong to your tenant and are never restored for another. An entry not restored for 7 days is removed, and while your entries exceed 10 GB the least recently used is removed. A node sets both limits as `spec.ci.cache.evict_after_days` and `spec.ci.cache.max_bytes_per_tenant`.
+- **What the step reports.** The state's Blackboard entry carries `output.cache`: `{"restored_key": "<key, or null>", "saved": true|false}`.
+- **What registration refuses.** A cache with no key, an empty restore key, no paths or more than 16, a path that is not absolute or that names `..`, a path named twice, and `cache` on a state of any kind but these two.
+
+### A step's run artifacts: `artifacts`
+
+A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep files it writes after the run, such as a test report:
+
+```yaml
+    E2E:
+      kind: ContainerRun
+      name: e2e
+      image: "mcr.microsoft.com/playwright:v1.50.0"
+      command: ["npx", "playwright", "test"]
+      artifacts:
+        name: playwright-report
+        paths: ["/out/playwright-report"]
+        expire_in: 7d
+      transitions: []
+```
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | ✓ | 1 to 128 characters of letters, digits, `.`, `_` and `-`, unique within the workflow. |
+| `paths` | `string[]` | ✓ | 1 to 16 absolute paths in the step's container. |
+| `expire_in` | string | | How long the artifact is kept, `1d` to `400d`. Default `90d`. |
+
+- **When they are kept.** The paths are read after the step exits, whatever its exit code, so a failed test's report is kept. A path that does not exist is skipped. An artifact that cannot be kept is logged and never fails the step.
+- **Reading them.** `GET /v1/workflows/executions/{id}/artifacts` lists a run's artifacts: each one's name, state, step, size and expiry. `GET /v1/workflows/executions/{id}/artifacts/{name}` downloads one as a tar of its paths, each under its path in the container. Only the run's tenant reads them; any other request answers 404.
+- **Expiry.** An artifact is removed when its `expire_in` has passed.
+
 ### A state's timeout
 
 A state's `timeout` is the longest its step may run, whatever its kind. When it elapses, the step is cancelled with what it started (an agent's run, a container, a child workflow) and fails with "State NAME timed out after N s". A state that declares an `on_failure` transition takes it, and its Blackboard entry is `{"status": "failed", "error": "State NAME timed out after N s", "timed_out": true}`; a state that declares none fails the run.
@@ -1064,6 +1121,8 @@ Executes a single command in an isolated container without an LLM or iteration l
 | `retry` | object | | | Retry configuration for transient failures. |
 | `retry.max_attempts` | integer | | `1` | Total attempts including the first. `3` = one initial attempt plus two retries. |
 | `retry.backoff` | string | | `"0s"` | Initial delay between retries. Subsequent retries double the backoff (exponential). |
+| `cache` | object | | | The step's dependency cache. See [A step's dependency cache](#a-steps-dependency-cache-cache). |
+| `artifacts` | object | | | Files the step keeps after the run. See [A step's run artifacts](#a-steps-run-artifacts-artifacts). |
 
 After the container exits, the Blackboard is updated under the state name:
 

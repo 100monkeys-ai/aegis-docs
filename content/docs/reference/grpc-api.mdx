@@ -379,8 +379,31 @@ message ExecuteContainerRunRequest {
   // attempts, tenant and workflow execution
   reserved 16;                // the network mode the policy replaced
   NetworkPolicy network = 17; // absent: the step reaches nothing but the orchestrator
+  StepCache cache = 18;       // the step's cache, its keys already rendered
+  StepArtifacts artifacts = 19;
+}
+
+message StepCache {
+  string key = 1;
+  repeated string restore_keys = 2;
+  repeated string paths = 3;
+}
+
+message StepArtifacts {
+  string name = 1;
+  repeated string paths = 2;
+  string expire_in = 3;       // "1d" to "400d"; empty: "90d"
+}
+
+message ExecuteContainerRunResponse {
+  // ... fields 1 to 5: exit code, stdout, stderr, duration and attempts
+  string cache_restored_key = 6; // empty: no entry was restored
+  bool cache_saved = 7;
+  bool artifacts_kept = 8;
 }
 ```
+
+The step's [cache](/docs/reference/workflow-manifest#a-steps-dependency-cache-cache) is restored into its container before it starts and saved after it exits 0, and its [artifacts](/docs/reference/workflow-manifest#a-steps-run-artifacts-artifacts) are kept whatever its exit code. A key outside its alphabet refuses the step before any container; any other trouble with either is logged and never fails the step.
 
 The orchestrator validates the policy again on receipt and bounds it by the run's security context, so a caller cannot widen what the manifest declared. A step on a node with no network layer, or naming a repository its run does not hold, is refused before any container, in the sentences of the [workflow manifest reference](/docs/reference/workflow-manifest#kind-containerrun).
 
