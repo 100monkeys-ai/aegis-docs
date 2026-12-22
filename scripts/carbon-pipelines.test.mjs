@@ -2,10 +2,10 @@
 // specification chapter 12; Carbon Forge ADR-0216 D2 and ADR-0217 D2.2 and
 // D4).
 //
-// .carbon/pipelines/ci.yaml is .github/workflows/browser-check.yml and
+// .carbon/pipelines/aegis-docs-ci.yaml is .github/workflows/browser-check.yml and
 // security.yml translated onto AEGIS: one inline manifest that Carbon Forge
 // dispatches on every lane, every landing and every cut.
-// .carbon/pipelines/deploy.yaml is .github/workflows/deploy.yml translated
+// .carbon/pipelines/aegis-docs-deploy.yaml is .github/workflows/deploy.yml translated
 // the same way, dispatched on every cut (AEGIS ADR-149: deploys key to
 // cuts). These tests read each as Carbon Forge's pipeline reader reads its
 // envelope, and hold it to the translation's rules:
@@ -18,6 +18,9 @@
 // - every lane, every landing and every cut starts a ci run, and every cut
 //   a deploy run;
 // - the deploy ships the bytes its own browser check passed.
+//
+// A pipeline's name is its tree's name and its own, `<tree>-<name>`, because
+// Carbon Forge defines a pipeline name once in a workspace (zaru ITEM-1437).
 //
 // A job's state is its id in capitals, `-` as `_`, and carries the job's own
 // name, so the two runs compare job by job.
@@ -33,13 +36,13 @@ import { parse } from 'yaml';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file) => readFileSync(path.join(root, file), 'utf8');
 
-const PIPELINES = ['ci.yaml', 'deploy.yaml'];
+const PIPELINES = ['aegis-docs-ci.yaml', 'aegis-docs-deploy.yaml'];
 
 // The pipeline each GitHub workflow is translated into.
 const PIPELINE_OF = {
-  'browser-check.yml': 'ci.yaml',
-  'security.yml': 'ci.yaml',
-  'deploy.yml': 'deploy.yaml',
+  'browser-check.yml': 'aegis-docs-ci.yaml',
+  'security.yml': 'aegis-docs-ci.yaml',
+  'deploy.yml': 'aegis-docs-deploy.yaml',
 };
 
 // The GitHub jobs that stay on GitHub, each with its reason, keyed
@@ -109,16 +112,16 @@ const envelope = (file, name, workflow) => {
   }
 };
 
-test('the pipelines are ci.yaml and deploy.yaml and nothing else', () => {
+test('the pipelines are aegis-docs-ci.yaml and aegis-docs-deploy.yaml and nothing else', () => {
   assert.deepEqual(readdirSync(path.join(root, '.carbon/pipelines')).sort(), PIPELINES);
 });
 
-test('ci.yaml is the envelope Carbon Forge reads, around an inline Workflow', () => {
-  envelope('ci.yaml', 'ci', 'aegis-docs-ci');
+test('aegis-docs-ci.yaml is the envelope Carbon Forge reads, around an inline Workflow', () => {
+  envelope('aegis-docs-ci.yaml', 'aegis-docs-ci', 'aegis-docs-ci');
 });
 
 test('every lane, landing and cut starts a ci run, unfiltered', () => {
-  const on = pipeline('ci.yaml').on;
+  const on = pipeline('aegis-docs-ci.yaml').on;
   assert.deepEqual(Object.keys(on).sort(), ['cut.taken', 'lane.landed', 'lane.updated']);
   for (const [event, filters] of Object.entries(on)) {
     assert.deepEqual(filters ?? {}, {}, `${event} is filtered`);
@@ -200,9 +203,9 @@ test('every state that runs apt points it at https first, as the apt-debian pres
 });
 
 test('a ci run reads no secret and names no environment', () => {
-  assert.doesNotMatch(read('.carbon/pipelines/ci.yaml'), /\(\(secret\./);
-  for (const [name, state] of Object.entries(states('ci.yaml'))) {
-    assert.equal(state.environment, undefined, `ci.yaml: ${name} names an environment`);
+  assert.doesNotMatch(read('.carbon/pipelines/aegis-docs-ci.yaml'), /\(\(secret\./);
+  for (const [name, state] of Object.entries(states('aegis-docs-ci.yaml'))) {
+    assert.equal(state.environment, undefined, `aegis-docs-ci.yaml: ${name} names an environment`);
   }
 });
 
@@ -217,35 +220,35 @@ test("the browser check runs browser-check.yml's steps in its order, and keeps t
     }
     assert.match(text, /BROWSER_CHECK_SHOTS=test-results\/screenshots npm run test:browser/);
   }
-  assert.deepEqual(states('ci.yaml').BROWSER_CHECK.artifacts, {
+  assert.deepEqual(states('aegis-docs-ci.yaml').BROWSER_CHECK.artifacts, {
     name: 'browser-check-screenshots',
     paths: ['/out/browser-check-screenshots'],
     expire_in: '14d',
   });
 });
 
-test('deploy.yaml is the envelope Carbon Forge reads, around an inline Workflow', () => {
-  envelope('deploy.yaml', 'deploy', 'aegis-docs-deploy');
+test('aegis-docs-deploy.yaml is the envelope Carbon Forge reads, around an inline Workflow', () => {
+  envelope('aegis-docs-deploy.yaml', 'aegis-docs-deploy', 'aegis-docs-deploy');
 });
 
 // GitHub deploys when a Browser Check run on main completes, and its gate
 // refuses a commit that is no longer main's head. Here a taken cut deploys,
 // once per cut in the order they are taken, queued behind the one before.
 test('the deploy runs on every cut and nothing else, one at a time, never cancelling one', () => {
-  const doc = pipeline('deploy.yaml');
+  const doc = pipeline('aegis-docs-deploy.yaml');
   assert.deepEqual(Object.keys(doc.on), ['cut.taken']);
   assert.deepEqual(doc.on['cut.taken'] ?? {}, {});
   assert.deepEqual(doc.concurrency, { group: 'deploy-pages', cancel_in_progress: false });
 });
 
 test("the deploy first renders the cut's archive commit, the commit it deploys", () => {
-  assert.equal(manifest('deploy.yaml').spec?.initial_state, 'RENDER');
-  const render = states('deploy.yaml').RENDER;
+  assert.equal(manifest('aegis-docs-deploy.yaml').spec?.initial_state, 'RENDER');
+  const render = states('aegis-docs-deploy.yaml').RENDER;
   assert.equal(render.kind, 'Action');
   assert.equal(render.action, 'archive_render');
   assert.deepEqual(render.args, { cut: '{{input.carbon_pipeline.cut}}' });
-  assert.equal(states('deploy.yaml').DEPLOY.env?.SHA, '{{RENDER.output.commit_sha}}');
-  assert.match(command(states('deploy.yaml').DEPLOY), /--commit-hash="\$SHA"/);
+  assert.equal(states('aegis-docs-deploy.yaml').DEPLOY.env?.SHA, '{{RENDER.output.commit_sha}}');
+  assert.match(command(states('aegis-docs-deploy.yaml').DEPLOY), /--commit-hash="\$SHA"/);
 });
 
 // GitHub ships the `site` artifact the browser check kept, so the bytes that
@@ -253,7 +256,7 @@ test("the deploy first renders the cut's archive commit, the commit it deploys",
 // out/ as `site` on the run's volume only when every step passed, and the
 // deploy ships that copy.
 test('the deploy ships the out/ its own browser check passed, and nothing it built itself', () => {
-  const all = states('deploy.yaml');
+  const all = states('aegis-docs-deploy.yaml');
   const check = command(all.BROWSER_CHECK);
   assert.ok(
     check.indexOf('[ "$failed" = 0 ] || exit 1') < check.indexOf('cp -a out/. /site/out/'),
@@ -276,7 +279,7 @@ test('the deploy ships the out/ its own browser check passed, and nothing it bui
 });
 
 test('the deploy runs in production and reads the live site back', () => {
-  const deploy = states('deploy.yaml').DEPLOY;
+  const deploy = states('aegis-docs-deploy.yaml').DEPLOY;
   assert.equal(deploy.environment, 'production');
   assert.equal(deploy.env?.SITE_URL, 'https://docs.100monkeys.ai');
   const text = command(deploy);
@@ -288,11 +291,11 @@ test('the deploy runs in production and reads the live site back', () => {
 });
 
 test('the deploy names its one secret by vault path only, on the deploy alone', () => {
-  const text = read('.carbon/pipelines/deploy.yaml');
+  const text = read('.carbon/pipelines/aegis-docs-deploy.yaml');
   const named = text.match(/\(\(secret\.[^)]*\)\)/g) ?? [];
   assert.ok(named.length > 0);
   assert.deepEqual(new Set(named), new Set([PAGES_TOKEN]));
-  const all = states('deploy.yaml');
+  const all = states('aegis-docs-deploy.yaml');
   assert.equal(all.DEPLOY.env?.CLOUDFLARE_API_TOKEN, PAGES_TOKEN);
   for (const [name, state] of Object.entries(all)) {
     if (name === 'DEPLOY') continue;
