@@ -40,9 +40,6 @@ jobs:
       - name: Identifier check
         if: ${{ !cancelled() }}
         run: npm run identifier:check
-      - name: Script tests
-        if: ${{ !cancelled() }}
-        run: npm run scripts:test
       - name: Action table check
         if: ${{ !cancelled() }}
         run: npm run action-table:check
@@ -50,6 +47,12 @@ jobs:
         id: install
         if: ${{ !cancelled() }}
         run: npm ci
+      # The script tests read the Carbon pipeline files with the yaml
+      # package (scripts/carbon-pipelines.test.mjs), so they wait for the
+      # install.
+      - name: Script tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run scripts:test
       - name: Build
         id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

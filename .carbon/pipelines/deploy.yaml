@@ -1,0 +1,224 @@
+# aegis-docs' deploy pipeline (zaru ITEM-1437; AEGIS ADR-149, deploys key to
+# cuts; Carbon Forge ADR-0216 and ADR-0217 D2.2, D3.9): the job of
+# .github/workflows/deploy.yml translated onto AEGIS under the job's id in
+# capitals and its own name. It ships docs.100monkeys.ai, the Cloudflare
+# Pages project aegis-docs. scripts/carbon-pipelines.test.mjs reads this file
+# and deploy.yml, and fails on a deploy.yml job with neither a state here nor
+# a reason.
+#
+# The bytes. GitHub deploys the `site` artifact a Browser Check push run on
+# main kept, so the bytes that go live are the bytes the browser check
+# passed. Here the run builds and checks the cut itself (BROWSER_CHECK, the
+# same steps as ci's) and keeps out/ as its artifact `site` on the run's
+# volume, and DEPLOY ships exactly those bytes, with functions/ and
+# wrangler.toml from the same tree. No run hands another an artifact.
+#
+# The trigger. GitHub deploys when a Browser Check run on main completes,
+# and its gate refuses a commit that is no longer main's head. Here a taken
+# cut deploys (cut.taken; Carbon Forge ADR-0216: a cut.taken pipeline runs
+# after the cut and never blocks it), and the cut is the unit deployed,
+# named and reverted (ADR-149 C3, C4). Runs start once per cut, in the order
+# the cuts are taken, and the group deploy-pages queues each behind the one
+# before, so an older cut never deploys over a newer one: that is the gate's
+# work, and no state does it. GitHub's workflow_dispatch of a ref is a
+# manual run of the pipeline on a cut.
+#
+# Until the cutover this file deploys nothing: a shadow run has no
+# environment and no secret (zaru ADR-0229 D1.3), so DEPLOY stops at its
+# token check, and GitHub's deploy.yml stays the deploy.
+#
+# The commit. The first state renders the cut's archive (ADR-149 C2): its
+# commit is SHA, the commit GitHub's archive holds, given to Pages as the
+# deployment's commit hash.
+#
+# The secret is named by its vault path only, ((secret.PATH#FIELD)) (AEGIS
+# ADR-164 V4), read for its step and never logged; no value is in this file.
+# It is a Cloudflare API token with Cloudflare Pages: Edit, GitHub's
+# CLOUDFLARE_API_TOKEN. The account id is no secret: GitHub's repository
+# variable CLOUDFLARE_ACCOUNT_ID, the 100monkeys AI, Inc. account. The
+# environment (ADR-0217 D3.9) holds the secret's scope, its reviewers and the
+# deploy history.
+#
+# Images: every image is pinned by digest through ghcr.io/100monkeys-ai/mirror:
+#   node 24   docker/library/node 24-bookworm   sha256:2eff7bfe…  (.nvmrc's line)
+name: deploy
+
+on:
+  cut.taken: {}
+
+# One deploy at a time, in order; a queued one waits rather than cancelling a
+# deploy halfway (deploy.yml's group deploy-pages).
+concurrency:
+  group: deploy-pages
+  cancel_in_progress: false
+
+spec:
+  apiVersion: 100monkeys.ai/v1
+  kind: Workflow
+  metadata:
+    name: aegis-docs-deploy
+    version: '1.0.0'
+    description: The aegis-docs deploy pipeline, translated from .github/workflows/deploy.yml.
+    labels:
+      pipeline: deploy
+  spec:
+    initial_state: RENDER
+    storage:
+      shared_volumes:
+        - name: site
+          size_limit_bytes: 1073741824
+    states:
+      # The cut's archive commit: SHA for every state after.
+      RENDER:
+        kind: Action
+        action: archive_render
+        args:
+          cut: '{{input.carbon_pipeline.cut}}'
+        transitions: []
+
+      # ---- Browser Check of the cut, keeping out/ as `site` ----------------
+      # ci's BROWSER_CHECK, the same steps in the same order, on the cut's
+      # tree; out/ is kept only when every step passed, as browser-check.yml
+      # keeps `site` only on success().
+      BROWSER_CHECK:
+        kind: ContainerRun
+        name: Build and browser check
+        needs: [RENDER]
+        image: ghcr.io/100monkeys-ai/mirror/public.ecr.aws/docker/library/node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+        shell: true
+        command:
+          - |
+            set -u
+            cp -a /workspace/. /src/ && cd /src
+            test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)" || exit 1
+            nproc; free -m || true
+            failed=0
+            npm run facing-text:check || failed=1
+            npm run identifier:check || failed=1
+            npm run action-table:check || failed=1
+            installed=no; built=no; chromium=no
+            if npm ci; then installed=yes; else failed=1; fi
+            if [ "$installed" = yes ]; then npm run scripts:test || failed=1; fi
+            if [ "$installed" = yes ]; then
+              if NEXT_TELEMETRY_DISABLED=1 npm run build; then built=yes; else failed=1; fi
+            fi
+            if [ "$built" = yes ]; then
+              # deb.debian.org over https: the apt-debian preset admits 443 alone.
+              sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+              if npx playwright install --with-deps chromium; then chromium=yes; else failed=1; fi
+            fi
+            if [ "$chromium" = yes ]; then
+              BROWSER_CHECK_SHOTS=test-results/screenshots npm run test:browser || failed=1
+            fi
+            [ "$failed" = 0 ] || exit 1
+            test -f out/index.html
+            mkdir -p /site/out
+            cp -a out/. /site/out/
+        env:
+          CI: 'true'
+        volumes:
+          - { name: tree, mount_path: /workspace, read_only: true }
+          - { name: site, mount_path: /site }
+        resources: { cpu: 4000, memory: 8Gi, timeout: 30m }
+        cache:
+          key: npm-aegis-docs
+          restore_keys: [npm-]
+          paths: [/root/.npm]
+        artifacts:
+          name: site
+          paths: [/site/out]
+          expire_in: 7d
+        network:
+          egress:
+            - preset: npm
+            - preset: apt-debian
+            - { host: raw.githubusercontent.com, ports: [443], protocol: tls }
+            - { host: fonts.googleapis.com, ports: [443], protocol: tls }
+            - { host: fonts.gstatic.com, ports: [443], protocol: tls }
+            - { host: cdn.playwright.dev, ports: [443], protocol: tls }
+            - { host: playwright.download.prss.microsoft.com, ports: [443], protocol: tls }
+        transitions: []
+
+      # ---- deploy: Deploy to Cloudflare Pages ------------------------------
+      # deploy.yml's steps after its gate: the credentials check, the deploy
+      # of the checked out/ with the tree's functions/ and wrangler.toml
+      # beside it, then the live check: the live sitemap is this build's byte
+      # for byte (its lastmod is the build time), / answers 200, and every
+      # page the sitemap lists answers 200. The image has no jq, so node reads
+      # wrangler's output file.
+      DEPLOY:
+        kind: ContainerRun
+        name: Deploy to Cloudflare Pages
+        needs: [RENDER, BROWSER_CHECK]
+        environment: production
+        image: ghcr.io/100monkeys-ai/mirror/public.ecr.aws/docker/library/node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+        shell: true
+        command:
+          - |
+            set -eu
+            cp -a /workspace/. /src/ && cd /src
+            test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)"
+            printf '%s\n' "$SHA" | grep -Eqx '[0-9a-f]{40}' || { echo "no commit to deploy: the cut's archive rendered '${SHA}'"; exit 1; }
+            [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "the Cloudflare API token is not set"; exit 1; }
+            rm -rf out && cp -a /site/out out
+            test -f out/index.html
+            test -f functions/_middleware.js
+            echo "deploying ${SHA} to Cloudflare Pages project aegis-docs"
+            npx --yes "$WRANGLER" pages deploy out \
+              --project-name=aegis-docs \
+              --branch=main \
+              --commit-hash="$SHA" \
+              --commit-dirty=false
+            url="$(node -e 'const fs=require("fs");let u="";for(const l of fs.readFileSync(process.argv[1],"utf8").split("\n")){if(!l.trim())continue;try{const o=JSON.parse(l);if(o.type==="pages-deploy-detailed"&&o.url)u=o.url}catch{}}console.log(u)' "$WRANGLER_OUTPUT_FILE_PATH")"
+            [ -n "$url" ] || { echo "wrangler wrote no deployment URL"; exit 1; }
+            echo "deployed ${SHA}: ${url}"
+            live=0
+            for attempt in $(seq 1 30); do
+              if curl -fsS "${SITE_URL}/sitemap.xml?deploy=${SHA}-${attempt}" -o /tmp/sitemap.xml \
+                && cmp -s out/sitemap.xml /tmp/sitemap.xml; then
+                live=1
+                break
+              fi
+              sleep 10
+            done
+            [ "$live" = 1 ] || { echo "${SITE_URL}/sitemap.xml is not this build's after 5 minutes"; exit 1; }
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "${SITE_URL}/")"
+            [ "$code" = 200 ] || { echo "${SITE_URL}/ answered ${code}"; exit 1; }
+            failed=0
+            pages=0
+            for page in $(grep -o '<loc>[^<]*</loc>' out/sitemap.xml | sed -e 's|<loc>||' -e 's|</loc>||'); do
+              pages=$((pages + 1))
+              code="$(curl -sS -o /dev/null -w '%{http_code}' "$page")"
+              if [ "$code" != 200 ]; then
+                echo "${page} answered ${code}"
+                failed=1
+              fi
+            done
+            [ "$pages" -gt 0 ] || { echo "out/sitemap.xml lists no page"; exit 1; }
+            [ "$failed" = 0 ] || exit 1
+            echo "live: ${SITE_URL}/ answers 200, its sitemap is this build's, and its ${pages} pages answer 200"
+        env:
+          CI: 'true'
+          SHA: '{{RENDER.output.commit_sha}}'
+          # Pinned exactly, as deploy.yml pins it.
+          WRANGLER: wrangler@4.176.0
+          SITE_URL: https://docs.100monkeys.ai
+          # The 100monkeys AI, Inc. account, set so wrangler never has to choose one.
+          CLOUDFLARE_ACCOUNT_ID: 7f696bea9939feff1d6d2d902be9bc3c
+          CLOUDFLARE_API_TOKEN: ((secret.aegis-docs/cloudflare#pages_token))
+          WRANGLER_SEND_METRICS: 'false'
+          WRANGLER_OUTPUT_FILE_PATH: /tmp/wrangler-output.json
+        volumes:
+          - { name: tree, mount_path: /workspace, read_only: true }
+          - { name: site, mount_path: /site, read_only: true }
+        resources: { cpu: 1000, memory: 2Gi, timeout: 20m }
+        cache:
+          key: npm-aegis-docs
+          restore_keys: [npm-]
+          paths: [/root/.npm]
+        network:
+          egress:
+            - preset: npm
+            - { host: api.cloudflare.com, ports: [443], protocol: tls }
+            - { host: docs.100monkeys.ai, ports: [443], protocol: tls }
+        transitions: []

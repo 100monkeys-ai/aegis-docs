@@ -1,0 +1,167 @@
+# aegis-docs' ci pipeline (zaru ITEM-1437; Carbon SCM specification chapter
+# 12; Carbon Forge ADR-0216 D2, ADR-0217 D2.2 and D4): the jobs of
+# .github/workflows/browser-check.yml and security.yml translated onto AEGIS,
+# one state per job under the job's id in capitals and the job's own name.
+# scripts/carbon-pipelines.test.mjs reads this file and every GitHub
+# workflow, and fails on a GitHub job with neither a state here nor a reason
+# it stays on GitHub.
+#
+# Until the cutover this pipeline only shadows GitHub (ADR-0229 D1.3): its
+# runs never gate, never publish and never deploy, have no environment and no
+# secret, and are compared with GitHub's run on the same commit, job by job
+# (ADR-0229 D2). The deploy is .carbon/pipelines/deploy.yaml, on every cut;
+# it builds and checks the cut's site itself and deploys those bytes, so no
+# run here hands it an artifact.
+#
+# The run's tree is materialized by the start into the volume `tree`
+# (AEGIS ADR-147 C4); each step mounts it read-only at /workspace and works
+# on a copy, so no step's writes reach another's. That is GitHub's
+# actions/checkout.
+#
+# actions/setup-node with `node-version-file: .nvmrc` is the image, Node 24
+# on Debian bookworm, and each step's first check that the image's Node major
+# is .nvmrc's (scripts/node-version.mjs, the build's prebuild, checks every
+# other place). Its `cache: npm` is the step's cache of /root/.npm (ADR-0217
+# D3.7). GitHub's runner sets CI=true for every step, and npm, Next.js and
+# Playwright read it; each step here sets it.
+#
+# Images: every image is pinned by digest through ghcr.io/100monkeys-ai/mirror:
+#   node 24   docker/library/node 24-bookworm   sha256:2eff7bfe…  (Playwright's --with-deps needs Debian)
+name: ci
+
+# GitHub runs browser-check.yml and security.yml on a push to main and on a
+# pull request to main: here lane.landed and lane.updated, the definition
+# always the trunk's (ADR-0217 D2.3). cut.taken is added: every cut runs ci.
+# security.yml's weekly schedule is not translated: a schedule run reads the
+# trunk, which every landing already ran, and Carbon Forge starts no
+# schedule run yet (zaru ITEM-1437).
+on:
+  lane.updated: {}
+  lane.landed: {}
+  cut.taken: {}
+
+# GitHub's workflows name no concurrency. A trunk run's group here is its
+# revision, which no other run shares, so cancel_in_progress cancels only a
+# lane's earlier run (ADR-0217 D3.10), as every other Carbon pipeline does.
+concurrency:
+  group: 'ci-{{#if input.carbon_pipeline.lane}}lane-{{input.carbon_pipeline.lane}}{{else}}rev-{{input.carbon_pipeline.revision_id}}{{/if}}'
+  cancel_in_progress: true
+
+spec:
+  apiVersion: 100monkeys.ai/v1
+  kind: Workflow
+  metadata:
+    name: aegis-docs-ci
+    version: '1.0.0'
+    description: The aegis-docs ci pipeline, translated from .github/workflows/browser-check.yml and security.yml.
+    labels:
+      pipeline: ci
+  spec:
+    initial_state: START
+    storage:
+      shared_volumes:
+        - name: run-out
+          size_limit_bytes: 1073741824
+    states:
+      # Every job needs START, as every GitHub job starts from the event: the
+      # initial state cannot declare needs (AEGIS ADR-015, Update of
+      # 2026-12-19), and a needs state starts once START has ended.
+      START:
+        kind: Action
+        action: update_blackboard
+        args:
+          pipeline: ci
+          revision: '{{input.carbon_pipeline.revision_id}}'
+        transitions: []
+
+      # ---- browser-check: Build and browser check --------------------------
+      # GitHub's steps in its order. Each check runs after a failed one too,
+      # so one run reports every failure; a step needing an earlier one's
+      # output runs only when that one passed (GitHub's `steps.<id>.outcome`).
+      # The script tests read the pipeline files with the yaml package, so
+      # they wait for the install. GitHub's upload-artifact with
+      # `if: always()` is the step's artifact (ADR-0217 D3.8): test-results/
+      # is copied out whatever the outcome, then the step exits with it.
+      BROWSER_CHECK:
+        kind: ContainerRun
+        name: Build and browser check
+        needs: [START]
+        image: ghcr.io/100monkeys-ai/mirror/public.ecr.aws/docker/library/node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+        shell: true
+        command:
+          - |
+            set -u
+            cp -a /workspace/. /src/ && cd /src
+            test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)" || exit 1
+            nproc; free -m || true
+            failed=0
+            npm run facing-text:check || failed=1
+            npm run identifier:check || failed=1
+            npm run action-table:check || failed=1
+            installed=no; built=no; chromium=no
+            if npm ci; then installed=yes; else failed=1; fi
+            if [ "$installed" = yes ]; then npm run scripts:test || failed=1; fi
+            if [ "$installed" = yes ]; then
+              if NEXT_TELEMETRY_DISABLED=1 npm run build; then built=yes; else failed=1; fi
+            fi
+            if [ "$built" = yes ]; then
+              # deb.debian.org over https: the apt-debian preset admits 443 alone.
+              sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
+              if npx playwright install --with-deps chromium; then chromium=yes; else failed=1; fi
+            fi
+            if [ "$chromium" = yes ]; then
+              BROWSER_CHECK_SHOTS=test-results/screenshots npm run test:browser || failed=1
+            fi
+            mkdir -p /out/browser-check-screenshots
+            if [ -d test-results ]; then cp -a test-results/. /out/browser-check-screenshots/; fi
+            exit "$failed"
+        env:
+          CI: 'true'
+        volumes:
+          - { name: tree, mount_path: /workspace, read_only: true }
+          - { name: run-out, mount_path: /out }
+        resources: { cpu: 4000, memory: 8Gi, timeout: 30m }
+        cache:
+          key: npm-aegis-docs
+          restore_keys: [npm-]
+          paths: [/root/.npm]
+        artifacts:
+          name: browser-check-screenshots
+          paths: [/out/browser-check-screenshots]
+          expire_in: 14d
+        network:
+          egress:
+            - preset: npm
+            - preset: apt-debian
+            # action-table-check.mjs reads the orchestrator's workflow.rs.
+            - { host: raw.githubusercontent.com, ports: [443], protocol: tls }
+            # next/font/google fetches Inter at build time.
+            - { host: fonts.googleapis.com, ports: [443], protocol: tls }
+            - { host: fonts.gstatic.com, ports: [443], protocol: tls }
+            # Playwright's browser download.
+            - { host: cdn.playwright.dev, ports: [443], protocol: tls }
+            - { host: playwright.download.prss.microsoft.com, ports: [443], protocol: tls }
+        transitions: []
+
+      # ---- npm-audit: NPM Security Audit -----------------------------------
+      NPM_AUDIT:
+        kind: ContainerRun
+        name: NPM Security Audit
+        needs: [START]
+        image: ghcr.io/100monkeys-ai/mirror/public.ecr.aws/docker/library/node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
+        shell: true
+        command:
+          - |
+            set -eu
+            cp -a /workspace/. /src/ && cd /src
+            test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)"
+            npm audit --audit-level=moderate
+        env:
+          CI: 'true'
+        volumes:
+          - { name: tree, mount_path: /workspace, read_only: true }
+        resources: { cpu: 1000, memory: 1Gi, timeout: 10m }
+        network:
+          egress:
+            - preset: npm
+        transitions: []
