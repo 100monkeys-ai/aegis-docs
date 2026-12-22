@@ -24,7 +24,7 @@ Senders retry. A delivery that carries `X-GitHub-Delivery` is accepted once; a r
 
 ## Stimuli sent with a person's token
 
-A system that holds a person's token, such as Carbon Forge running a pipeline, sends `POST /v1/stimuli` instead of a signed delivery. It names the workflow to start, and the run acts as the token's person in the token's workspace. Each stimulus carries an idempotency key: the first answer is `202` with the run, a repeat within 24 hours is answered `200` with that same run, and nothing new starts. A stimulus for a proposed change is refused. See the [REST API reference](/docs/reference/rest-api#post-v1stimuli).
+A system that holds a person's token, such as Carbon Forge running a pipeline, sends `POST /v1/stimuli` instead of a signed delivery. It names the workflow to start, and the run acts as the token's person in the token's workspace. Each stimulus carries an idempotency key: the first answer is `202` with the run, a repeat within 24 hours is answered `200` with that same run, and nothing new starts. A stimulus for a proposed change, `content.proposed: true`, starts its run marked proposed, and AEGIS holds the run to [a proposed run's restrictions](/docs/reference/workflow-manifest#a-proposed-run). In place of a workflow's name, a stimulus may carry a workflow manifest's text, which AEGIS registers once as a version of its own and starts. See the [REST API reference](/docs/reference/rest-api#post-v1stimuli).
 
 ### Example: deploy when a release is cut
 

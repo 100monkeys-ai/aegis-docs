@@ -528,6 +528,14 @@ APPROVE:
 
 The built-in [Carbon Tree Check](/docs/workflows/overview#carbon-tree-check) is a check followed by this verdict.
 
+#### A proposed run
+
+A run is proposed when its input carries `carbon_pipeline.proposed: true`: a change that has not landed, such as a lane's own version of a pipeline file, run before it is accepted. Carbon Forge marks such a run, and a stimulus with `content.proposed: true` starts its run marked ([`POST /v1/stimuli`](/docs/reference/rest-api#post-v1stimuli)). The mark only narrows a run: a caller who sets it restricts its own run. AEGIS holds a proposed run to three restrictions.
+
+- **Its token writes nothing.** Its execution token may reach only `cortex.ground`, `trees.materialize`, `blobs.get` and `symbols.drift`. A workflow whose reach, read from the manifest as in [Trees of a Run](#trees-of-a-run), holds any other Carbon Forge tool is refused at the start, before anything is held or minted: "This run is a proposed change, and a proposed run's token reads its lane and writes nothing: its workflow '&lt;name&gt;' calls &lt;tools&gt;, so it was not started." So a proposed run gives no verdict with `lanes.approve`, and the built-in Carbon Forge and Carbon Tree Check workflows do not start as proposed runs.
+- **It reads no secret.** A workflow whose manifest names a `((secret.…))` anywhere, or sets `registry_credentials`, is refused at the start: "This run is a proposed change, and a proposed run reads no vault: its workflow '&lt;name&gt;' names a vault path at &lt;where&gt;, so it was not started." A step that names a `((secret.…))` only once its template renders is refused before any value is read: "This run is a proposed change, and a proposed run reads no vault: its step names a ((secret.…)), so the step was not run."
+- **Its agents act with no person.** An agent state of a proposed run, and a child execution started inside one, takes no `profile`, `profile_bounds`, `contexts`, `repositories` or `conversation_id` from the run: it acts with no person's profile and none of their connections. An agent whose definition names a profile is refused: "This run is a proposed change, and a proposed run's agent acts with no person's profile: agent '&lt;name&gt;' names a profile in its definition, so it was not started." So is one whose own input names any of those keys: "This run is a proposed change, and a proposed run's agent acts with no person's profile and no connections: agent '&lt;name&gt;' was given &lt;keys&gt;, so it was not started."
+
 ### `spec.storage`
 
 | Field | Type | Description |

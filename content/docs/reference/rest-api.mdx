@@ -1015,7 +1015,7 @@ Registering a new source adds `secret` (64 hex characters, the HMAC key as text)
 
 ### `POST /v1/stimuli`
 
-Starts a workflow from a stimulus sent with a person's token. The run starts in the token's workspace and acts as the token's person; the body names no person and cannot. The caller names the workflow: there is no routing table and no classifier.
+Starts a workflow from a stimulus sent with a person's token. The run starts in the token's workspace and acts as the token's person; the body names no person and cannot. The caller names the workflow, or sends its manifest: there is no routing table and no classifier.
 
 **Request headers:**
 
@@ -1043,11 +1043,16 @@ Starts a workflow from a stimulus sent with a person's token. The run starts in 
 | --- | --- | --- |
 | `source` | ✓ | Who sends the stimulus: 1 to 64 lowercase letters, digits and `-`. |
 | `idempotency_key` | ✓ | 1 to 128 characters. A key is accepted once per (workspace, source, key) for 24 hours. |
-| `route.workflow` | ✓ | The workflow to start, `<name>` or `<name>@<version>`, in the token's workspace. |
+| `route.workflow` | One route | The workflow to start, `<name>` or `<name>@<version>`, in the token's workspace. |
+| `route.spec`, `route.name` | One route | An inline spec, in place of `route.workflow`: `spec` is a workflow manifest's text, 1 byte to 256 KiB, and `name` is `<tree path>/<pipeline>@<sha256>`, the sha256 64 lowercase hex characters. See [An inline spec](#an-inline-spec). |
 | `content.event`, `content.input`, `content.trees` | No | Become the run's input, as `{"event": …, "input": …, "trees": …}`. |
-| `content.proposed` | No | `true` is refused: a proposed change is not run. |
+| `content.proposed` | No | `true` starts the run marked proposed, `carbon_pipeline.proposed: true` in its input, and the run is held to [a proposed run's restrictions](/docs/reference/workflow-manifest#a-proposed-run). It is not part of the run's input otherwise. |
 
-A field not listed here is refused.
+A field not listed here is refused, and so is a `route` that is not exactly one of `{workflow}` or `{spec, name}`.
+
+#### An inline spec
+
+`route.spec` and `route.name` run a manifest that is not a registered workflow, for example a pipeline file read from a tree. The `name` is split on its last `@`: the part before it becomes the workflow's name and the part after it its version, whatever the manifest itself says. The first stimulus registers the spec's bytes as that version, for the token's person, after every check a registered workflow passes; a later stimulus with the same bytes starts the version already registered. A version, once registered, never changes: other bytes under the same name and version are refused. A name that belongs to a registered workflow is refused too.
 
 **Response `202`** (with `Location: /v1/workflows/executions/{workflow_execution_id}`):
 
@@ -1055,11 +1060,12 @@ A field not listed here is refused.
 {
   "stimulus_id": "5b0e…",
   "workflow_execution_id": "c41a…",
+  "workflow": "deploy-site@1.2.0",
   "html_url": "https://myzaru.com/dashboard/executions/c41a…?type=workflow"
 }
 ```
 
-`html_url` is the run's page in Zaru, and `null` on a node with no Zaru configured.
+`workflow` is the version the run started, `<name>@<version>`: for `route.workflow`, the version the start resolved; for an inline spec, the route's `name`. It is `null` only in the repeat of a key whose run started before AEGIS recorded it. `html_url` is the run's page in Zaru, and `null` on a node with no Zaru configured.
 
 **Response `200`:** the key was accepted in the last 24 hours. The body is the first answer, and nothing new is started.
 
@@ -1067,13 +1073,16 @@ A field not listed here is refused.
 
 | HTTP  | `error` | Cause |
 | ----- | ------- | ----- |
-| `400` | `invalid_stimulus` | The body is not a stimulus, or its source, key or workflow is missing or malformed |
+| `400` | `invalid_stimulus` | The body is not a stimulus, or its source, key or route is missing or malformed |
 | `401` | `unauthenticated` | No person's token |
 | `403` | `insufficient_scope` | The token lacks `stimulus:ingest` |
 | `409` | `in_flight` | A stimulus with this key is still starting its run; send it again in a moment |
-| `422` | `proposed_run_not_supported` | `content.proposed` is `true` |
+| `409` | `ephemeral_version_conflict` | An inline spec's `name` is registered already with other bytes |
+| `409` | `name_taken` | An inline spec's workflow name belongs to a registered workflow |
+| `422` | `invalid_spec` | An inline spec failed the parser or a registration check; the reason is the check's sentence |
 | `422` | `workflow_not_started` | The workflow does not exist in the workspace, or could not start; the key is free again |
 | `503` | `receipts_unavailable` | The key could not be checked; send it again |
+| `503` | `registry_unavailable` | An inline spec's version could not be registered; send it again |
 ## Git Repositories
 
 Your git repository bindings: a repository cloned into a workspace volume and mounted in a run at `/workspace/{label}`.
