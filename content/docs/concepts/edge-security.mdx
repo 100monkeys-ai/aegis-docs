@@ -76,6 +76,8 @@ An enrollment token is the single artifact that takes a host from "no AEGIS trus
 
 ### Issuance
 
+A program that asks for an enrollment token over gRPC with a sign-in of its own needs the scope `node:register`. Without it the call is refused: "This sign-in may not add a machine: it lacks the permission node:register. Add the machine in Zaru, or ask an operator."
+
 A user (or team admin) clicks **Add Edge Host** in Zaru. Zaru calls `POST /v1/edge/enrollment-tokens`. The `IssueEnrollmentToken` application service mints a JWT with these claims:
 
 | Claim         | Meaning                                                                                                                                    |
@@ -175,6 +177,8 @@ Force-refreshes the `NodeSecurityToken` before `token_refresh_margin_secs` natur
 ```bash
 aegis edge token refresh
 ```
+
+You seldom need it: a connected machine renews its token by itself before it runs out, whichever release of `aegis` it runs.
 
 ### `aegis edge keys revoke-remote <node-id>`
 
