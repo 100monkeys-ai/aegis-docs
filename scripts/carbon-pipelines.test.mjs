@@ -4,7 +4,7 @@
 //
 // .carbon/pipelines/aegis-docs-ci.yaml is .github/workflows/browser-check.yml and
 // security.yml translated onto AEGIS: one inline manifest that Carbon Forge
-// dispatches on every lane, every landing and every cut.
+// dispatches on every landing and every cut, and on a lane only when asked.
 // .carbon/pipelines/aegis-docs-deploy.yaml is .github/workflows/deploy.yml translated
 // the same way, dispatched on every cut (AEGIS ADR-149: deploys key to
 // cuts). These tests read each as Carbon Forge's pipeline reader reads its
@@ -15,8 +15,8 @@
 //   has none, so a job added to a workflow without its translation or its
 //   reason fails here;
 // - every image is pulled from our registry, pinned by digest;
-// - every lane, every landing and every cut starts a ci run, and every cut
-//   a deploy run;
+// - every landing and every cut starts a ci run, a lane only when asked, and
+//   every cut a deploy run;
 // - the deploy ships the bytes its own browser check passed.
 //
 // A pipeline's name is its tree's name and its own, `<tree>-<name>`, because
@@ -120,9 +120,9 @@ test('aegis-docs-ci.yaml is the envelope Carbon Forge reads, around an inline Wo
   envelope('aegis-docs-ci.yaml', 'aegis-docs-ci', 'aegis-docs-ci');
 });
 
-test('every lane, landing and cut starts a ci run, unfiltered', () => {
+test('every landing and cut starts a ci run, unfiltered, and a lane only when asked', () => {
   const on = pipeline('aegis-docs-ci.yaml').on;
-  assert.deepEqual(Object.keys(on).sort(), ['cut.taken', 'lane.landed', 'lane.updated']);
+  assert.deepEqual(Object.keys(on).sort(), ['cut.taken', 'lane.landed', 'manual']);
   for (const [event, filters] of Object.entries(on)) {
     assert.deepEqual(filters ?? {}, {}, `${event} is filtered`);
   }

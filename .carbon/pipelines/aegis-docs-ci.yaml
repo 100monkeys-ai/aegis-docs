@@ -30,15 +30,18 @@
 name: aegis-docs-ci
 
 # GitHub runs browser-check.yml and security.yml on a push to main and on a
-# pull request to main: here lane.landed and lane.updated, the definition
-# always the trunk's (ADR-0217 D2.3). cut.taken is added: every cut runs ci.
+# pull request to main. Here a push is lane.landed, and a lane runs this
+# only when asked, once it is ready to land (pipelines.run naming the lane,
+# on: manual), never on each patch (Jeshua, 2026-12-23, zaru ITEM-1341). The
+# definition is always the trunk's (ADR-0217 D2.3). cut.taken is added: every
+# cut runs ci.
 # security.yml's weekly schedule is not translated: a schedule run reads the
 # trunk, which every landing already ran, and Carbon Forge starts no
 # schedule run yet (zaru ITEM-1437).
 on:
-  lane.updated: {}
   lane.landed: {}
   cut.taken: {}
+  manual: {}
 
 # GitHub's workflows name no concurrency. A trunk run's group here is its
 # revision, which no other run shares, so cancel_in_progress cancels only a
