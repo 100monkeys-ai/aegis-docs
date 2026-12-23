@@ -1008,6 +1008,22 @@ Returns the same shape as `aegis.workflow.wait` — a completed execution with `
 
 ---
 
+## Deploy Environment Tools
+
+Three tools read and change your workspace's deploy environments, which a workflow state names in its [`environment`](/docs/reference/workflow-manifest#a-states-deploy-environment-environment). A team's managers alone may change a team's. No record holds a secret.
+
+| Tool | Arguments | Waits for approval |
+| --- | --- | --- |
+| `aegis.environment.list` | none; answers each environment with its last ten `deployments` | no |
+| `aegis.environment.put` | `name`, `deploys_from`; optional `reviewers`, `prevent_self_review`, `wait_minutes`, `secret_paths`, `status` | yes |
+| `aegis.environment.delete` | `name` | yes |
+
+- **`deploys_from`** lists what may deploy: `trunk`, `cut:<glob>` or `lane:<glob>`, where `*` matches any characters.
+- **`reviewers`** are user ids of up to ten people who may answer the workspace's workloads. Leave it out and no one is asked.
+- **A put replaces** the environment of the same name. A run already waiting for it is refused and must be started again.
+
+---
+
 ## Workload Identity Tools
 
 Five tools read and change your workspace's [workload identities](/docs/concepts/workload-identity): the OIDC issuers it trusts and the bindings under each. Each acts in the tenant of your session, which is your team's when your conversation is in your team's workspace. No record holds a secret.

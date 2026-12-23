@@ -772,6 +772,30 @@ A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep files it
 - **Reading them.** `GET /v1/workflows/executions/{id}/artifacts` lists a run's artifacts: each one's name, state, step, size and expiry. `GET /v1/workflows/executions/{id}/artifacts/{name}` downloads one as a tar of its paths, each under its path in the container. Only the run's tenant reads them; any other request answers 404.
 - **Expiry.** An artifact is removed when its `expire_in` has passed.
 
+### A state's deploy environment: `environment`
+
+A state of any kind may name one of your workspace's deploy environments. It starts once its run has entered that environment.
+
+```yaml
+MIGRATE:
+  kind: ContainerRun
+  name: migrate
+  image: alpine:3.20
+  command: ["./migrate.sh"]
+  environment: production
+  transitions: []
+```
+
+`environment` is a literal name of 1 to 64 letters, digits, `.`, `_` and `-`; a template is refused at registration. You create the environment with [`aegis.environment.put`](/docs/reference/management-tools).
+
+- **Review.** When the environment lists reviewers, the run asks them once. Any one of them lets it in, for every state of the run that names the environment. A denial, or no answer in 72 hours, fails the state.
+- **Wait timer.** The run waits the environment's `wait_minutes`, counted from its first arrival.
+- **What may deploy.** `deploys_from` names the trunk, cuts or lanes of a Carbon tree. A run from anywhere else fails the state.
+- **Scoped secrets.** A secret under one of the environment's `secret_paths` is read only by a state in that environment.
+- **No environment, no run.** A state that names an environment your workspace does not have, or a disabled one, fails. So does one in a proposed run, or in a run whose token does not say it may deploy.
+
+The waits come before the state's timeout, its concurrency group and its services. A state that is refused takes its `on_failure` transition.
+
 ### A state's timeout
 
 A state's `timeout` is the longest its step may run, whatever its kind. When it elapses, the step is cancelled with what it started (an agent's run, a container, a child workflow) and fails with "State NAME timed out after N s". A state that declares an `on_failure` transition takes it, and its Blackboard entry is `{"status": "failed", "error": "State NAME timed out after N s", "timed_out": true}`; a state that declares none fails the run.
