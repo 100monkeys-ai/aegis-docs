@@ -107,31 +107,42 @@ registered API specs, presented to the agent as a single tool. Each step:
 - May template its body with [Handlebars](https://handlebarsjs.com/) using
   earlier step outputs
 - May extract values from its response via JSONPath into named variables
-- Has an `on_error` policy: `fail` aborts the workflow; `continue` keeps going
-  and surfaces the error to the next step
+- Has an `on_error` policy: `AbortWorkflow` stops the workflow, `Continue` goes on
+  to the next step, and `RetryN` tries the step again
 
 ```json
 {
-  "name": "create_invoice_for_customer_email",
+  "name": "create_invoice_for_new_customer",
+  "description": "Create a customer and their first invoice",
+  "api_spec_id": "8b3a4c1e-9f2d-4a1c-b0a7-2e5f7d6c1a44",
+  "input_schema": {
+    "type": "object",
+    "required": ["email", "amount"],
+    "properties": {
+      "email": { "type": "string" },
+      "amount": { "type": "integer" }
+    }
+  },
   "steps": [
     {
-      "name": "find_customer",
-      "operation_id": "ListCustomers",
-      "query_params": { "email": "{{email}}" },
-      "extractors": { "customer_id": "$.data[0].id" },
-      "on_error": "fail"
+      "name": "create_customer",
+      "operation_id": "CreateCustomer",
+      "body_template": "{\"email\": \"{{input.email}}\"}",
+      "extractors": { "customer_id": "$.id" },
+      "on_error": "AbortWorkflow"
     },
     {
       "name": "create_invoice",
       "operation_id": "CreateInvoice",
-      "body": { "customer": "{{customer_id}}", "amount": "{{amount}}" },
-      "on_error": "fail"
+      "body_template": "{\"customer\": \"{{state.[create_customer.customer_id]}}\", \"amount\": {{input.amount}}}",
+      "extractors": {},
+      "on_error": "AbortWorkflow"
     }
   ]
 }
 ```
 
-To the agent, this is one tool — `create_invoice_for_customer_email` — with
+To the agent, this is one tool — `create_invoice_for_new_customer` — with
 two arguments, `email` and `amount`. To the gateway, it is two upstream calls,
 one credential resolution, one audit trail.
 
