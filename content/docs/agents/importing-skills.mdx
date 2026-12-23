@@ -19,7 +19,7 @@ FETCH → PARSE_AND_VALIDATE → COMPOSE_MANIFEST → REVIEW → REGISTER → CO
 
 | State | Type | Purpose |
 |-------|------|---------|
-| **FETCH** | ContainerRun | Downloads the SKILL.md from its URL, in a container with egress |
+| **FETCH** | ContainerRun | Downloads the SKILL.md from GitHub, in a container that reaches `raw.githubusercontent.com` and `github.com` and nothing else |
 | **PARSE_AND_VALIDATE** | Agent | Extracts frontmatter, validates safety and coherence |
 | **COMPOSE_MANIFEST** | Agent | Generates a complete AEGIS agent manifest |
 | **REVIEW** | Human | Shows you the composed manifest and waits for `approve` or `reject` |
@@ -48,9 +48,20 @@ aegis workflow run skill-import --input '{
 
 | Input | Required | Description |
 |-------|----------|-------------|
-| `skill_url` | Yes | URL to a raw SKILL.md file (GitHub raw URL, registry URL, or any HTTP endpoint) |
+| `skill_url` | Yes | URL of a raw SKILL.md file on GitHub. See [Where a skill can come from](#where-a-skill-can-come-from) |
 | `agent_name_override` | No | Override the agent name instead of using the skill's declared name |
 | `security_preset` | No | `"minimal"` (default) or `"permissive"` — controls the generated agent's security policy |
+
+### Where a skill can come from
+
+`skill_url` is one of two forms:
+
+- `https://raw.githubusercontent.com/OWNER/REPO/BRANCH/PATH/SKILL.md`
+- `https://github.com/OWNER/REPO/raw/BRANCH/PATH/SKILL.md`
+
+Any other address is refused before the run starts, with "Input validation failed". That includes the `github.com` page that displays the file: open it and choose **Raw** to get the right address.
+
+For a skill kept elsewhere, put its SKILL.md in a public GitHub repository of yours and import it from there.
 
 ### Security Presets
 
