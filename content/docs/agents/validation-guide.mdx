@@ -235,8 +235,6 @@ spec:
       {"score": 0.0-1.0, "confidence": 0.0-1.0, "reasoning": "...", "verdict": "pass|fail|warning"}
 
   security:
-    network:
-      mode: none
     resources:
       timeout: "60s"
       memory: "512Mi"
@@ -333,8 +331,6 @@ spec:
       {"score": 0.0-1.0, "confidence": 0.0-1.0, "reasoning": "...", "verdict": "pass|fail|warning"}
 
   security:
-    network:
-      mode: none
     resources:
       timeout: "60s"
       memory: "512Mi"
@@ -364,7 +360,7 @@ spec:
 
 Because judge outputs influence whether an iteration succeeds, a compromised judge is a high-value attack surface. A few practices reduce the risk:
 
-- **Disable network access when possible.** A judge evaluating code output rarely needs to make outbound calls. Use `security.network.mode: none` to prevent a prompt-injected payload from exfiltrating data or calling arbitrary APIs from inside the judge container. If the judge must call an LLM provider, use `mode: allow` and restrict `allowlist` to that provider's domain only (e.g., `api.openai.com`).
+- **Disable network access when possible.** A judge evaluating code output rarely needs to make outbound calls. Leave `security.network` out: with no rule, a prompt-injected payload cannot send data to, or call, any host from inside the judge container. The judge needs no rule for its model, because the orchestrator calls the model.
 - **Set a short timeout and one try.** Judgment should be fast. Use `resources.timeout: "60s"` or tighter, with `max_retries: 1`, to prevent a misbehaving judge from blocking iteration indefinitely.
 - **Validate judge output strictly.** The `json_schema` validator's `schema` in the judge manifest should require `score`, `confidence`, and `reasoning` as non-nullable fields. A verdict the orchestrator cannot read, with no usable `score`, is a judge fault, not a failing score: the judge is run once more, and a second fault ends the worker's execution as failed with the fault as its reason (see [When a Verdict Cannot Be Read](/docs/agents/validation#when-a-verdict-cannot-be-read)).
 

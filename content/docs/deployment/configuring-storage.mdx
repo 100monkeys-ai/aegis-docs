@@ -15,12 +15,14 @@ All agent volume mount paths must be rooted at `/workspace`. Valid examples: `/w
 
 | Storage Class | Description | TTL |
 |---|---|---|
-| **Ephemeral** | Temporary workspace; auto-deleted after execution or when TTL expires. | Required; e.g., `1h`, `30m`, `2h` |
-| **Persistent** | Survives across executions; must be explicitly deleted. | Not applicable |
+| **Ephemeral** | Temporary workspace; auto-deleted after execution or when TTL expires. | `ttl_hours`, in whole hours; `24` when omitted |
+| **Persistent** | Kept after its execution ends; must be explicitly deleted. | Not applicable |
 
 Use **ephemeral** volumes for scratch space, build artifacts, and intermediate results that do not need to outlive the execution.
 
-Use **persistent** volumes for data that must be shared across multiple executions, stored long-term, or readable by other agents.
+Use **persistent** volumes for output you want to keep and collect after the execution ends.
+
+Every execution gets new volumes of its own. A manifest can't mount a volume that an earlier execution made. To pass files from one agent to the next, run both in one workflow: see [Passing Files Between Agents](#passing-files-between-agents-in-a-workflow).
 
 ---
 
@@ -35,20 +37,14 @@ spec:
       access_mode: read-write
       storage_class: ephemeral
       ttl_hours: 1
+      size_limit: "5Gi"
 
-    # Persistent output volume — survives across executions
+    # Persistent output volume — kept after the execution ends
     - name: output-store
       mount_path: /workspace/output
       access_mode: read-write
       storage_class: persistent
-
-    # Read-only access to a shared reference dataset
-    - name: reference-data
-      mount_path: /workspace/reference
-      access_mode: read-only
-      storage_class: persistent
-      source:
-        volume_id: "vol-a1b2c3d4-..."   # reference an existing volume by ID
+      size_limit: "1Gi"
 ```
 
 ### Volume Fields
@@ -59,9 +55,8 @@ spec:
 | `mount_path` | string | ✓ | Absolute path inside the container, rooted at `/workspace`. |
 | `access_mode` | `read-write` \| `read-only` | ✓ | Access mode enforced by the storage gateway (AegisFSAL). |
 | `storage_class` | `ephemeral` \| `persistent` | ✓ | Lifetime of the volume. |
-| `ttl_hours` | integer | Required for ephemeral | Hours until auto-deletion (e.g., `1`, `24`, `48`). |
-| `size_limit` | string | | Maximum volume size as a Kubernetes resource string (e.g., `"500Mi"`, `"5Gi"`). Writes that exceed this emit a `VolumeQuotaExceeded` event and return `ENOSPC`. |
-| `source.volume_id` | string | Required for persistent | Pin to a specific existing volume by UUID. Supports Handlebars: `{{input.volume_id}}`. |
+| `ttl_hours` | integer | | Hours until an ephemeral volume is deleted (e.g., `1`, `24`, `48`). Default: `24`. |
+| `size_limit` | string | ✓ | Maximum volume size as a Kubernetes resource string (e.g., `"500Mi"`, `"5Gi"`). Writes that exceed this emit a `VolumeQuotaExceeded` event and return `ENOSPC`. |
 
 `mount_path` values must be unique and non-overlapping except for the canonical root `/workspace` (for example, `/workspace` plus `/workspace/datasets` is valid).
 
@@ -71,7 +66,7 @@ spec:
 
 When an execution starts, the orchestrator:
 
-1. Creates the declared volumes in SeaweedFS (or resolves existing ones via `volume_id`).
+1. Creates the declared volumes in SeaweedFS.
 2. Starts the NFS server gateway for each volume.
 3. Mounts the volumes into the agent container via the kernel NFS client (`nfsvers=3`).
 4. The agent sees the mount path as a standard filesystem directory.
@@ -103,7 +98,7 @@ The AEGIS storage gateway (`AegisFSAL`) intercepts every POSIX operation on the 
 
 ## Quota Configuration
 
-Set a maximum volume size in bytes:
+Every volume sets its maximum size:
 
 ```yaml
 volumes:
@@ -137,7 +132,7 @@ Every volume has an owner that determines its lifetime and access rules:
 | **WorkflowExecution** | Orchestrator at workflow start (one per `spec.storage` entry) | Ephemeral volumes are deleted when the workflow execution completes; persistent volumes survive |
 | **Persistent** | API | No automatic cleanup; must be explicitly deleted via volume management APIs |
 
-When a volume is owned by an execution, only that execution can perform write operations through `AegisFSAL`. Other executions may mount the same persistent volume `read-only` by referencing it via `source.volume_id` — this does not change ownership.
+When a volume is owned by an execution, only that execution can perform write operations through `AegisFSAL`.
 
 ---
 
@@ -152,7 +147,7 @@ The background garbage collector runs every `gc_interval_minutes` (default: 60 m
 | Execution completes normally and volume is ephemeral | Volume deleted immediately on execution teardown, not waiting for GC |
 | Execution is cancelled mid-run | Volume marked expired; deleted on next GC pass |
 | Orchestrator restarts unexpectedly | GC picks up all orphaned expired volumes on the next scheduled pass |
-| `ttl_hours` not set on an ephemeral volume | `default_ttl_hours` from node configuration applies (default: `24`) |
+| `ttl_hours` not set on an ephemeral volume | 24 hours apply |
 
 Cleanup is a two-phase soft-delete: the orchestrator transitions the volume to `Deleting`, removes the SeaweedFS directory, then transitions to `Deleted`. If the SeaweedFS deletion fails, the volume stays in `Deleting` state and the next GC pass retries.
 
@@ -167,72 +162,37 @@ Volumes used by an active execution cannot be deleted. The delete command return
 
 ---
 
-## Pinning to an Existing Volume
+## Passing Files Between Agents in a Workflow
 
-To pass data between executions via a persistent volume:
+The states of a workflow share its volume named `workspace`. Every agent state has it at `/workspace`, in place of any volume its own manifest mounts there, and a container step mounts it by name. So one agent writes a file and the next one reads it:
 
-```bash
-# Get execution metadata and copy the referenced volume ID
-EXEC_ID=<execution-id>
-curl http://localhost:8088/v1/executions/${EXEC_ID}
-```
-
-In the next agent manifest:
-
-```yaml
-volumes:
-    - name: previous-output
-      mount_path: /workspace/previous
-      access_mode: read-only
-      storage_class: persistent
-    source:
-      volume_id: "vol-a1b2c3d4-..."
-```
-
-The previous execution's output is now readable at `/workspace/previous` in the new agent container.
-
----
-
-## Passing Volumes Between Agents in a Workflow
-
-In a workflow, the standard pattern is for a writer agent to populate a persistent volume and declare its `volume_id` on the blackboard, so that subsequent agents can mount it read-only.
-
-**Writer agent manifest** (first workflow state):
-
-```yaml
+```yaml example=workflow
+apiVersion: 100monkeys.ai/v1
+kind: Workflow
+metadata:
+  name: write-then-review
+  version: "1.0.0"
 spec:
-  volumes:
-    - name: output
-      mount_path: /workspace/output
-      access_mode: read-write
-      storage_class: persistent
+  initial_state: WRITE
+  storage:
+    workspace:
+      storage_class: ephemeral
+  states:
+    WRITE:
+      kind: Agent
+      agent: writer-agent
+      input: "{{intent}} Save the result to /workspace/report.md."
+      transitions:
+        - condition: on_success
+          target: REVIEW
+    REVIEW:
+      kind: Agent
+      agent: reviewer-agent
+      input: "Review /workspace/report.md."
+      transitions: []
 ```
 
-After the writer completes, an `update_blackboard` action in the workflow writes the volume ID to the blackboard:
-
-```yaml
-states:
-  - name: write-output-id
-    kind: Action
-    action: update_blackboard
-    args:
-      output_volume_id: "{{executions.writer.volumes.output.id}}"
-```
-
-**Reader agent manifest** (subsequent workflow state):
-
-```yaml
-spec:
-  volumes:
-    - name: previous-output
-      mount_path: /workspace/input
-      access_mode: read-only
-      storage_class: persistent
-      source:
-        volume_id: "{{blackboard.output_volume_id}}"
-```
-
-The reader agent sees the writer's files at `/workspace/input`. Because it mounts `read-only`, it is compatible with the [single-writer constraint](#constraints) and can run concurrently with other readers on the same volume.
+See [`spec.storage`](/docs/reference/workflow-manifest#specstorage) in the workflow manifest reference.
 
 ---
 

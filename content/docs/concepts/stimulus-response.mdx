@@ -44,13 +44,20 @@ curl -s -X POST https://aegis.example.com/v1/stimuli \
   }'
 ```
 
-The answer is `202` with the run's id and its page. The workflow reads the stimulus as its input:
+The answer is `202` with the run's id and its page. The workflow reads the stimulus as its input. The step reaches the one host its `network` names:
 
 ```yaml
 DEPLOY:
   kind: ContainerRun
+  name: deploy
   image: "node:24"
   command: ["sh", "-c", "./deploy.sh {{input.input.target}} {{input.event.cut}}"]
+  network:
+    egress:
+      - host: deploy.example.com
+        ports: [443]
+        protocol: tls
+  transitions: []
 ```
 
 The pipeline can send the same stimulus again whenever it is unsure the first one arrived, for example after a timeout. Within 24 hours the same `idempotency_key` answers `200` with the first run, and no second deploy starts. Use a key that names the event, here the release, so that two different releases never share one.

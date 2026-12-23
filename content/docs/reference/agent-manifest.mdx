@@ -66,11 +66,12 @@ spec:
 
   # Security policy (deny-by-default; declare only what is needed)
   security:
-    network:
-      mode: allow                 # allow | deny | none
-      allowlist:
-        - pypi.org
-        - api.github.com
+    network:                      # leave out for no network
+      egress:
+        - preset: pypi            # pypi.org and files.pythonhosted.org
+        - host: api.github.com
+          ports: [443]
+          protocol: tls           # tls | http | tcp | ssh
     filesystem:
       read:
         - /workspace
@@ -91,16 +92,8 @@ spec:
       storage_class: ephemeral   # ephemeral | persistent
       mount_path: /workspace     # absolute path inside container
       access_mode: read-write    # read-write | read-only
-      ttl_hours: 1              # required for ephemeral; hours until auto-deletion
+      ttl_hours: 1              # ephemeral only; hours until auto-deletion (default: 24)
       size_limit: "5Gi"         # maximum volume size (Kubernetes-style: "500Mi", "5Gi")
-
-    - name: shared-data
-      type: seaweedfs
-      storage_class: persistent
-      mount_path: /workspace/shared-data
-      access_mode: read-only
-      source:
-        volume_id: "vol-a1b2c3d4-..."  # pin to existing volume
 
     - name: cloud-datasets
       type: opendal            # External Volume
@@ -111,6 +104,7 @@ spec:
       storage_class: persistent
       mount_path: /workspace/datasets
       access_mode: read-only
+      size_limit: "10Gi"
 
   # Execution strategy and validation
   execution:
@@ -143,21 +137,11 @@ spec:
         min_confidence: 0.0
         timeout_seconds: 300
 
-  # MCP tools the agent may invoke
+  # The tools the agent may call, by name
   tools:
-    - name: filesystem
-      server: "mcp:filesystem"
-      config:
-        allowed_paths:
-          - /workspace
-        access_mode: read-write
-    - name: web-search
-      server: "mcp:web-search"
-      config:
-        allowed_domains:
-          - pypi.org
-          - docs.python.org
-        max_results_per_query: 10
+    - fs.read
+    - fs.write
+    - web.search
 
   # Environment variables (static, secret references, config references)
   env:
@@ -488,9 +472,7 @@ The agent's `spec.task.instruction` must reference `input.attachments` in prose.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `network.mode` | `allow` \| `deny` \| `none` | | Policy mode. `allow` = use allowlist; `none` = no network interface. |
-| `network.allowlist` | `string[]` | | Domain names and CIDR blocks permitted for outbound connections. |
-| `network.denylist` | `string[]` | | Domain names explicitly blocked (applied after allowlist). |
+| `network.egress` | `object[]` | | The hosts the agent's own processes may reach, one rule each. Absent or empty: none. See [Network Policy](#network-policy). |
 | `filesystem.read` | `string[]` | | Paths inside container where reads are permitted. Glob patterns supported. |
 | `filesystem.write` | `string[]` | | Paths inside container where writes are permitted. Glob patterns supported. |
 | `filesystem.read_only` | boolean | | Set `true` to make all mounts read-only. |
@@ -510,9 +492,8 @@ The agent's `spec.task.instruction` must reference `input.attachments` in prose.
 | `storage_class` | `ephemeral` \| `persistent` | ✓ | | Lifetime of the volume. |
 | `mount_path` | string | ✓ | | Absolute path inside the container, rooted at `/workspace` (e.g., `/workspace`, `/workspace/datasets`). |
 | `access_mode` | `read-write` \| `read-only` | ✓ | | Access mode enforced by AegisFSAL. |
-| `ttl_hours` | integer | Required for ephemeral | | Hours until auto-deletion (e.g., `1`, `24`). |
-| `size_limit` | string | | no limit | Maximum volume size as a Kubernetes resource string (e.g., `"500Mi"`, `"5Gi"`). Writes beyond this return `ENOSPC`. |
-| `source.volume_id` | string | Required for persistent | | UUID of an existing persistent volume. Supports Handlebars: `{{input.dataset_volume_id}}`. |
+| `ttl_hours` | integer | | `24` | Hours until auto-deletion of an ephemeral volume (e.g., `1`, `24`). |
+| `size_limit` | string | ✓ | | Maximum volume size as a Kubernetes resource string (e.g., `"500Mi"`, `"5Gi"`). Writes beyond this return `ENOSPC`. |
 
 ### `spec.execution`
 
@@ -771,7 +752,32 @@ All permissions are **deny-by-default**. When `spec.security` is omitted entirel
 
 #### Network Policy
 
-`mode: none` attaches no network interface to the container — the strongest isolation. `mode: allow` with an `allowlist` permits only the listed domains. `mode: deny` with a `denylist` blocks specific domains and allows all others.
+`spec.security.network.egress` lists what the agent's own processes, such as a command it runs, may reach. A rule only permits: a host no rule names is blocked, and with no `network` block the agent reaches none. The same block is a `ContainerRun` state's and a workflow's `spec.network`.
+
+```yaml example=excerpt reason="part of an agent manifest"
+network:
+  egress:
+    - host: api.github.com
+      ports: [443]
+      protocol: tls
+    - host: "*.githubusercontent.com"
+      ports: [443]
+      protocol: tls
+    - preset: npm
+```
+
+Each rule names exactly one of `host`, `preset` and `any_public_host`:
+
+| Field | Description |
+|---|---|
+| `host` | A host name, or `*.` and a name for exactly one label more. Not an IP address. Needs `ports` and `protocol`. |
+| `preset` | A registry's hosts, on port 443: `npm`, `crates`, `pypi`, `go`, `rubygems`, `maven`, `ghcr`, `docker-hub`, `apt-debian`, `apk-alpine`, or one the node's operator adds. Takes no other field. |
+| `any_public_host` | `true` permits every public host on `ports`, where the security context allows it. Takes `ports` and nothing else. |
+| `ports` | The ports, for example `[443]`. |
+| `protocol` | `tls` for HTTPS and other TLS, `http` for plain HTTP, `tcp` or `ssh` for a stream to one host. |
+
+- **The agent needs no rule for its model or its tools.** The orchestrator calls the model and runs tools such as `web.fetch`, under the tools' own policy.
+- **The older form is refused.** A manifest with `mode`, `allowlist` or `denylist` answers "unknown field `mode`". Write each host as a rule, and remove `mode: none` with its block.
 
 #### Filesystem Policy
 
@@ -984,9 +990,10 @@ spec:
 
   security:
     network:
-      mode: allow
-      allowlist:
-        - api.github.com
+      egress:
+        - host: api.github.com
+          ports: [443]
+          protocol: tls
     resources:
       cpu: 1000
       memory: "1Gi"
@@ -1114,11 +1121,8 @@ spec:
         timeout_seconds: 120
 
   tools:
-    - name: filesystem
-      server: "mcp:filesystem"
-      config:
-        allowed_paths: ["/workspace"]
-        access_mode: read-write
+    - fs.read
+    - fs.write
 ```
 
 ### Code Reviewer (Judge Agent)
@@ -1178,8 +1182,6 @@ spec:
       }
 
   security:
-    network:
-      mode: none
     resources:
       cpu: 500
       memory: "512Mi"

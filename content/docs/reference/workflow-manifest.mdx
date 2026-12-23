@@ -60,8 +60,7 @@ spec:
     shared_volumes:
       - name: code-artifacts
         storage_class: ephemeral
-        ttl_hours: 24
-        size_limit_mb: 500
+        size_limit_bytes: 524288000
 
   # Required: state machine definition (map of state name → state definition)
   states:
@@ -77,10 +76,6 @@ spec:
         {{else}}
         {{intent}}
         {{/if}}
-      volumes:                     # optional volume mounts for this state
-        - volume: "{{workflow.storage.workspace}}"
-          mount_path: /workspace
-          access_mode: read-write
       transitions:
         - condition: always        # unconditional; first matching transition wins
           target: EXECUTE
@@ -518,6 +513,7 @@ APPROVE:
   args:
     tool: "carbon-forge.lanes.approve"
     args: '{"workspace": {{{json tree.workspace}}}, "lane": {{{json tree.lane}}}, "composition_hash": {{{json tree.composition_hash}}}, "conclusion": "success" }'
+  transitions: []
 ```
 
 - `conclusion` is `success` or `failure`. A `note` is optional: Carbon Forge keeps 1 to 1,024 characters.
@@ -540,16 +536,14 @@ A run is proposed when its input carries `carbon_pipeline.proposed: true`: a cha
 
 | Field | Type | Description |
 |---|---|---|
-| `workspace` | object | Default shared workspace. Auto-created at workflow start. Reference as `{{workflow.storage.workspace}}`. |
+| `workspace` | object | Default shared workspace. Auto-created at workflow start. An agent state has it at `/workspace`; a container step mounts it by the name `workspace`. |
 | `workspace.storage_class` | `ephemeral` \| `persistent` | Volume lifetime. |
 | `workspace.ttl_hours` | integer | Hours until auto-deletion (ephemeral only). Counted from workflow start. |
 | `workspace.size_limit_mb` | integer | Maximum volume size in MiB. Writes beyond this return `ENOSPC`. |
 | `shared_volumes` | `object[]` | Additional named shared volumes. |
-| `shared_volumes[].name` | string | Unique name. Reference as `{{workflow.storage.shared_volumes.NAME}}`. |
+| `shared_volumes[].name` | string | Unique name, by which a container step mounts it. With any shared volume declared, a step may mount only declared ones, so declare `workspace` here too if a step mounts it. |
 | `shared_volumes[].storage_class` | `ephemeral` \| `persistent` | Volume lifetime. |
-| `shared_volumes[].ttl_hours` | integer | Hours until auto-deletion (ephemeral only). |
-| `shared_volumes[].size_limit_mb` | integer | Maximum volume size in MiB (ephemeral only). |
-| `shared_volumes[].volume_id` | string | Pre-created volume UUID (persistent only). |
+| `shared_volumes[].size_limit_bytes` | integer | Maximum volume size in bytes. |
 
 ### `spec.states[*]` — Common Fields
 
@@ -558,10 +552,6 @@ A run is proposed when its input carries `carbon_pipeline.proposed: true`: a cha
 | `kind` | string | ✓ | | `Agent` \| `Action` \| `Human` \| `ParallelAgents` \| `ContainerRun` \| `ParallelContainerRun` \| `Subworkflow` |
 | `max_state_visits` | integer | | `5` | Maximum times this state can be entered before the workflow terminates. Ceiling: `20`. |
 | `timeout` | string | | | The longest the state may run. Human-readable: `"300s"`, `"5m"`, `"1h"`. Without it: an hour, or the step's own limit when that is longer. See [A state's timeout](#a-states-timeout). |
-| `volumes` | `object[]` | | | Volume mounts for this state (`Agent` kind). |
-| `volumes[].volume` | string | ✓ | | Volume reference. Supports Handlebars: `{{workflow.storage.workspace}}`. |
-| `volumes[].mount_path` | string | ✓ | | Absolute path inside the container. |
-| `volumes[].access_mode` | `read-write` \| `read-only` | ✓ | | Access mode enforced by AegisFSAL. |
 | `transitions` | `object[]` | ✓ | | Ordered transition rules. Evaluated top-to-bottom; first match wins. An empty list makes the state terminal: the run ends there. |
 | `outcome` | `completed` \| `failed` | | `completed` | How the run ends when it ends in this terminal state. Only a state with `transitions: []` may say `failed`. See [How a run ends](#how-a-run-ends). |
 | `needs` | `string[]` | | | The states this one waits for. The state starts once every one of them has succeeded, at the same time as anything else that is ready. No transition may enter it, and the initial state cannot have it. See [States that run at once: `needs`](#states-that-run-at-once-needs). |
@@ -580,6 +570,7 @@ A run also ends completed when the state it just ran has transitions but none of
 ```yaml
 CHECK:
   kind: ContainerRun
+  name: check
   image: "node:24-bookworm"
   command: ["npm", "test"]
   transitions:
@@ -588,12 +579,16 @@ CHECK:
     - condition: exit_code_non_zero
       target: FAILED
 PASSED:
-  kind: System
-  command: "echo passed"
+  kind: Action
+  action: update_blackboard
+  args:
+    result: "passed"
   transitions: []
 FAILED:
-  kind: System
-  command: "echo failed"
+  kind: Action
+  action: update_blackboard
+  args:
+    result: "failed"
   outcome: failed
   transitions: []
 ```
@@ -613,12 +608,18 @@ spec:
       name: build
       image: "rust:1.88"
       command: ["cargo", "build", "--locked"]
+      network:
+        egress:
+          - preset: crates
       transitions: []
     LINT:
       kind: ContainerRun
       name: lint
       image: "rust:1.88"
       command: ["cargo", "clippy", "--", "-D", "warnings"]
+      network:
+        egress:
+          - preset: crates
       needs: [BUILD]
       transitions: []
     TEST:
@@ -626,6 +627,9 @@ spec:
       name: test
       image: "rust:1.88"
       command: ["cargo", "test", "--locked"]
+      network:
+        egress:
+          - preset: crates
       needs: [BUILD]
       transitions: []
     PUBLISH:
@@ -633,6 +637,9 @@ spec:
       name: publish
       image: "rust:1.88"
       command: ["cargo", "publish", "--dry-run"]
+      network:
+        egress:
+          - preset: crates
       needs: [LINT, TEST]
       transitions: []
 ```
@@ -672,7 +679,11 @@ spec:
 ```yaml
     MIGRATE:
       kind: ContainerRun
+      name: migrate
+      image: "alpine:3.20"
+      command: ["./migrate.sh"]
       concurrency: { group: deploy-production }
+      transitions: []
 ```
 
 ### A state's services: `services`
@@ -725,6 +736,9 @@ A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep a direct
       name: test
       image: "node:24"
       command: ["npm", "ci"]
+      network:
+        egress:
+          - preset: npm
       cache:
         key: "npm-{{input.lockfile_sha}}"
         restore_keys: ["npm-"]
@@ -1127,12 +1141,12 @@ Use `{{STATE.consensus.score}}`, `{{STATE.consensus.confidence}}`, and `{{STATE.
 
 ### `kind: ContainerRun`
 
-Executes a single command in an isolated container without an LLM or iteration loop. Use `ContainerRun` for deterministic CI/CD steps: compiling, running tests, building images, and deploying artifacts.
+Executes a single command in an isolated container without an LLM or iteration loop. Use `ContainerRun` for deterministic CI/CD steps: compiling, running tests, and deploying artifacts.
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `name` | string | | | Human-readable label displayed in the Synapse UI and event log. |
-| `image` | string | ✓ | | Container image reference. Accepts any Docker image (e.g. `"rust:1.75-alpine"`, `"docker:24-cli"`) or a private registry image (e.g. `"ghcr.io/myorg/builder:v2"`), or `model:<class>/<name>`, a model image of the [runtime registry](/docs/reference/standard-runtime-registry#model-images) (see [A model step](#a-model-step) below). |
+| `name` | string | ✓ | | Human-readable label displayed in the Synapse UI and event log. |
+| `image` | string | ✓ | | Container image reference. Accepts any Docker image (e.g. `"rust:1.75-alpine"`, `"node:24"`) or a private registry image (e.g. `"ghcr.io/myorg/builder:v2"`), or `model:<class>/<name>`, a model image of the [runtime registry](/docs/reference/standard-runtime-registry#model-images) (see [A model step](#a-model-step) below). |
 | `image_pull_policy` | string | | `IfNotPresent` | `Always` \| `IfNotPresent` \| `Never`. |
 | `command` | `string[]` | ✓ | | Command and arguments to execute (entrypoint override). Handlebars templates supported in each element. |
 | `shell` | boolean | | `false` | If `true`, join all `command` elements and pass them to `sh -c`. Use for multi-line scripts. |
@@ -1142,12 +1156,12 @@ Executes a single command in an isolated container without an LLM or iteration l
 | `volumes[].name` | string | ✓ | | Volume name that matches a workflow-level volume, or `tree` for the run's Carbon Forge tree (see [Trees of a Run](#trees-of-a-run)), or `repository` for the run's repository's working tree (`repository:<label>` for one of several), mounted read-write, or `attachments` for the files attached to the run, mounted read-only. |
 | `volumes[].mount_path` | string | ✓ | | Absolute path inside the container. |
 | `volumes[].read_only` | boolean | | `false` | Mount as read-only. |
-| `network_mode` | string | | | `egress`: run the step on the node's step network (`spec.storage.git.step_network` in the [node configuration](/docs/reference/node-config#specstorage)), so it reaches package registries. A node with none refuses the step with "this node has no egress network for steps". Absent: the default network, or `none` for a model step, which takes no other value. |
+| `network` | object | | the workflow's `spec.network` | What the step may reach: `egress` rules, as an [agent manifest's](/docs/reference/agent-manifest#network-policy), and `peers` (see [A state's services](#a-states-services-services)). See [What a step may reach](#what-a-step-may-reach). With none here or on the workflow, the step reaches nothing. It may narrow the workflow's, never widen it. A model step takes none. The older `network_mode` is refused. |
 | `resources` | object | | | CPU, memory, and timeout limits. |
 | `resources.cpu` | integer | | | CPU millicores (e.g. `2000` = 2 vCPU). |
 | `resources.memory` | string | | | Memory limit (e.g. `"2Gi"`, `"512Mi"`). |
 | `resources.timeout` | string | | | Hard timeout for the container, on each attempt. Human-readable: `"5m"`, `"1h"`, `"1h 30m"`. Unset, or longer than the state's bound, the container is stopped at the state's bound. See [A state's timeout](#a-states-timeout). |
-| `registry_credentials` | string | | | Secrets vault path for private registry auth (e.g. `"secret:cicd/docker-registry"`). Resolved by the orchestrator; never exposed to the container. |
+| `registry_credentials` | string | | | Secrets vault path for private registry auth (e.g. `"secret:kv/cicd/docker-registry"`). Resolved by the orchestrator; never exposed to the container. |
 | `retry` | object | | | Retry configuration for transient failures. |
 | `retry.max_attempts` | integer | | `1` | Total attempts including the first. `3` = one initial attempt plus two retries. |
 | `retry.backoff` | string | | `"0s"` | Initial delay between retries. Subsequent retries double the backoff (exponential). |
@@ -1185,7 +1199,6 @@ EXECUTE_TESTS:
   volumes:
     - name: repository
       mount_path: "/workspace"
-  network_mode: egress
   resources:
     cpu: 2000
     memory: "4Gi"
@@ -1197,6 +1210,27 @@ EXECUTE_TESTS:
       target: CODE
 ```
 
+#### What a step may reach
+
+A step reaches nothing outside its run unless its `network` names it. Each rule of `egress` names one thing:
+
+```yaml example=excerpt reason="part of a workflow manifest"
+network:
+  egress:
+    - preset: npm
+    - host: api.example.com
+      ports: [443]
+      protocol: tls
+```
+
+| Rule | What it admits |
+|---|---|
+| `host`, with `ports` and `protocol` (`tls`, `http`, `tcp` or `ssh`) | That host by name, on those ports. `*.example.com` covers one label before `example.com`. |
+| `preset` | A package registry's hosts on 443: `npm`, `crates`, `pypi`, `go`, `rubygems`, `maven`, `ghcr`, `docker-hub`, `apt-debian` or `apk-alpine`, or a preset the node's operator adds. |
+| `any_public_host: true`, with `ports` | Any public host on those ports. The run's security context must allow it, for every workflow or for this one. |
+
+Name the hosts a step needs. A step whose rule its security context does not admit is refused before its container starts, and the run fails with a sentence that names the rule and the context.
+
 #### A step's secrets
 
 A value in a step's `env` may name a secret of the workspace the run belongs to as `((secret.PATH#FIELD))`: the field `FIELD` of the secret at `secrets/PATH` in that workspace's own store, the store [`aegis.secret.write`](/docs/reference/builtin-tools) writes with `store: workspace`. The orchestrator reads it when the step starts and puts its value in the variable; the run's record, the Blackboard and the workflow never hold it, and any occurrence of the value in the step's `stdout` and `stderr` is scrubbed before they are kept.
@@ -1204,10 +1238,18 @@ A value in a step's `env` may name a secret of the workspace the run belongs to 
 ```yaml
 DEPLOY:
   kind: ContainerRun
+  name: deploy
   image: "node:24"
   command: ["npx", "wrangler", "pages", "deploy", "out"]
   env:
     CLOUDFLARE_API_TOKEN: "((secret.cloudflare/pages-deploy#token))"
+  network:
+    egress:
+      - preset: npm
+      - host: api.cloudflare.com
+        ports: [443]
+        protocol: tls
+  transitions: []
 ```
 
 - Only a run of a person's own workspace or of a team's workspace may name a secret; any other run is refused with "only a workspace's own run may name ((secret.…)) in a step's env".
@@ -1223,7 +1265,7 @@ A model step is refused when the workflow is registered:
 | Refusal | When |
 |---|---|
 | "unknown model '&lt;class&gt;/&lt;name&gt;'; the models are &lt;list&gt;" | The registry has no such model; the list is every model it has, or `none`. |
-| "a model step runs with no network; remove network_mode or set it to none" | `network_mode` is set to anything but `none`. |
+| "a model step runs with no network; remove its network block" | The state has a `network` block. |
 | "a model image is named model:&lt;class&gt;/&lt;name&gt;, not '&lt;image&gt;'" | The `model:` image is not of that form. |
 | "model '&lt;class&gt;/&lt;name&gt;' names no command; set command on the step" | Neither the state nor the registry entry gives a command. |
 
@@ -1456,7 +1498,7 @@ Global constants accessible in any state's `input`, `command`, `env`, `prompt`, 
 
 ### `spec.storage`
 
-Volumes are created by the orchestrator at workflow start, before any state executes. States reference them by Handlebars template variable — no UUID threading between states is needed.
+Volumes are created by the orchestrator at workflow start, before any state executes. An agent state has the volume named `workspace` at `/workspace`, and a container step mounts a volume by its name in `volumes`. No UUID threading between states is needed.
 
 | Class | Lifecycle | Use Case |
 |---|---|---|
@@ -1474,8 +1516,6 @@ All `input`, `command`, `env`, `prompt`, `expression`, and `feedback` fields sup
 | `{{intent}}` | All states | The caller's natural-language intent string passed at workflow start. |
 | `{{input.KEY}}` | All states | Key from the workflow start `--input` payload (validated against `metadata.input_schema`). |
 | `{{workflow.context.KEY}}` | All states | Value from `spec.context`. |
-| `{{workflow.storage.workspace}}` | `volumes[].volume` | Reference to the shared workspace volume. |
-| `{{workflow.storage.shared_volumes.NAME}}` | `volumes[].volume` | Reference to a named shared volume. |
 | `{{STATE.output}}` | States after STATE | Final output text of an Agent state. |
 | `{{STATE.output.stdout}}` | States after STATE | stdout of a ContainerRun state. |
 | `{{STATE.output.stderr}}` | States after STATE | stderr of a ContainerRun state. |
@@ -1520,29 +1560,31 @@ These two namespaces are distinct: `input` is what the caller provided at invoca
 spec:
   context:
     base_currency: "USD"
+  initial_state: EXTRACT
   states:
-    extract:
-      kind: agent
+    EXTRACT:
+      kind: Agent
       agent: invoice-extractor
-      input_template: '{"text": "{{input.document_text}}", "currency": "{{workflow.context.base_currency}}"}'
+      input: '{"text": "{{input.document_text}}", "currency": "{{workflow.context.base_currency}}"}'
       transitions:
-        - on: success
-          next: validate
-    validate:
-      kind: agent
+        - condition: on_success
+          target: VALIDATE
+    VALIDATE:
+      kind: Agent
       agent: quality-gate
-      input_template: '{"artifact": "{{blackboard.extract}}", "criteria": ["amounts-balance", "vendor-exists"]}'
+      input: '{"artifact": "{{EXTRACT.output}}", "criteria": ["amounts-balance", "vendor-exists"]}'
       transitions:
-        - on: success
-          next: complete
-    complete:
+        - condition: on_success
+          target: COMPLETE
+    COMPLETE:
       kind: Action
       action: update_blackboard
       args:
         outcome: "done"
+      transitions: []
 ```
 
-In this example, `{{input.document_text}}` is the caller-supplied input (immutable); `{{blackboard.extract}}` is the output written by the `extract` state (mutable, grows with each state).
+In this example, `{{input.document_text}}` is the caller-supplied input (immutable); `{{EXTRACT.output}}` is the output written by the `EXTRACT` state (mutable, grows with each state).
 
 Handlebars conditionals, loops, and built-in helpers are fully supported:
 
@@ -1777,10 +1819,13 @@ spec:
       kind: ParallelAgents
       agents:
         - agent: "code-reviewer-agent"
+          input: "Review this change: {{{DIFF.output}}}"
           weight: 1.0
         - agent: "critic-agent"
+          input: "Review this change: {{{DIFF.output}}}"
           weight: 1.5
         - agent: "security-auditor-agent"
+          input: "Review this change: {{{DIFF.output}}}"
           weight: 2.0
       consensus:
         strategy: weighted_average
@@ -1940,7 +1985,7 @@ spec:
   storage:
     shared_volumes:
       - name: workspace
-        persistent: true
+        storage_class: persistent
 
   states:
     GENERATE:
@@ -1948,9 +1993,6 @@ spec:
       agent: coder-v2
       input: |
         {{intent}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -1962,6 +2004,9 @@ spec:
       name: "Compile"
       image: "rust:1.75-alpine"
       command: ["cargo", "build", "--release"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -1983,9 +2028,6 @@ spec:
       input: |
         Build failed — fix the errors:
         {{state.feedback}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -1998,6 +2040,9 @@ spec:
         - name: unit-tests
           image: "rust:1.75-alpine"
           command: ["cargo", "test", "--workspace"]
+          network:
+            egress:
+              - preset: crates
           workdir: "/workspace"
           volumes:
             - name: workspace
@@ -2007,6 +2052,9 @@ spec:
         - name: lint
           image: "rust:1.75-alpine"
           command: ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+          network:
+            egress:
+              - preset: crates
           workdir: "/workspace"
           volumes:
             - name: workspace
@@ -2033,9 +2081,6 @@ spec:
         Unit: {{TEST.output.unit-tests.stderr}}
         Lint: {{TEST.output.lint.stderr}}
         Format: {{TEST.output.format-check.stderr}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -2073,9 +2118,6 @@ spec:
       input: |
         Review feedback:
         {{state.feedback}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -2084,16 +2126,15 @@ spec:
 
     DEPLOY:
       kind: ContainerRun
-      name: "Push to Registry"
-      image: "docker:24-cli"
-      command:
-        - sh
-        - -c
-        - |
-          docker build -t {{blackboard.registry}}/{{blackboard.app}}:{{blackboard.version}} /workspace
-          docker push {{blackboard.registry}}/{{blackboard.app}}:{{blackboard.version}}
-      shell: true
-      registry_credentials: "secret:cicd/docker-registry"
+      name: "Deploy"
+      image: "ghcr.io/myorg/deployer:v2"
+      command: ["deploy", "--app", "{{blackboard.app}}", "--version", "{{blackboard.version}}"]
+      registry_credentials: "secret:kv/cicd/ghcr-token"
+      network:
+        egress:
+          - host: deploy.example.com
+            ports: [443]
+            protocol: tls
       volumes:
         - name: workspace
           mount_path: /workspace

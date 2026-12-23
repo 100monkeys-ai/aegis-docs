@@ -46,10 +46,6 @@ metadata:
   labels:
     role: worker
     team: platform
-  tags:
-    - code-generation
-    - python
-    - task-solving
 spec:
   runtime:
     language: python
@@ -71,9 +67,10 @@ spec:
 
   security:
     network:
-      mode: allow
-      allowlist:
-        - api.github.com
+      egress:
+        - host: api.github.com
+          ports: [443]
+          protocol: tls
     filesystem:
       read:
         - /workspace
@@ -113,11 +110,8 @@ spec:
               type: string
 
   tools:
-    - name: filesystem
-      server: "mcp:filesystem"
-      config:
-        allowed_paths: ["/workspace"]
-        access_mode: read-write
+    - fs.read
+    - fs.write
 ```
 
 ### Metadata: description
@@ -220,7 +214,7 @@ If validation fails, AEGIS automatically refines and retries up to `max_iteratio
 
 After your first successful run:
 
-- Restrict `spec.security.network.allowlist` to only required domains.
+- Keep `spec.security.network.egress` to the hosts the agent needs.
 - Restrict `spec.security.filesystem.read`/`write` to minimal paths.
 - Add or tighten the `schema` of the `json_schema` validator in `spec.execution.validation`.
 - Lower `max_iterations` when your agent behavior is stable.
@@ -234,7 +228,8 @@ After your first successful run:
 | Tool call rejected | Tool not declared in `spec.tools` | Add the MCP tool entry under `spec.tools` |
 | Validation fails repeatedly | Output schema too strict or mismatched | Align the schema with expected output shape |
 | Execution times out | Resource timeout too low | Increase `spec.security.resources.timeout` and/or validation timeouts |
-| Network denied | Domain missing from allowlist | Add required host to `spec.security.network.allowlist` |
+| Network denied | No rule admits the host | Add a rule for the host to `spec.security.network.egress` |
+| Agent refused with "unknown field `mode`" | The manifest uses the old `mode` and `allowlist` form | Write each host as a rule under `egress` ([Network Policy](/docs/reference/agent-manifest#network-policy)) |
 
 ---
 

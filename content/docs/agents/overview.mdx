@@ -69,10 +69,10 @@ spec:
 
   security:
     network:
-      mode: allow
-      allowlist:
-        - api.github.com
-        - api.openai.com
+      egress:
+        - host: api.github.com
+          ports: [443]
+          protocol: tls
     filesystem:
       read:
         - /workspace
@@ -102,6 +102,7 @@ spec:
       mount_path: /workspace
       access_mode: read-write
       ttl_hours: 1
+      size_limit: "1Gi"
 ```
 
 ---
@@ -134,9 +135,7 @@ The table below covers the most common fields. For the complete field-by-field s
 
 | Field | Type | Description |
 |---|---|---|
-| `network.mode` | `allow` \| `deny` \| `none` | Policy mode. `allow` = allowlist; `none` = no network. |
-| `network.allowlist` | string[] | Allowed domain names and CIDR blocks. |
-| `network.denylist` | string[] | Explicitly blocked domains. |
+| `network.egress` | object[] | The hosts the agent's own processes may reach, one rule each. Absent or empty: none. See [Network Policy](/docs/reference/agent-manifest#network-policy). |
 | `filesystem.read` | string[] | Readable paths inside the container. Glob patterns supported. |
 | `filesystem.write` | string[] | Writable paths inside the container. Glob patterns supported. |
 | `resources.cpu` | integer | CPU in millicores (`1000` = 1 core). Default: `1000`. |

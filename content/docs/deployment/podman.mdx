@@ -227,7 +227,7 @@ The container lifecycle is identical to Docker. Bollard sends the same API calls
 2. **Creates the container** with:
    - CPU quota and memory limit from `spec.resources`
    - NFS volume mounts (described below)
-   - Network configuration from `spec.security.network_policy`
+   - Network configuration from `spec.security.network`
    - Environment variables from `spec.environment`
    - The container UID/GID stored in the `Execution` metadata for UID/GID squashing
 3. **Starts the container** — `bootstrap.py` begins executing.
@@ -412,11 +412,12 @@ Network egress is controlled by the manifest `network_policy`, identical to Dock
 ```yaml
 spec:
   security:
-    network_policy:
-      mode: allow
-      allowlist:
-        - pypi.org
-        - api.github.com
+    network:
+      egress:
+        - preset: pypi
+        - host: api.github.com
+          ports: [443]
+          protocol: tls
 ```
 
 The AEGIS daemon enforces network policy at the SEAL layer (per tool call), not via container network rules.

@@ -92,17 +92,22 @@ If the state produced structured JSON output, access nested fields with dot nota
 
 ```yaml
 states:
-  - name: WRITE_DRAFT
+  WRITE_DRAFT:
     kind: Agent
-    agent_id: draft-agent-uuid
+    agent: draft-agent
+    input: "{{intent}}"
+    transitions:
+      - condition: on_success
+        target: REVIEW_DRAFT
 
-  - name: REVIEW_DRAFT
+  REVIEW_DRAFT:
     kind: Agent
-    agent_id: review-agent-uuid
-    input_template: |
+    agent: review-agent
+    input: |
       Review the following draft and suggest three improvements:
 
       {{WRITE_DRAFT.output}}
+    transitions: []
 ```
 
 #### Workflow Context / Blackboard Variables
@@ -118,7 +123,7 @@ The Blackboard is populated from the workflow's initial `input` object and updat
 **Example:**
 
 ```yaml
-input_template: |
+input: |
   Task: {{workflow.context.task_description}}
   Target language: {{workflow.context.language}}
   Prior analysis: {{ANALYSE.output}}
@@ -136,7 +141,7 @@ The workflow's initial execution input is available as:
 
 ```yaml
 # Workflow started with: { "repo_url": "https://github.com/...", "pr_number": 42 }
-input_template: |
+input: |
   Review pull request #{{input.pr_number}} in repo {{input.repo_url}}.
   
   Diff:
@@ -164,6 +169,7 @@ SUMMARIZE:
   input: |
     Analysis: {{ANALYZE.output}}
     Context: {{workflow.context.project_name}}
+  transitions: []
 ```
 
 Here `{{intent}}` in the agent's prompt receives the per-state override, and `{{input}}` receives the rendered `input:` block. A downstream state that omits `intent:` will have `{{intent}}` resolve to whatever the caller originally passed when starting the workflow.

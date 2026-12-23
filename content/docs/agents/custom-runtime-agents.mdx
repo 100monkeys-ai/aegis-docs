@@ -330,9 +330,8 @@ spec:
 
   security:
     network:
-      mode: allow
-      allowlist:
-        - pypi.org
+      egress:
+        - preset: pypi
     filesystem:
       read:
         - /workspace
@@ -354,11 +353,8 @@ spec:
       size_limit: "5Gi"
 
   tools:
-    - name: filesystem
-      server: "mcp:filesystem"
-      config:
-        allowed_paths: ["/workspace", "/agent"]
-        access_mode: read-write
+    - fs.read
+    - fs.write
 ```
 
 ---
@@ -366,10 +362,10 @@ spec:
 ## Security Policy Enforcement
 
 <Callout type="warn">
-All `spec.security` policies — network allowlist, filesystem permissions, and resource limits — are enforced by the orchestrator regardless of what the container image contains. A custom image cannot override or bypass these constraints.
+All `spec.security` policies — network rules, filesystem permissions, and resource limits — are enforced by the orchestrator regardless of what the container image contains. A custom image cannot override or bypass these constraints.
 </Callout>
 
-This applies to every field under `spec.security`: network mode and allowlist, filesystem read/write paths, and CPU/memory/timeout limits. The orchestrator layers enforce isolation at the network and filesystem level, independent of what runs inside the image.
+This applies to every field under `spec.security`: network rules, filesystem read/write paths, and CPU/memory/timeout limits. The orchestrator layers enforce isolation at the network and filesystem level, independent of what runs inside the image.
 
 ---
 

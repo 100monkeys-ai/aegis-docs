@@ -48,7 +48,7 @@ When an execution starts, the orchestrator:
 2. **Creates the container** with:
    - CPU quota and memory limit from `spec.resources`
    - NFS volume mounts (described below)
-   - Network configuration from `spec.security.network_policy`
+   - Network configuration from `spec.security.network`
    - Environment variables from `spec.environment`
    - The container UID/GID stored in the `Execution` metadata for UID/GID squashing
 3. **Starts the container** — `bootstrap.py` begins executing.
@@ -137,16 +137,17 @@ In multi-host deployments, use the orchestrator host's external IP or hostname.
 
 ## Network Isolation
 
-Each agent container is placed on a user-defined Docker bridge network. Network egress is controlled by the manifest `network_policy`:
+Each agent container is placed on a user-defined Docker bridge network. Network egress is controlled by the manifest's `spec.security.network`:
 
 ```yaml
 spec:
   security:
-    network_policy:
-      mode: allow
-      allowlist:
-        - pypi.org
-        - api.github.com
+    network:
+      egress:
+        - preset: pypi
+        - host: api.github.com
+          ports: [443]
+          protocol: tls
 ```
 
 The AEGIS daemon enforces network policy at the SEAL layer (per tool call), not via Docker network rules. In high-security environments, you may additionally configure Docker network rules or firewall rules to enforce the allowlist at the kernel level.

@@ -142,11 +142,6 @@ metadata:
   labels:
     category: development
     team: platform
-  tags:
-    - code-review
-    - ci-cd
-    - human-in-the-loop
-    - software-development
 spec:
   context:
     language: python
@@ -160,6 +155,7 @@ spec:
     REQUIREMENTS:
       kind: Agent
       agent: requirements-agent
+      input: "{{intent}}"
       timeout: 180s
       transitions:
         - condition: on_success
@@ -201,6 +197,9 @@ spec:
     REVIEW:
       kind: Agent
       agent: reviewer-agent
+      input: |
+        Requirements: {{REQUIREMENTS.output}}
+        Implementation: {{IMPLEMENT.output}}
       timeout: 300s
       transitions:
         - condition: score_above
@@ -418,8 +417,12 @@ spec:
           target: FAILED
     LINT:
       kind: ContainerRun
+      name: lint
       image: "rust:1.75-alpine"
       command: ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -431,8 +434,12 @@ spec:
           target: FAILED
     TEST:
       kind: ContainerRun
+      name: test
       image: "rust:1.75-alpine"
       command: ["cargo", "test", "--workspace"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -509,7 +516,8 @@ spec:
 
     DEPLOY:
       kind: ContainerRun
-      image: "docker:24-cli"
+      name: deploy
+      image: "alpine:3.20"
       command: ["sh", "-c", "echo 'Deploying validated artifact'"]
       transitions:
         - condition: exit_code_zero
@@ -590,6 +598,7 @@ spec:
       kind: Agent
       agent: reviewer-v1
       max_state_visits: 5
+      input: "Review this code: {{GENERATE.output}}"
       transitions:
         - condition: score_above
           threshold: 0.85

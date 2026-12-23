@@ -31,7 +31,11 @@ AEGIS workflows support two container-based state kinds — `ContainerRun` and `
 
 ### Volumes Are Shared
 
-All states in a workflow share the same volumes. An agent writes code to `/workspace`; a `ContainerRun` step reads and compiles it from `/workspace`. This is the key primitive that makes unified pipelines possible.
+All states in a workflow share its volume named `workspace`. An agent state has it at `/workspace` without asking: it takes no `volumes` field, and one is refused. A `ContainerRun` step names it in `volumes`, then reads and compiles what the agent wrote. This is the key primitive that makes unified pipelines possible.
+
+### A Step Reaches Only What It Names
+
+A container step has no network unless its `network` says so. A step that downloads packages names its registry's `preset`; a step that calls a service names the host. See [What a step may reach](/docs/reference/workflow-manifest#what-a-step-may-reach).
 
 ### Blackboard Integration
 
@@ -69,7 +73,7 @@ spec:
   storage:
     shared_volumes:
       - name: workspace
-        persistent: false
+        storage_class: ephemeral
 
   states:
 
@@ -78,9 +82,6 @@ spec:
       agent: coder-v2
       input: |
         {{workflow.task}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -92,6 +93,9 @@ spec:
       name: "Compile"
       image: "rust:1.75-alpine"
       command: ["cargo", "build", "--release"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -115,9 +119,6 @@ spec:
         {{state.feedback}}
 
         Fix the code in /workspace.
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -163,6 +164,9 @@ TEST:
     - name: unit-tests
       image: "rust:1.75-alpine"
       command: ["cargo", "test", "--workspace"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -173,6 +177,9 @@ TEST:
     - name: lint
       image: "rust:1.75-alpine"
       command: ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -216,9 +223,6 @@ FIX_TEST_ERRORS:
 
     Format check output:
     {{TEST.output.format-check.stderr}}
-  volumes:
-    - name: workspace
-      mount_path: /workspace
   transitions:
     - condition: on_success
       target: BUILD
@@ -245,26 +249,20 @@ completion: best_effort
 
 ## Step 3: Deploying Artifacts
 
-Container steps can authenticate to private registries using credentials stored in the secrets vault. Reference them with `registry_credentials`:
+A deploy step runs your own tool, here from an image in a private registry. Name the registry's login with `registry_credentials`:
 
 ```yaml
 DEPLOY:
   kind: ContainerRun
-  name: "Build and Push Image"
-  image: "docker:24-cli"
-  command:
-    - sh
-    - -c
-    - |
-      docker build \
-        -t {{blackboard.registry}}/{{blackboard.app_name}}:{{blackboard.version}} \
-        /workspace
-      docker push \
-        {{blackboard.registry}}/{{blackboard.app_name}}:{{blackboard.version}}
-  shell: true
-  registry_credentials: "secret:kv/cicd/docker-registry"
-  env:
-    DOCKER_HOST: "tcp://dockerd:2375"
+  name: "Deploy"
+  image: "ghcr.io/myorg/deployer:v2"
+  command: ["deploy", "--app", "{{blackboard.app_name}}", "--version", "{{blackboard.version}}"]
+  registry_credentials: "secret:kv/cicd/ghcr-token"
+  network:
+    egress:
+      - host: deploy.example.com
+        ports: [443]
+        protocol: tls
   volumes:
     - name: workspace
       mount_path: /workspace
@@ -277,7 +275,9 @@ DEPLOY:
       target: NOTIFY_FAILURE
 ```
 
-`registry_credentials` is `secret:<engine>/<path>`, read in **your tenant's own** secret store when the step runs. The secret must have the fields `username` and `password`. Your workflow manifest never contains the credential itself. A run cannot read another tenant's secrets or the platform's own.
+The step reaches only the hosts its `network` names. It has no Docker daemon, so `docker build` and `docker push` don't run in one.
+
+`registry_credentials` is the login the node pulls the step's own image with. It is `secret:<engine>/<path>`, read in **your tenant's own** secret store when the step runs. The secret must have the fields `username` and `password`. Your workflow manifest never contains the credential itself. A run cannot read another tenant's secrets or the platform's own.
 
 A personal (consumer) tenant's path must sit under `users/<your tenant>/`, because personal tenants share one store.
 
@@ -305,7 +305,7 @@ spec:
   storage:
     shared_volumes:
       - name: workspace
-        persistent: true
+        storage_class: persistent
 
   states:
 
@@ -317,9 +317,6 @@ spec:
       input: |
         Implement: {{workflow.task}}
         Requirements: {{blackboard.requirements}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -333,6 +330,9 @@ spec:
       name: "Compile"
       image: "rust:1.75-alpine"
       command: ["cargo", "build", "--release"]
+      network:
+        egress:
+          - preset: crates
       workdir: "/workspace"
       volumes:
         - name: workspace
@@ -354,9 +354,6 @@ spec:
       input: |
         Build failed. Fix the compilation errors:
         {{state.feedback}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -371,6 +368,9 @@ spec:
         - name: unit-tests
           image: "rust:1.75-alpine"
           command: ["cargo", "test", "--workspace"]
+          network:
+            egress:
+              - preset: crates
           workdir: "/workspace"
           volumes:
             - name: workspace
@@ -380,6 +380,9 @@ spec:
         - name: lint
           image: "rust:1.75-alpine"
           command: ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+          network:
+            egress:
+              - preset: crates
           workdir: "/workspace"
           volumes:
             - name: workspace
@@ -408,9 +411,6 @@ spec:
         Unit tests: {{TEST.output.unit-tests.stderr}}
         Lint:        {{TEST.output.lint.stderr}}
         Format:      {{TEST.output.format-check.stderr}}
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -451,9 +451,6 @@ spec:
         Review feedback:
         {{state.feedback}}
         Address all identified issues.
-      volumes:
-        - name: workspace
-          mount_path: /workspace
       transitions:
         - condition: on_success
           target: BUILD
@@ -464,21 +461,18 @@ spec:
 
     DEPLOY:
       kind: ContainerRun
-      name: "Push to Registry"
-      image: "docker:24-cli"
-      command:
-        - sh
-        - -c
-        - |
-          docker build -t {{blackboard.registry}}/{{blackboard.app_name}}:{{blackboard.version}} /workspace
-          docker push {{blackboard.registry}}/{{blackboard.app_name}}:{{blackboard.version}}
-      shell: true
-      env:
-        DOCKER_HOST: "tcp://dockerd:2375"
+      name: "Deploy"
+      image: "ghcr.io/myorg/deployer:v2"
+      command: ["deploy", "--app", "{{blackboard.app_name}}", "--version", "{{blackboard.version}}"]
+      registry_credentials: "secret:kv/cicd/ghcr-token"
+      network:
+        egress:
+          - host: deploy.example.com
+            ports: [443]
+            protocol: tls
       volumes:
         - name: workspace
           mount_path: /workspace
-      registry_credentials: "secret:kv/cicd/docker-registry"
       resources:
         timeout: "15m"
       transitions:
@@ -543,6 +537,15 @@ PUSH_ARTIFACT:
   name: "Push Artifact"
   image: "amazon/aws-cli"
   command: ["s3", "cp", "/workspace/dist/app.tar.gz", "s3://my-bucket/releases/"]
+  env:
+    AWS_DEFAULT_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: "((secret.aws/releases#access_key_id))"
+    AWS_SECRET_ACCESS_KEY: "((secret.aws/releases#secret_access_key))"
+  network:
+    egress:
+      - host: my-bucket.s3.us-east-1.amazonaws.com
+        ports: [443]
+        protocol: tls
   workdir: "/workspace"
   volumes:
     - name: workspace
@@ -589,7 +592,6 @@ GET /v1/workflows/executions/{execution_id}
 | Rust compilation | `rust:1.75-alpine` |
 | Node.js build / test | `node:20-alpine` |
 | Python test | `python:3.11-slim` |
-| Docker build + push | `docker:24-cli` |
 | AWS CLI deploy | `amazon/aws-cli` |
 | kubectl deploy | `bitnami/kubectl:latest` |
 | Helm chart deploy | `alpine/helm:3.14` |
@@ -618,14 +620,16 @@ resources:
 ```yaml
 BUILD:
   kind: ContainerRun
-  command:
-    - sh
-    - -c
-    - "cargo build --release 2>&1 | tee /workspace/build.log; exit ${PIPESTATUS[0]}"
-  shell: true
+  name: build
+  image: "rust:1.75-bookworm"
+  command: ["bash", "-c", "cargo build --release 2>&1 | tee /workspace/build.log; exit ${PIPESTATUS[0]}"]
+  network:
+    egress:
+      - preset: crates
   volumes:
     - name: workspace
       mount_path: /workspace
+  transitions: []
 ```
 
 A later agent state can then read `/workspace/build.log`.

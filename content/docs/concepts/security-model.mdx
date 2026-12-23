@@ -22,14 +22,14 @@ Controls which external domains the agent container is permitted to reach.
 ```yaml
 security:
   network:
-    mode: allow # "allow" = allowlist; "deny" = blocklist
-    allowlist:
-      - api.github.com
-      - api.openai.com
-      - pypi.org
+    egress:
+      - host: api.github.com
+        ports: [443]
+        protocol: tls
+      - preset: pypi
 ```
 
-In `allow` mode, all outbound connections not in the `allowlist` are blocked at the container network layer. In `deny` mode, all connections except those in the list are permitted.
+A rule only permits. A host no rule names is blocked, and with no `network` block the agent reaches none. There is no blocklist. The agent needs no rule for its model or for tools such as `web.fetch`: the orchestrator makes those calls, under the tools' own policy. The fields are in the [agent manifest reference](/docs/reference/agent-manifest#network-policy).
 
 ### Filesystem Policy
 
@@ -170,8 +170,7 @@ An agent's manifest references a context by name:
 
 ```yaml
 spec:
-  security:
-    security_context: default
+  security_context: default
 ```
 
 ### Operator-Level SecurityContext

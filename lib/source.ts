@@ -2,6 +2,7 @@ import { type InferPageType, loader } from 'fumadocs-core/source';
 import { lucideIconsPlugin } from 'fumadocs-core/source/lucide-icons';
 import { metaSchema, pageSchema } from 'fumadocs-core/source/schema';
 import { defineDocs } from 'fumadocs-mdx/macro';
+import { withoutExampleMarks } from './example-marks';
 
 // Fumadocs MDX 16 defines collections with the Macro API; processed Markdown, which the
 // llms routes read through getText('processed'), is on by default.
@@ -32,7 +33,7 @@ export function getPageImage(page: InferPageType<typeof source>) {
 }
 
 export async function getLLMText(page: InferPageType<typeof source>) {
-  const processed = await page.data.getText('processed');
+  const processed = withoutExampleMarks(await page.data.getText('processed'));
 
   return `# ${page.data.title}
 
