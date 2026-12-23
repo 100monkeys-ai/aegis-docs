@@ -519,6 +519,17 @@ The vault is where AEGIS keeps credentials: the connections you store for your a
 | `POST` | `/v1/credentials/{id}/grants` | Owner, team manager, operator | Grant the connection. |
 | `DELETE` | `/v1/credentials/{id}/grants/{grant_id}` | Owner, team manager, operator | Remove a grant. |
 
+Your session's token must also carry the scope the route asks for. Without it the answer is `403` `insufficient_scope` and nothing is done. An operator reaches the routes that serve operators by role.
+
+| Scope in the token | Routes |
+| ------------------ | ------ |
+| `credential:list` | Your connections, and the OAuth providers you can connect |
+| `credential:create` | Store a key; connect a mailbox, a calendar or an MCP server; the OAuth routes |
+| `credential:read` | One connection, its grants and its tools; check its token again; read your own key's value |
+| `credential:rotate` | Rename a connection or change its settings; replace its value |
+| `credential:delete` | Revoke a connection |
+| `credential:grant` | Grant a connection, or remove a grant |
+
 Every connection has a label saying what it is for: 1 to 128 characters once surrounding spaces are trimmed, stored trimmed. A label that is blank or only spaces, when storing a key or renaming a connection, is refused `400` `{"error": "label_refused", "message": "A credential's label says what it is for: give it 1 to 128 characters, not only spaces."}` with nothing stored. A mailbox connected with no label is labelled with its address.
 
 A connection that does not exist, or one you may not reach, answers `404` `{"error": "Credential binding not found"}`, the same for both, so an id cannot be probed. An operator is refused the list and the writes with `403` `{"error": "Consumer or tenant user identity required"}`.
