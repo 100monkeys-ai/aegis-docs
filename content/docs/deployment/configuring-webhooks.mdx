@@ -42,13 +42,14 @@ You don't set environment variables or edit routing configuration. Register a so
 | `events` | The events the source takes, read from the `event_header` (default `X-GitHub-Event`). Empty takes every event. |
 | `when` | Conditions on the payload: a JSON pointer and the value it must equal. A value ending in `*` is a prefix: `sha-*` matches `sha-0180a38` but not `latest`. |
 | `inputs` | The workflow's input: each key taken from a JSON pointer into the payload. |
+| `signed_timestamp` | `true` if the sender signs a timestamp with the body. `false` when left out. See [Signing a Timestamp](#signing-a-timestamp). |
 
 The answer includes the source's `secret`. This is the only time it's shown, so set it in the sender's webhook settings straight away. `POST /v1/webhook-sources/{name}/rotate-secret` issues a new one, and the old one stops verifying. `GET` lists or reads sources, and `DELETE` removes one along with its secret. Sources belong to the active workspace, so a source registered in a team's workspace starts that team's workflow.
 
 When a delivery arrives for a registered source:
 
 1. **Verification.** AEGIS checks the signature against the source's stored secret. GitHub's `X-Hub-Signature-256` and AEGIS's own `X-Aegis-Signature` both work, whatever the source is named. A delivery signed in neither is refused.
-2. **Replay check.** Each delivery is accepted once. A replayed `X-GitHub-Delivery` gets `409`. A delivery without that header is not checked.
+2. **Replay check.** Each delivery is accepted once. The same signed body sent to the same source again within 24 hours gets `409`, whatever its headers say, and so does an `X-GitHub-Delivery` seen in the last 30 days. See [Make Every Delivery Different](#make-every-delivery-different).
 3. **Filtering.** A delivery the source doesn't take (a GitHub `ping`, another event, a failed condition, or a payload missing an input) gets `200` with `{"ignored": "<why>"}` and starts nothing.
 4. **The run.** Otherwise the workflow starts with the mapped input, **as the person who registered the source**, in the source's workspace, the same way a schedule runs as its owner. A step that waits for approval waits for that person.
 
@@ -90,7 +91,11 @@ function signPayload(body, secret) {
   return `sha256=${sig}`;
 }
 
-const body = JSON.stringify({ event: "push", ref: "refs/heads/main" });
+const body = JSON.stringify({
+  event: "push",
+  ref: "refs/heads/main",
+  id: crypto.randomUUID(), // makes this delivery different from the last one
+});
 const signature = signPayload(body, process.env.WEBHOOK_SECRET);
 
 fetch("https://your-aegis-node/v1/webhooks/my-ci", {
@@ -109,13 +114,18 @@ fetch("https://your-aegis-node/v1/webhooks/my-ci", {
 import hashlib
 import hmac
 import json
+import uuid
 import requests
 
 def sign_payload(body: bytes, secret: str) -> str:
     sig = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     return f"sha256={sig}"
 
-payload = json.dumps({"event": "push", "ref": "refs/heads/main"}).encode()
+payload = json.dumps({
+    "event": "push",
+    "ref": "refs/heads/main",
+    "id": str(uuid.uuid4()),  # makes this delivery different from the last one
+}).encode()
 signature = sign_payload(payload, WEBHOOK_SECRET)
 
 requests.post(
@@ -130,6 +140,21 @@ requests.post(
 
 **Important:** Compute the HMAC over the **raw request body bytes** before any parsing. Computing over a re-serialized object will produce a different signature.
 
+### Make Every Delivery Different
+
+A signed body is accepted once per source in 24 hours. If your sender posts the same bytes again, for example a second push to `refs/heads/main` whose body holds nothing else, the second one is answered `409 replayed_delivery` and starts nothing. Put something in the body that changes every time, such as the commit, a run number or a random id, as the examples above do.
+
+A delivery answered with an error is not counted, so sending it again with the same body works. One answered `200` with `ignored` is counted.
+
+### Signing a Timestamp
+
+A source can also ask its sender to sign the time. Register it with `"signed_timestamp": true`. The sender then:
+
+- sends the time as Unix seconds in the `X-Aegis-Timestamp` header;
+- signs `<timestamp>.<body>` instead of the body alone.
+
+A delivery with no timestamp, or one more than five minutes from the server's clock, is refused `401`. Leave the setting out for GitHub, which signs only the body.
+
 ---
 
 ## Testing a Source
@@ -138,7 +163,7 @@ This request starts the `my-service-images` source registered above. It carries 
 
 ```bash
 SECRET="the-secret-from-registration"
-BODY='{"action":"published","registry_package":{"package_version":{"container_metadata":{"tag":{"name":"sha-0180a38"}}}}}'
+BODY='{"action":"published","sent":"'$(date +%s)'","registry_package":{"package_version":{"container_metadata":{"tag":{"name":"sha-0180a38"}}}}}'
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" | awk '{print $2}')"
 
 curl -X POST https://your-aegis-node/v1/webhooks/my-service-images \
@@ -171,7 +196,9 @@ A delivery the source doesn't take is answered `200` with `{"ignored": "<why>"}`
 | `401` | `secret_not_found`     | No workspace registered this source                          |
 | `401` | `invalid_signature`    | HMAC digest does not match the source's secret               |
 | `400` | `body_read_error`      | The body could not be read, for example because it exceeds 1 MiB |
-| `409` | `replayed_delivery`    | This `X-GitHub-Delivery` was already accepted                |
+| `409` | `replayed_delivery`    | The same signed body was accepted in the last 24 hours, or this `X-GitHub-Delivery` in the last 30 days |
+| `401` | `missing_timestamp`    | The source signs a timestamp, and `X-Aegis-Timestamp` is not set |
+| `401` | `stale_timestamp`      | `X-Aegis-Timestamp` is more than five minutes from the server's clock |
 | `503` | `delivery_store_unavailable` | The delivery could not be checked against the replay record, so it was refused |
 | `422` | `workflow_not_started` | The source's workflow could not be started; `message` says why |
 
@@ -240,7 +267,7 @@ To set it up with a registered source (see above):
 
 GitHub's first delivery is a `ping`. A registered source answers it `200` with `ignored`, which shows the signature verified.
 
-Each delivery is accepted once. AEGIS records each delivery's `X-GitHub-Delivery` id for 30 days, and a replayed delivery is answered with `409 Conflict` and starts no run. A delivery that cannot be checked against that record is answered with `503`, and GitHub retries it later.
+Each delivery is accepted once. AEGIS records each delivery's `X-GitHub-Delivery` id for 30 days and its signed body for 24 hours, and a replayed delivery is answered with `409 Conflict` and starts no run. GitHub's **Redeliver** button sends the same delivery again, so it is refused too, unless the first one was answered with an error. A delivery that cannot be checked against that record is answered with `503`, and GitHub retries it later.
 
 The webhook only asks for a run. The source's registration decides which workflow runs, and every credential the run needs comes from your secret store, so a leaked GitHub token can request a deploy but cannot perform one.
 

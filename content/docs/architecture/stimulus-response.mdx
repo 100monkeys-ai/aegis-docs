@@ -47,10 +47,10 @@ POST /v1/webhooks/{name}          (body at most 1 MiB)
 │     └── no match → 401 invalid_signature (missing or malformed → 401 / 400)
 │
 ├── 3. Accept once
-│     ├── X-GitHub-Delivery recorded for 30 days per (source, workspace)
-│     ├── seen before → 409 replayed_delivery
-│     ├── record unreachable → 503 delivery_store_unavailable
-│     └── no X-GitHub-Delivery → not checked
+│     ├── the signed body recorded for 24 hours per (source, workspace)
+│     ├── X-GitHub-Delivery, when sent, recorded for 30 days
+│     ├── either seen before → 409 replayed_delivery
+│     └── record unreachable → 503 delivery_store_unavailable
 │
 ├── 4. Does the source take it?
 │     ├── event (from event_header) not in events, a when condition fails,
@@ -69,7 +69,7 @@ The guard reads the raw body before any parsing and computes HMAC-SHA256 with th
 
 ### Accepting once
 
-Replays are caught by the delivery id GitHub sends in `X-GitHub-Delivery`. The record is the orchestrator's nonce store in PostgreSQL (in memory when the orchestrator runs without a database), with a 30-day lifetime. A delivery that cannot be checked against it is refused rather than run twice, and the sender retries later.
+Replays are caught twice: by the signed body, which a source accepts once in 24 hours whatever headers come with it, and by the delivery id GitHub sends in `X-GitHub-Delivery`, kept for 30 days. The record is the orchestrator's nonce store in PostgreSQL (in memory when the orchestrator runs without a database). A delivery answered with an error is taken off the record, so the sender can send it again; one the source ignored stays on it. A delivery that cannot be checked against it is refused rather than run twice, and the sender retries later.
 
 ### Filtering and input
 

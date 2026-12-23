@@ -926,8 +926,9 @@ Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#w
 | `X-Aegis-Signature`   | `sha256=<hex>` | The same signature, for any other sender                                                            |
 | `X-GitHub-Event`      | event name     | The event the source's `events` list is matched against (the header the source's `event_header` names; this is its default) |
 | `X-GitHub-Delivery`   | any string     | Optional. A delivery id; each is accepted once (recorded for 30 days)                              |
+| `X-Aegis-Timestamp`   | Unix seconds   | Only for a source registered with `signed_timestamp`, whose signature covers `<timestamp>.<body>` |
 
-**Body:** At most 1 MiB. The raw bytes are verified; the body is read as JSON for the source's `when` conditions and `inputs`.
+**Body:** At most 1 MiB. The raw bytes are verified; the body is read as JSON for the source's `when` conditions and `inputs`. The same signed body is accepted once per source in 24 hours, so a sender puts something in it that changes with every delivery ([Make Every Delivery Different](/docs/deployment/configuring-webhooks#make-every-delivery-different)).
 
 **Response `202`** — the delivery started the source's workflow:
 
@@ -956,7 +957,9 @@ Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#w
 | `401` | `secret_not_found`           | No workspace registered this source (logged)                              |
 | `401` | `invalid_signature`          | HMAC digest does not match the source's secret                            |
 | `400` | `body_read_error`            | The body could not be read, for example because it exceeds 1 MiB          |
-| `409` | `replayed_delivery`          | This `X-GitHub-Delivery` was already accepted                             |
+| `409` | `replayed_delivery`          | The same signed body was accepted in the last 24 hours, or this `X-GitHub-Delivery` in the last 30 days |
+| `401` | `missing_timestamp`          | The source signs a timestamp, and `X-Aegis-Timestamp` is not set          |
+| `401` | `stale_timestamp`            | `X-Aegis-Timestamp` is more than five minutes from the server's clock     |
 | `503` | `delivery_store_unavailable` | The delivery could not be checked against the replay record; refused     |
 | `404` | `unknown_source`             | The source was removed between verification and the read of its definition |
 | `503` | `source_owner_tier`          | The plan of the source's owner could not be read; nothing starts           |
