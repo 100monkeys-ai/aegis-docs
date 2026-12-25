@@ -180,6 +180,35 @@ test('home page', async ({ page }) => {
   expect(problems).toEqual([]);
 });
 
+// The landing page names only what runs today, its quick start can be read
+// whole, and its main button is filled.
+test('home page: the claims, the quick start and the main button', async ({ page }) => {
+  const problems = watch(page);
+  expect((await page.goto('/'))?.status()).toBe(200);
+  const main = page.locator('main');
+  const text = await main.innerText();
+  for (const claim of ['Firecracker', 'Up to 10 iterations', 'Cedar', 'Swarm']) {
+    expect(text, `the landing page claims "${claim}"`).not.toContain(claim);
+  }
+
+  const background = (name: string) =>
+    main.getByRole('link', { name, exact: true }).evaluate((link) => getComputedStyle(link).backgroundColor);
+  expect(await background('Get Started'), 'Get Started has no background of its own').not.toBe(
+    await background('Read the Docs'),
+  );
+
+  const block = main.locator('pre');
+  const lines = (await block.innerText()).split('\n');
+  expect(lines, 'the install command starts its line').toContain('curl -fsSL https://get.100monkeys.ai | bash');
+  expect(lines.join('\n'), 'stray backticks in the quick start').not.toContain('`');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const cut = await block.evaluate((pre) => pre.scrollWidth - pre.clientWidth);
+    expect(cut, `pixels of the quick start cut off at ${width} px`).toBeLessThanOrEqual(0);
+  }
+  expect(problems).toEqual([]);
+});
+
 for (const slug of docsPages) {
   const name = slug === '' ? 'docs' : `docs-${slug.replaceAll('/', '-')}`;
   test(`docs page /docs/${slug}`, async ({ page }) => {
