@@ -63,7 +63,6 @@ aegis edge tag rm  <node-id> staging --workspace <ws>
 ```bash
 aegis edge ls --tag prod
 aegis edge ls --tag prod --tag db-host       # AND across multiple --tag
-aegis edge ls --connected                    # only Connected hosts
 ```
 
 The `aegis edge ls` command returns the same view Zaru shows in **Edge Hosts**, scoped to your tenant.
@@ -136,7 +135,6 @@ EdgeGroup {
 ```bash
 aegis edge group create production-db --selector "tags=prod,db tools=docker" --workspace <ws>
 aegis edge group create gpu-fleet     --selector "labels=gpu=rtx-4090" --workspace <ws>
-aegis edge group create everything-but-staging --selector "tags=NoneOf(staging)" --workspace <ws>
 ```
 
 The selector grammar is the same shorthand used in `--target`:
@@ -147,12 +145,11 @@ The selector grammar is the same shorthand used in `--target`:
 | `arch=x86_64`                 | Match `arch` field.                        |
 | `tools=docker,kubectl`        | All listed tools must be present.          |
 | `labels=region=us`            | Label `region` equals `us`.                |
-| `labels=Exists(gpu)`          | Label `gpu` is set.                        |
-| `labels=In(env,prod,staging)` | Label `env` is one of `prod` or `staging`. |
+| `labels=gpu`                  | Label `gpu` is set.                        |
 | `tags=prod`                   | Has tag `prod`.                            |
-| `tags=AnyOf(prod,staging)`    | Has at least one of `prod` or `staging`.   |
-| `tags=AllOf(prod,db)`         | Has both `prod` and `db`.                  |
-| `tags=NoneOf(decommission)`   | Has none of the listed tags.               |
+| `tags=prod,db`                | Has both `prod` and `db`.                  |
+
+The command line does not write `AnyOf`, `NoneOf` or `In`; build such a group in Zaru. `tags=NoneOf(staging)` on the command line is read as the name of a tag.
 
 ### List, edit, and remove groups
 
@@ -182,7 +179,7 @@ To exclude a host that the selector currently matches, **add a negative tag** ra
 
 ```bash
 aegis edge tag add <node-id> decommission --workspace <ws>
-# Update the group selector to: tags=AllOf(prod,db) AND tags=NoneOf(decommission)
+# Then edit the group in Zaru: Tags AllOf prod, db; and NoneOf decommission
 ```
 
 ---
@@ -192,15 +189,11 @@ aegis edge tag add <node-id> decommission --workspace <ws>
 The single most important habit before any destructive fleet operation: **preview the target**.
 
 ```bash
-aegis edge fleet preview --target group:production-db
+aegis edge fleet preview --target tags=prod,db,team-platform
 ```
 
 ```text
-Resolved 4 nodes (skipped: 0)
-  ✓ n-7a3b2f  workstation-east   linux/x86_64    Connected   tags=[prod,db,team-platform]
-  ✓ n-1c8d4e  workstation-west   linux/x86_64    Connected   tags=[prod,db,team-platform]
-  ✓ n-9f2a31  db-mirror-1        linux/x86_64    Connected   tags=[prod,db,team-platform]
-  ✓ n-4e7c80  db-mirror-2        linux/x86_64    Connected   tags=[prod,db,team-platform]
+["7a3b2f10-…", "1c8d4e22-…", "9f2a3140-…", "4e7c80a3-…"]
 ```
 
 The same preview is available as the system-tier MCP tool `aegis.edge.fleet.list` and is shown live in Zaru's selector editor. Any time you're about to run a state-mutating operation against more than one host, preview first.
@@ -218,19 +211,17 @@ The same preview is available as the system-tier MCP tool `aegis.edge.fleet.list
 ### "Apply only to hosts in the platform team's prod database fleet"
 
 ```text
-selector: tags=AllOf(prod,db,team-platform)
+selector: tags=prod,db,team-platform
 ```
 
 ### "Apply to all hosts except those marked for decommission"
 
-```text
-selector: tags=NoneOf(decommission)
-```
+In Zaru, choose **Tags → NoneOf** and `decommission`.
 
 ### "Apply to GPU hosts running Linux"
 
 ```text
-selector: os=linux labels=Exists(gpu)
+selector: os=linux labels=gpu
 ```
 
 ### "Apply to hosts that have docker installed"

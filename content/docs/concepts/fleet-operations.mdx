@@ -197,7 +197,7 @@ Propagated to the daemon as `EdgeCommand.deadline`. Default 60 seconds. Whicheve
 
 ---
 
-## Result aggregation and streaming
+## Result aggregation
 
 A multi-target dispatch produces one `FleetExecutionResult`:
 
@@ -211,16 +211,14 @@ FleetExecutionResult {
 }
 ```
 
-Per-node results stream back to the caller as `CommandProgress` chunks tagged with `node_id`. Zaru renders a live grid: each cell shows the host, a status pill, the exit code (when the host completes), and a tail of stdout/stderr. You don't wait for the slowest host — you see fast hosts complete while slow hosts are still streaming.
-
-The terminal `FleetExecutionResult` arrives once every per-node call has terminated (completed, errored, timed out, cancelled, or skipped).
+The result arrives once every per-node call has terminated (completed, errored, timed out, cancelled, or skipped). Zaru then shows one card for each host, with its outcome, its exit code and its output.
 
 ### Cancellation
 
 A live fleet run can be cancelled with:
 
 ```bash
-aegis edge fleet cancel <fleet-command-id>
+aegis edge fleet cancel <fleet-command-id> --workspace <ws>
 ```
 
 The dispatcher broadcasts `Cancel { command_id }` to every in-flight per-node command. The daemons honor it best-effort — any wrapped tool that respects context cancellation will halt; native external processes get a SIGTERM. Already-completed nodes are not affected.
@@ -235,7 +233,7 @@ Three system-tier tools live in `aegis-mcp-tools`. They act only in the caller's
 
 ### `aegis.edge.fleet.invoke`
 
-Invokes any registered tool against an `EdgeTarget` with a `FleetDispatchPolicy`, named with the same fields as the REST route (`mode`, `failure_policy`, `max_concurrency`, `require_min_targets`, `deadline_secs`). The tool waits for the caller's approval, then for the run to end, and answers each host's outcome; the REST route streams the same run as server-sent events. Each edge is sent an inner envelope in which the orchestrator attests the caller.
+Invokes any registered tool against an `EdgeTarget` with a `FleetDispatchPolicy`, named with the same fields as the REST route (`mode`, `failure_policy`, `max_concurrency`, `require_min_targets`, `deadline_secs`). The tool waits for the caller's approval, then for the run to end, and answers each host's outcome; the REST route answers the same. Each edge is sent an inner envelope in which the orchestrator attests the caller.
 
 ### `aegis.edge.fleet.list`
 
@@ -247,7 +245,7 @@ Broadcasts `Cancel` to every in-flight per-node command in a fleet operation, ad
 
 ### `fleet_capable: bool`
 
-Tool descriptors carry a `fleet_capable` flag. Tools that are inherently single-target (e.g. interactive shells, file uploads where the target host matters semantically) declare `fleet_capable: false` and refuse multi-target dispatch even when the caller tries to fan them out.
+Tool descriptors carry a `fleet_capable` flag. Tools that are inherently single-target (e.g. interactive shells, file uploads where the target host matters semantically) declare `fleet_capable: false`. The tool catalog filters on the flag, and Zaru's fleet launcher lists the tools that carry it.
 
 ---
 
@@ -257,11 +255,12 @@ Tool descriptors carry a `fleet_capable` flag. Tools that are inherently single-
 
 ```bash
 aegis edge fleet run \
-  --target group:web-tier \
-  --tool service.restart --arg name=nginx \
+  --target tags=web-tier \
+  --tool service.restart --args '{"name":"nginx"}' \
   --mode rolling=5 \
   --on-error stop-after=1 \
-  --deadline 30s
+  --deadline-secs 30 \
+  --workspace <ws>
 ```
 
 ### Parallel read-only audit across the whole fleet
@@ -269,9 +268,10 @@ aegis edge fleet run \
 ```bash
 aegis edge fleet run \
   --target all \
-  --tool cmd.run --arg cmd="uname -r" \
+  --tool cmd.run --args '{"cmd":"uname -r"}' \
   --mode parallel \
-  --on-error continue
+  --on-error continue \
+  --workspace <ws>
 ```
 
 ### Refuse to dispatch unless at least 3 hosts match
@@ -279,8 +279,9 @@ aegis edge fleet run \
 ```bash
 aegis edge fleet run \
   --target tags=db,prod \
-  --tool cmd.run --arg cmd="systemctl status postgres" \
-  --require-min 3
+  --tool cmd.run --args '{"cmd":"systemctl status postgres"}' \
+  --require-min 3 \
+  --workspace <ws>
 ```
 
 ### Preview a selector before running anything destructive

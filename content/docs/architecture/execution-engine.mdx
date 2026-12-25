@@ -15,7 +15,7 @@ The AEGIS execution engine is the subsystem that runs an agent against a task an
 ## Domain Model
 
 ```rust
-/// Maximum swarm nesting depth; enforced at spawn time.
+/// Maximum depth of child executions; enforced when a child starts.
 pub const MAX_RECURSIVE_DEPTH: u8 = 3;
 
 pub struct Execution {
@@ -35,7 +35,7 @@ pub struct Execution {
 
 pub struct ExecutionHierarchy {
     pub parent_execution_id: Option<ExecutionId>,
-    pub depth: u8,  // 0 = root; increments with each swarm child level
+    pub depth: u8,  // 0 = root; increments with each child level
     pub path: Vec<ExecutionId>,  // breadcrumb from root to this execution
     pub swarm_id: Option<SwarmId>, // foreign key to the swarm coordination context
 }
@@ -128,7 +128,7 @@ In rootless Podman deployments, the orchestrator uses the host-side FUSE daemon 
 4. Starts the container -- the agent sees a standard POSIX filesystem at `/workspace`.
 5. On execution end (step 8), the orchestrator calls `FuseMountService.Unmount(execution_id, volume_id)` to tear down the mountpoint.
 
-Rootful Docker deployments use the NFS volume driver mount instead. The agent container code is identical in both cases -- only the volume mount mechanism differs. Transport selection is determined by the presence of `fuse_daemon_address` in the node configuration.
+Rootful Docker deployments use the NFS volume driver mount instead. The agent container code is identical in both cases -- only the volume mount mechanism differs. Transport selection is determined by the presence of `spec.runtime.fuse_daemon_endpoint` in the node configuration.
 
 ---
 

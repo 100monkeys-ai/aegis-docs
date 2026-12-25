@@ -549,7 +549,7 @@ These tools map to the AEGIS Dispatch Protocol, meaning the orchestrator interce
 
 ### `cmd.run`
 
-Executes a shell command within the agent's containerized workspace. Subject to the agent's `subcommand_allowlist` policy and the node's `builtin_dispatchers.cmd` resource ceilings.
+Executes a shell command within the agent's containerized workspace. Subject to the limits of the security context the agent runs under.
 
 **Parameters:**
 
@@ -562,40 +562,20 @@ Executes a shell command within the agent's containerized workspace. Subject to 
 - `max_output_bytes` (integer, optional): The most bytes of output kept from the command; 1048576 when absent.
 
 The tool's schema declares each of these. A call naming any other argument is refused, each such argument named, with "its arguments are command, args, cwd, env_additions, stdin, timeout_secs and max_output_bytes, and the directory a command runs in is cwd (/workspace when absent)"; nothing runs.
-- `env_additions` (object of strings, optional): Environment variables added for this command.
-- `stdin` (string, optional): Text written to the command's standard input, which is then closed; at most `max_output_bytes` bytes.
-- `cwd` (string, optional): The directory the command runs in, such as `/workspace/app`; `/workspace` when absent.
-- `timeout_secs` (integer, optional): Seconds the command may run before it is stopped; 600 when absent.
-- `max_output_bytes` (integer, optional): The most bytes of output kept from the command; 1048576 when absent.
-
-The tool's schema declares each of these. A call naming any other argument is refused, each such argument named, with "its arguments are command, args, cwd, env_additions, stdin, timeout_secs and max_output_bytes, and the directory a command runs in is cwd (/workspace when absent)"; nothing runs.
 
 **Returns:** An object containing `stdout` (string), `stderr` (string), and `exit_code` (integer). A non-zero `exit_code` is returned as a successful tool result — the agent's LLM receives all three fields and can interpret the failure.
 
-**Subcommand Policy:**
+**Which commands may run:**
 
-Every `cmd.run` call is validated against the `subcommand_allowlist`. This allowlist ensures that agents can only execute approved base commands and specific subcommands (the first positional argument).
+An agent may call the tool when its manifest lists `cmd.run` in `spec.tools`. The operator limits the commands with `command_allowlist` in the security context the agent runs under:
 
 ```yaml
-# Manifest Example
-tools:
-  - name: cmd
-    executor: "builtin:cmd"
-    config:
-      subcommand_allowlist:
-        git: [clone, add, commit, push, status]
-        cargo: [build, test, fmt, clippy]
+# aegis-config.yaml, one capability of a security context
+- tool_pattern: "cmd.run"
+  command_allowlist: [git, cargo]
 ```
 
-A call like `cmd.run(command="cargo", args=["build"])` is permitted, while `cmd.run(command="cargo", args=["publish"])` would be rejected with `SubcommandNotAllowed`.
-
-**Errors:**
-
-- `ToolNotAllowed`: The `cmd` tool is not in the agent's `spec.tools` list.
-- `CommandNotAllowed`: The base command is not present in the `subcommand_allowlist`.
-- `SubcommandNotAllowed`: The first positional argument is not in the allowed list for that base command.
-- `OutputSizeLimitExceeded`: The combined `stdout` and `stderr` exceeded the `max_output_bytes` limit (default 512 KB).
-- `ExecTimeoutCeilingExceeded`: The execution exceeded the `timeout_ceiling_secs`.
+A call whose command is not in the list is refused with `CommandNotAllowed`, and nothing runs.
 
 ---
 

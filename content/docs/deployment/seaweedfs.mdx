@@ -55,6 +55,9 @@ kind: NodeConfig
 metadata:
   name: dev-node
 spec:
+  node:
+    id: "dev-node"
+    type: orchestrator
   storage:
     backend: seaweedfs
     nfs_port: 2049
@@ -235,13 +238,4 @@ curl -s http://seaweedfs-filer:8888/healthz
 curl -s http://seaweedfs-master:9333/cluster/status | jq .
 ```
 
-If the Filer is unreachable and `fallback_to_local: true` is set in the node configuration (the default), AEGIS falls back to a local filesystem volume provider. Volumes created on the local fallback are not accessible from other orchestrator nodes and do not support S3 inspection.
-
-To disable the fallback and fail hard when SeaweedFS is unavailable:
-
-```yaml
-spec:
-  storage:
-    backend: seaweedfs
-    fallback_to_local: false
-```
+If the Filer is unreachable, volume operations fail. The orchestrator uses the one backend `spec.storage.backend` names and never falls back to local storage.

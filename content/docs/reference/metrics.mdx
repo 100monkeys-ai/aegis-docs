@@ -7,7 +7,7 @@ description: Complete catalog of Prometheus metrics exposed by the AEGIS orchest
 
 AEGIS exposes operational metrics in the Prometheus text format. This page lists all canonical metrics provided by the orchestrator and its subsystems.
 
-All metric names are prefixed with `aegis_`.
+Metric names are prefixed with `aegis_`.
 
 ---
 
@@ -15,19 +15,19 @@ All metric names are prefixed with `aegis_`.
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `aegis_agents_total` | Gauge | `status` | Number of agents by status (`deployed`, `paused`, `archived`). |
+| `aegis_agent_lifecycle_operations_total` | Counter | `operation`, `result` | Cumulative agent lifecycle operations, such as `deploy`. |
 
 ---
+
 
 ## Execution Context (BC-2)
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `aegis_executions_total` | Counter | `status` | Cumulative executions by terminal status (`completed`, `failed`, `cancelled`). |
-| `aegis_executions_active` | Gauge | — | Number of executions currently in the `running` state. |
-| `aegis_execution_duration_seconds` | Histogram | `status` | Wall-clock duration from start to terminal event. |
-| `aegis_iteration_count` | Histogram | `final_status` | Number of iterations performed per execution. |
-| `aegis_iterations_total` | Counter | `status` | Cumulative iterations by outcome (`success`, `failed`, `refining`). |
+| `aegis_executions_total` | Counter | `kind`, `status` | Cumulative executions. `kind` is `root` or `child`; `status` is `started`, `completed`, `failed`, `cancelled` or `timed_out`. |
+| `aegis_execution_active` | Gauge | — | Number of executions running on this node. |
+| `aegis_execution_duration_seconds` | Histogram | `kind`, `status` | Wall-clock duration from start to terminal event. |
+| `aegis_execution_iterations_total` | Counter | — | Cumulative iterations started. |
 | `aegis_judge_start_failures_total` | Counter | `judge` | Judge executions that could not start, by judge agent name. Each one is also logged at `ERROR` as `a judge could not start`, with the judge and the start's own error. |
 
 ---
@@ -36,7 +36,7 @@ All metric names are prefixed with `aegis_`.
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `aegis_workflow_executions_total` | Counter | `status` | Cumulative workflow executions by terminal status. |
+| `aegis_workflow_executions_total` | Counter | `status` | Cumulative workflow executions: `started`, `completed`, `failed` or `cancelled`. |
 | `aegis_workflow_executions_active` | Gauge | — | Number of workflow executions currently in progress. |
 | `aegis_workflow_state_transitions_total` | Counter | `from_kind`, `to_kind` | Cumulative state transitions between state types. |
 
@@ -46,10 +46,11 @@ All metric names are prefixed with `aegis_`.
 
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
-| `aegis_seal_attestations_total` | Counter | `outcome` | Cumulative SEAL attestations on the gateway by outcome: `ok`, `signature_invalid`, `replay`, `expired`, `unauthorized`, `context_mismatch`, `tool_not_allowed`, `forbidden`, `malformed`. |
+| `aegis_seal_attestations_total` | Counter | `result` | On the orchestrator: cumulative SEAL attestations, `success` or `failure`. |
+| `aegis_seal_attestations_total` | Counter | `outcome` | On the SEAL gateway: cumulative attestations, `ok`, `signature_invalid`, `replay`, `expired`, `unauthorized`, `context_mismatch`, `tool_not_allowed`, `forbidden` or `malformed`. |
 | `aegis_seal_sessions_active` | Gauge | — | Number of active SEAL sessions. |
 | `aegis_seal_policy_violations_total` | Counter | `violation_type` | Cumulative policy violations by type. |
-| `aegis_seal_token_refreshes_total` | Counter | `result` | Cumulative SecurityToken refresh attempts. |
+| `aegis_seal_sessions_purged_total` | Counter | — | On the SEAL gateway: cumulative expired sessions deleted. |
 | `aegis_seal_signature_failures_total` | Counter | — | Cumulative SealEnvelope signature verification failures. |
 
 ---
@@ -59,7 +60,8 @@ All metric names are prefixed with `aegis_`.
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `aegis_swarms_active` | Gauge | — | Number of swarms currently active. |
-| `aegis_swarm_child_spawns_total` | Counter | `result` | Cumulative child spawn attempts. |
+| `aegis_swarm_creates_total` | Counter | `result` | Cumulative swarm creations. |
+| `aegis_swarm_child_spawns_total` | Counter | `result` | Cumulative child spawn attempts: `success`, `rejected` or `rejected_cross_tenant`. |
 | `aegis_swarm_cascade_cancellations_total` | Counter | — | Cumulative swarms dissolved via cascade cancellation. |
 | `aegis_swarm_lock_contentions_total` | Counter | — | Cumulative lock requests that were blocked. |
 | `aegis_swarm_lock_expirations_total` | Counter | — | Cumulative resource locks that expired via TTL. |
@@ -72,7 +74,7 @@ All metric names are prefixed with `aegis_`.
 |--------|------|--------|-------------|
 | `aegis_cluster_peers` | Gauge | `status` | Number of cluster peers by status (`active`, `draining`, `unhealthy`). |
 | `aegis_cluster_heartbeat_age_seconds` | Histogram | — | Age of the most recent heartbeat from each worker at evaluation time. |
-| `aegis_cluster_health_status` | Gauge | — | Overall cluster health (1 = healthy, 0 = degraded). |
+| `aegis_cluster_health_status` | Gauge | `status` | 1 for the cluster's present status, 0 for each other one (such as `degraded`, `critical`). |
 
 ---
 
@@ -86,7 +88,11 @@ All metric names are prefixed with `aegis_`.
 | `aegis_nfs_bytes_written_total` | Counter | — | Cumulative bytes written via NFS. |
 | `aegis_nfs_path_traversal_blocked_total` | Counter | — | Blocked directory traversal attempts. |
 | `aegis_nfs_policy_violations_total` | Counter | — | Filesystem policy violations. |
-| `aegis_volumes_active` | Gauge | `storage_class` | Number of active volumes (`ephemeral`, `persistent`). |
+| `aegis_nfs_unauthorized_access_attempts_total` | Counter | — | Refused attempts to reach a volume. |
+| `aegis_fuse_operations_total` | Counter | `operation`, `result` | Cumulative FUSE filesystem operations. |
+| `aegis_fuse_bytes_read_total` | Counter | — | Cumulative bytes read via FUSE. |
+| `aegis_fuse_bytes_written_total` | Counter | — | Cumulative bytes written via FUSE. |
+| `aegis_volumes_active` | Gauge | — | Number of volumes registered with the storage gateway. |
 | `aegis_volume_leases_held` | Gauge | — | Volumes whose lease this host holds, so their writes may be written back. Set after each lease pass, every 10 seconds and whenever a mount of a volume starts or ends on this host. |
 | `aegis_write_back_queued_bytes` | Gauge | — | Bytes held in this host's write-back queues, across every volume. |
 | `aegis_write_back_drains_total` | Counter | — | Cumulative write-back queue sends that reached storage. |
@@ -113,8 +119,31 @@ All metric names are prefixed with `aegis_`.
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `aegis_event_bus_published_total` | Counter | `event_type` | Total events published to the in-process bus. |
-| `aegis_event_bus_dropped_total` | Counter | `subscriber` | Events dropped due to full subscriber buffers. |
-| `aegis_event_bus_subscriber_lag` | Gauge | `subscriber` | Current number of unprocessed events per subscriber. |
+| `aegis_event_bus_events_dropped_total` | Counter | `receiver` | Events a receiver missed because it fell behind. |
+| `aegis_event_bus_delivery_failures_total` | Counter | `reason` | Events published when nothing was listening (`no_receivers`). |
+| `aegis_event_bus_subscriber_lag` | Gauge | — | How many events the receiver that last fell behind had missed. |
+
+---
+
+## Containers
+
+| Metric | Type | Labels | Description |
+|--------|------|--------|-------------|
+| `aegis_container_step_tries_total` | Counter | `outcome` | Tries of a container step, by whether its container ran: `ran` or `not_run`. |
+| `aegis_run_network_failures_total` | Counter | `cause` | Containers this node could not place on their run's network: `not_built`, `pool_spent`, `no_address_free`, `run_ended` or `runtime`. |
+
+---
+
+## Edge Relay
+
+Served by a node in the relay role.
+
+| Metric | Type | Labels | Description |
+|--------|------|--------|-------------|
+| `aegis_relay_edge_nodes_connected` | Gauge | — | Edge nodes connected to this relay. |
+| `aegis_relay_messages_forwarded_total` | Counter | `direction`, `result` | Messages forwarded between edge and controller: `inbound` or `outbound`, `success` or `error`. |
+| `aegis_relay_message_duration_seconds` | Histogram | — | Relay forwarding latency. |
+| `aegis_relay_handshake_failures_total` | Counter | `reason` | Relay handshakes that failed. |
 
 ---
 
@@ -154,7 +183,7 @@ All metric names are prefixed with `aegis_`.
 | Metric | Type | Labels | Description |
 |--------|------|--------|-------------|
 | `aegis_node_info` | Gauge | `node_id`, `name`, `region`, `version`, `commit` | Static node identification (value is always 1). `commit` is the commit CI built the running executable from, `unknown` for a local build. |
-| `aegis_node_uptime_seconds` | Gauge | — | Seconds since the daemon started. |
+| `aegis_platform_listener_up` | Gauge | — | 1 while the platform listener serves, 0 until then and once it ends. |
 | `aegis_gateway_build_info` | Gauge | `version`, `commit` | The build a SEAL gateway runs (value is always 1). `commit` is the commit CI built the gateway image from, `unknown` for a local build. |
 
 ---
@@ -167,9 +196,8 @@ To provide comprehensive visibility into the AEGIS platform, we recommend implem
 |-----------|------------|
 | **AEGIS Overview** | Active executions gauge, execution throughput (rate), P99 duration heatmap, active SEAL sessions, and event bus drop rate. |
 | **Security & Policy** | SEAL attestation success/failure ratio, policy violations by type (e.g., `ToolExplicitlyDenied`), and NFS path traversal attempts. |
-| **Storage (NFS)** | I/O operations/sec by type, latency percentiles, throughput (MB/s), and active volume count by storage class. |
-| **Execution Deep Dive** | Iteration count distribution, terminal status breakdown, and resource utilization (CPU/Mem) per execution node. |
-| **Cortex & Knowledge** | Pattern indexed/pruned rate, search latency, and embedding cache hit/miss ratio. |
+| **Storage (NFS)** | I/O operations/sec by type, latency percentiles, throughput (MB/s), and active volume count. |
+| **Execution Deep Dive** | Iteration rate, terminal status breakdown, and execution duration percentiles. |
 
 ---
 
@@ -193,13 +221,13 @@ groups:
 
       # Alert on dropped events (indicates subscriber lag or buffer exhaustion)
       - alert: EventBusDroppedEvents
-        expr: increase(aegis_event_bus_dropped_total[5m]) > 0
+        expr: increase(aegis_event_bus_events_dropped_total[5m]) > 0
         for: 1m
         labels:
           severity: critical
         annotations:
           summary: "Domain events are being dropped"
-          description: "The internal event bus for {{ $labels.subscriber }} is full. This usually indicates that the subscriber is too slow to process incoming events."
+          description: "The event bus receiver {{ $labels.receiver }} missed events because it is too slow to process them."
 
       # Alert on attestation failures
       - alert: SealAttestationFailure

@@ -1552,13 +1552,18 @@ msg = GenerateMessage(
     messages=[],
 )
 
-import json, httpx
+import os, httpx
 response = httpx.post(
     f"{orchestrator_url}/v1/dispatch-gateway",
     content=msg.model_dump_json(),
-    headers={"Content-Type": "application/json"},
+    headers={
+        "Content-Type": "application/json",
+        "X-Aegis-Dispatch-Token": os.environ["AEGIS_DISPATCH_TOKEN"],
+    },
 )
 ```
+
+Every request to the dispatch gateway needs that header; one without it is refused `401`.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -1603,7 +1608,7 @@ result = DispatchResultMessage(
 
 ### `FinalMessage` (parse from orchestrator response)
 
-The orchestrator responds with a `FinalMessage` when the inner loop completes:
+The orchestrator responds with the final answer when the inner loop completes. It carries no `type`, so check for `dispatch` first:
 
 ```python
 from aegis.bootstrap import FinalMessage
@@ -1612,8 +1617,8 @@ import json, httpx
 response = httpx.post(orchestrator_url + "/v1/dispatch-gateway", ...)
 data = response.json()
 
-if data["type"] == "final":
-    final = FinalMessage.model_validate(data)
+if data.get("type") != "dispatch":
+    final = FinalMessage.model_validate({"type": "final", **data})
     print(final.content)                 # LLM's final text output
     print(final.tool_calls_executed)     # Number of tools invoked
 ```
@@ -1627,7 +1632,7 @@ The orchestrator responds with a `DispatchMessage` when it wants bootstrap to ru
 ```python
 from aegis.bootstrap import DispatchMessage
 
-if data["type"] == "dispatch":
+if data.get("type") == "dispatch":
     cmd = DispatchMessage.model_validate(data)
     # cmd.action == "exec"
     # cmd.command == "python"
@@ -1648,6 +1653,7 @@ The orchestrator injects these into every agent container:
 | `AEGIS_EXECUTION_ID` | UUID of this execution instance |
 | `AEGIS_MODEL_ALIAS` | LLM alias to use (e.g. `"default"`, `"fast"`) |
 | `AEGIS_ORCHESTRATOR_URL` | Internal URL for `bootstrap.py` callbacks |
+| `AEGIS_DISPATCH_TOKEN` | This execution's token, sent as `X-Aegis-Dispatch-Token` on every dispatch gateway request. Never print it |
 
 ---
 

@@ -1,11 +1,11 @@
 ---
 title: Edge Key Rotation
-description: When and how to rotate edge daemon keys, the dual-signature protocol, the overlap window, and fleet-wide rotation for blast-radius events.
+description: When and how to rotate edge daemon keys, the dual-signature protocol, and what to do when many hosts are affected.
 ---
 
 # Edge Key Rotation
 
-Key rotation on edge daemons is **routine hygiene**, not an emergency drill — but the same machinery handles emergencies cleanly when you need it. This guide covers when to rotate, how the rotation works under the hood, what it does to the live stream, and how to fan rotation out across many hosts at once.
+Key rotation on edge daemons is **routine hygiene**, not an emergency drill — but the same machinery handles emergencies cleanly when you need it. This guide covers when to rotate, how the rotation works under the hood, what it does to the live stream, and what to do when many hosts are affected.
 
 import { Callout } from "fumadocs-ui/components/callout";
 
@@ -36,16 +36,16 @@ This refreshes the token without rotating the underlying key.
 
 ### Suspected compromise
 
-If you suspect a key has been leaked — a host was lost, a backup leaked, a credential was committed — rotate **immediately** on every potentially-affected host. This is what fleet rotation is for:
+If you suspect a key has been leaked — a host was lost, a backup leaked, a credential was committed — act **immediately** on every potentially-affected host. Rotation runs on the host itself:
 
 ```bash
-aegis edge fleet keys rotate --target tags=AnyOf(potentially-affected,prod)
+aegis edge keys rotate
 ```
 
-If the blast radius is unclear, rotate everything:
+When you cannot reach a host, or do not trust it, revoke it from any machine:
 
 ```bash
-aegis edge fleet keys rotate --target all --mode rolling=10 --on-error continue
+aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
 ---
@@ -61,7 +61,7 @@ The CLI orchestrates a five-step atomic rotation:
    - `edge_daemons.public_key` is updated.
    - The old `NodeSecurityToken` is added to the token blacklist.
    - A new `NodeSecurityToken` bound to the new key is issued.
-5. **Atomic local swap**: the new key replaces `~/.aegis/edge/node.key`; the new token replaces `~/.aegis/edge/node.token`; the old key is moved to `~/.aegis/edge/archive/<rfc3339>.key` and retained for `--keep-old` (default 24h).
+5. **Atomic local swap**: the new key replaces `~/.aegis/edge/node.key`; the new token replaces `~/.aegis/edge/node.token`; the old key is moved to `~/.aegis/edge/archive/<UTC time>.key` and kept for at least `--keep-old` (default 24h).
 
 If any step fails, the local swap is aborted and the daemon continues using the old key. The server does not commit the rotation unless every check succeeds.
 
@@ -79,11 +79,9 @@ The `RotateEdgeKeyRequest` carries two signatures:
 
 A single-signature rotation defeats one of those checks; dual-signature defeats neither.
 
-### The overlap window
+### The open stream
 
-The active gRPC stream is **not** dropped during rotation. The server records both pubkeys for a brief overlap window so the daemon can transparently switch to the new token mid-stream on its next envelope.
-
-In practice this means rotation is invisible to in-flight tool calls. A rotation issued in the middle of a long-running `cmd.run` will not abort it. The next `Heartbeat` after the swap carries the new envelope; the server validates it against the new pubkey; the stream continues.
+Rotation does not close the daemon's open gRPC stream. The daemon reads the new key and token when it next connects.
 
 ---
 
@@ -125,75 +123,33 @@ The daemon's next reconnect attempt fails attestation (its key is no longer trus
 
 ---
 
-## Fleet-wide rotation
+## Many hosts at once
 
-When the blast radius spans many hosts, run rotation as a fleet operation:
+There is no command that rotates the keys of many hosts together. List the affected hosts, then rotate each one on the host, or revoke it:
 
 ```bash
-aegis edge fleet keys rotate \
-  --target tags=AnyOf(potentially-affected,prod) \
-  --mode rolling=5 \
-  --on-error continue \
-  --deadline 60s
+aegis edge ls --tag prod
+aegis edge keys revoke-remote <node-id> --workspace <ws>   # for each host you cannot trust
 ```
 
-### Recommended modes
+A revoked host needs a new enrollment token and `aegis edge enroll` to come back.
 
-| Mode                       | When to use                                                                                                |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `Sequential`               | Tiny fleets (≤5), or when every rotation needs human attention.                                            |
-| `Rolling { batch: 5..10 }` | The default for production fleets — bounds the concurrent server load while keeping the operation flowing. |
-| `Parallel`                 | Read-only environments, or genuine emergencies where you accept the load spike.                            |
-
-### Recommended failure policy
-
-| Policy            | When to use                                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `ContinueOnError` | Default — you want every host that _can_ rotate to rotate, and you'll handle the failures separately.                    |
-| `StopAfter(N)`    | If a tolerance threshold matters (e.g. "if more than 3 hosts fail to rotate, halt and investigate").                     |
-| `FailFast`        | Almost never appropriate for rotation — a single transient failure shouldn't halt rotation across the rest of the fleet. |
-
-### Reading the per-node results
-
-```text
-[wave 1] starting 5 of 47 nodes
-  [n-7a3b2f web-east-1]   ✔ rotated (old key archived; new token bound)
-  [n-1c8d4e web-east-2]   ✔ rotated
-  [n-9f2a31 db-mirror-1]  ✔ rotated
-  [n-4e7c80 db-mirror-2]  ✖ failed (old token blacklisted before swap; manual intervention required)
-  [n-3b1d9f bastion]      ✔ rotated
-[wave 2] starting 5 of 47 nodes
-  ...
-```
-
-A failed rotation on a single host **does not** strand the daemon — the local state still holds the old key, and the daemon continues using its existing token until the next refresh cycle. Investigate with `aegis edge status` on the failed host and re-run `aegis edge keys rotate` directly.
+A rotation that is refused does not change the host's local key: `aegis edge keys rotate` replaces the files only after the server has accepted the new key. Run it again on that host.
 
 ---
 
 ## After rotation
 
-Confirm health from Zaru's edge host list — every rotated host should still show **Connected** within a heartbeat interval. Spot-check from any one host:
-
-```bash
-aegis edge status
-```
-
-```text
-node_id:        n-7a3b2f...
-tenant:         u-8d1c... (personal)
-status:         Connected
-key_fingerprint: SHA256:Lc8j...   # new fingerprint
-token_expires:   2026-05-28T14:32:11Z
-```
+Confirm health from Zaru's edge host list — every rotated host should still show **Connected** within a heartbeat interval.
 
 The archive directory holds rotated keys for the configured retention window:
 
 ```bash
 ls ~/.aegis/edge/archive/
-2026-04-28T14:32:11Z.key
+20260428T143211Z.key
 ```
 
-After `--keep-old` expires, the file is deleted. To purge immediately, just `rm` it.
+The next rotation deletes the archived keys older than its `--keep-old`. Nothing deletes them before that; to purge one now, `rm` it.
 
 ---
 

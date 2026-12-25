@@ -364,7 +364,7 @@ logging:
   otlp_protocol: http
   otlp_headers:
     Authorization: "env:GRAFANA_CLOUD_OTLP_TOKEN" # Basic base64(instanceId:apiKey)
-  otlp_service_name: "aegis-prod"
+  service_name: "aegis-prod"
 ```
 
 #### Datadog
@@ -375,7 +375,7 @@ logging:
   otlp_protocol: http
   otlp_headers:
     DD-API-KEY: "env:DATADOG_API_KEY"
-  otlp_service_name: "aegis-prod"
+  service_name: "aegis-prod"
 ```
 
 #### Self-Hosted OpenTelemetry Collector
@@ -383,7 +383,7 @@ logging:
 ```yaml
 logging:
   otlp_endpoint: "http://otel-collector:4317" # gRPC default
-  otlp_service_name: "aegis-orchestrator"
+  service_name: "aegis-orchestrator"
 ```
 
 Your `otel-collector-config.yaml` can then fan out to Loki, Jaeger, Prometheus, S3, or any other exporter.
@@ -434,12 +434,12 @@ service:
 
 ### Minimum Export Level
 
-Set `otlp_min_level` to filter how verbose the OTLP stream is, independently of stdout:
+Set `min_level` to filter how verbose the OTLP stream is, independently of stdout:
 
 ```yaml
 logging:
   level: debug # verbose on stdout (useful during development)
-  otlp_min_level: info # only ship info+ to the backend (default)
+  min_level: info # only ship info+ to the backend (default)
 ```
 
 Accepted values: `error`, `warn`, `info`, `debug`, `trace`. Override with `AEGIS_OTLP_LOG_LEVEL`.
@@ -450,7 +450,7 @@ Every exported log record automatically includes the following OpenTelemetry res
 
 | Attribute                | Source                                                      | Example              |
 | ------------------------ | ----------------------------------------------------------- | -------------------- |
-| `service.name`           | `otlp_service_name` config key or `AEGIS_OTLP_SERVICE_NAME` | `aegis-orchestrator` |
+| `service.name`           | `service_name` config key or `AEGIS_OTLP_SERVICE_NAME` | `aegis-orchestrator` |
 | `service.version`        | Compiled binary version                                     | `1.0.1-beta`         |
 | `deployment.environment` | `metadata.labels.environment` (when set)                    | `production`         |
 
@@ -498,8 +498,8 @@ All OTLP settings can be supplied (or overridden) at runtime via environment var
 | `AEGIS_OTLP_ENDPOINT`     | `logging.otlp_endpoint`     | Setting this variable enables OTLP export |
 | `AEGIS_OTLP_PROTOCOL`     | `logging.otlp_protocol`     | `grpc` or `http`                          |
 | `AEGIS_OTLP_HEADERS`      | `logging.otlp_headers`      | Comma-separated `key=value` pairs         |
-| `AEGIS_OTLP_LOG_LEVEL`    | `logging.otlp_min_level`    | Min level exported to OTLP                |
-| `AEGIS_OTLP_SERVICE_NAME` | `logging.otlp_service_name` | `service.name` resource attribute         |
+| `AEGIS_OTLP_LOG_LEVEL`    | `logging.min_level`         | Min level exported to OTLP                |
+| `AEGIS_OTLP_SERVICE_NAME` | `logging.service_name`      | `service.name` resource attribute         |
 
 ---
 
@@ -572,16 +572,16 @@ The metrics endpoint is **unauthenticated** by design, following standard Promet
 
 ## Edge Daemon Telemetry
 
-Edge daemons participate in the platform's OpenTelemetry pipeline. When the daemon's merged config includes an OTLP exporter pointing at your collector (`otel.example.com:4317` in SaaS), it ships logs and traces back over the same TLS connection budget as its gRPC stream.
+Edge daemons participate in the platform's OpenTelemetry pipeline. When the daemon's config file includes an OTLP exporter pointing at your collector (`otel.example.com:4317` in SaaS), it ships logs and traces back over the same TLS connection budget as its gRPC stream.
 
 ```yaml
 # In ~/.aegis/edge/aegis-config.yaml
-observability:
-  otlp:
-    endpoint: otel.example.com:4317
-    insecure: false
-    headers:
-      x-tenant-id: ${tenant_id}
+spec:
+  observability:
+    logging:
+      otlp_endpoint: "https://otel.example.com:4317"
+      otlp_headers:
+        x-tenant-id: "<tenant id>"
 ```
 
 If the network blocks OTLP egress, the daemon falls back to local logs:
@@ -594,17 +594,7 @@ If the network blocks OTLP egress, the daemon falls back to local logs:
 
 ### Edge-specific metrics
 
-The controller / Relay exposes per-tenant edge metrics:
-
-| Metric                                               | Type      | Meaning                          |
-| ---------------------------------------------------- | --------- | -------------------------------- |
-| `aegis_edge_daemons_total{status,tenant}`            | Gauge     | Count of edge daemons by status. |
-| `aegis_edge_stream_seconds_total`                    | Counter   | Aggregate stream lifetime.       |
-| `aegis_edge_heartbeats_total{tenant}`                | Counter   | Heartbeats received.             |
-| `aegis_edge_commands_dispatched_total{tool,outcome}` | Counter   | Per-tool dispatch outcomes.      |
-| `aegis_edge_command_duration_seconds{tool}`          | Histogram | Per-tool dispatch latency.       |
-| `aegis_edge_fleet_runs_total{outcome}`               | Counter   | Fleet runs by outcome.           |
-| `aegis_edge_fleet_targets_skipped_total{reason}`     | Counter   | Per-skip-reason counts.          |
+A relay serves the `aegis_relay_*` metrics: connected edge nodes, messages forwarded, forwarding latency and failed handshakes. See the [metrics reference](/docs/reference/metrics#edge-relay). There are no metrics per tenant, per edge tool or per fleet run; for the state of one host, use `aegis edge ls` or Zaru.
 
 ### Trace correlation across fleet runs
 

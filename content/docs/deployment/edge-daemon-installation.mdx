@@ -209,13 +209,13 @@ Wherever the daemon runs, the on-disk layout under `~/.aegis/edge/` is the same:
 
 ```text
 ~/.aegis/edge/
-├── aegis-config.yaml          # merged hierarchical config
+├── aegis-config.yaml          # the daemon's configuration
 ├── node.key                   # Ed25519 private key (mode 0600)
 ├── node.key.pub
 ├── node.token                 # NodeSecurityToken
-├── enrollment.jwt             # short-lived; consumed once by enroll
+├── enrollment.jwt             # the enrollment token, good for one use
+├── controller.jwks            # the controller's keys
 ├── logs/                      # service-manager log destination
-├── secrets/                   # local KV store (mode 0700)
 └── archive/                   # rotated keys retained during overlap window
 ```
 
@@ -224,12 +224,11 @@ Permission expectations:
 | Path                       | Mode             |
 | -------------------------- | ---------------- |
 | `~/.aegis/edge/`           | `0700`           |
-| `~/.aegis/edge/secrets/`   | `0700`           |
 | `~/.aegis/edge/node.key`   | `0600`           |
 | `~/.aegis/edge/node.token` | `0600`           |
-| Everything else            | `0644` (default) |
+| `aegis-config.yaml`, `enrollment.jwt`, `controller.jwks` | `0600` |
 
-`aegis edge enroll` enforces these on bootstrap; if the daemon detects a mode that's too permissive at startup, it logs a warning and chmods to the expected mode.
+`aegis edge enroll` sets these modes when it writes the files.
 
 ---
 
@@ -242,7 +241,7 @@ Permission expectations:
 
 The daemon multiplexes all traffic — heartbeats, capability updates, command results, command progress streams — over a single long-lived h2 gRPC connection. There is no ancillary fallback channel and no peer-to-peer.
 
-For corporate networks: the daemon respects standard `HTTPS_PROXY`, `https_proxy`, and `NO_PROXY` environment variables when it dials the controller. Set them in the service unit's `Environment=` directives (Linux) or via `launchctl setenv` (macOS) if your network requires a proxy.
+For corporate networks: the daemon dials the controller directly and has no proxy setting. Allow the outbound connection in the firewall.
 
 ---
 

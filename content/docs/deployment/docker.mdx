@@ -122,16 +122,19 @@ The agent container does not require `CAP_SYS_ADMIN` or any elevated capabilitie
 
 ### Network Reachability of NFS
 
-Agent containers must be able to reach the orchestrator host on TCP port 2049. In single-host deployments using the Docker bridge network, the orchestrator host is typically reachable at `172.17.0.1` (Docker default bridge gateway).
+The container engine on the host makes the NFS mount, not the agent container. The NFS server listens on `127.0.0.1` only, so the engine and the orchestrator must share a host.
 
-Configure the NFS listen address in `aegis-config.yaml`:
+Set the port, and the address the engine dials, in `aegis-config.yaml`:
 
 ```yaml
-storage:
-  nfs_listen_addr: "0.0.0.0:2049"
+spec:
+  storage:
+    nfs_port: 2049 # the port the server listens on; default 2049
+  runtime:
+    nfs_server_host: "127.0.0.1"
+    nfs_port: 2049 # the port the mount dials; default 2049
+    nfs_mountport: 2049
 ```
-
-In multi-host deployments, use the orchestrator host's external IP or hostname.
 
 ---
 

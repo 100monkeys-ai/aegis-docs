@@ -1,28 +1,22 @@
 ---
 title: Swarms
-description: How a parent agent spawns child agents to coordinate multi-agent work under a shared execution context.
+description: What a swarm is, and what to use today to split work across agents.
 ---
 
 # Swarms
 
-A **Swarm** is a small, coordinated group of agents working together on a single task. One agent — the **parent** — spawns one or more **child agents** to handle subproblems in parallel or in sequence. The whole group shares an execution context, a security ceiling, and a lifecycle: when the parent finishes or is cancelled, the children stop with it.
+A **swarm** is a group of agents that work on one task under a shared parent, which starts them, exchanges messages with them, and shares locks with them.
 
-Swarms are how AEGIS scales beyond a single agent's reasoning. Instead of one giant prompt trying to do everything, the parent decomposes the work, delegates pieces to specialized children, and integrates their results. Each child runs in its own isolated container with its own tools, but the orchestrator tracks the parent-child hierarchy so cancellation, audit, and resource limits flow correctly across the group.
+**Swarms are not available.** An agent has no tool to spawn a child into a swarm, to message another agent, or to take a lock.
 
----
+To split work across agents today:
 
-## Key ideas
-
-- **Parent agent** — the root of the swarm; decides what to delegate and stitches results back together.
-- **Child agent** — a spawned agent that handles a focused subtask; inherits a security context that is a subset of the parent's.
-- **Shared execution context** — children inherit the parent's tenant, volume, and security ceiling; they cannot exceed it.
-- **Cascade cancellation** — cancelling or completing the parent automatically stops every child still running.
-- **Resource locks** — when children need exclusive access to a shared resource, they acquire a TTL-bounded lock that auto-releases.
-- **Recursion limit** — children may spawn further children, but the hierarchy is depth-bounded to keep swarms tractable.
+- **A parallel workflow state** runs a fixed set of agents side by side and combines their results.
+- **`aegis.task.execute`** lets a running agent start another deployed agent. That run is separate from the caller's.
 
 ---
 
 ## Learn more
 
-- [Swarms](/docs/workflows/swarms) — overview of how swarms fit into the workflow model.
-- [Building Swarms](/docs/workflows/building-swarms) — practical guide to authoring a parent-child swarm.
+- [Swarms](/docs/workflows/swarms) — what is and is not available.
+- [Building Multi-Agent Work](/docs/workflows/building-swarms) — how to split a task across agents.

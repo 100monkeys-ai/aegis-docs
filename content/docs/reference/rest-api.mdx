@@ -15,11 +15,12 @@ The AEGIS Orchestrator exposes an HTTP API on port `8080` (default). All request
 | ---------------------------- | -------------------------------------------------------- |
 | Most endpoints               | Keycloak Bearer JWT: `Authorization: Bearer <token>`     |
 | `POST /v1/webhooks/{source}` | HMAC-SHA256 signature with the registered source's secret: `X-Hub-Signature-256` or `X-Aegis-Signature: sha256=<hex>` |
-| `POST /v1/dispatch-gateway`  | Internal — no external auth (agent containers only)      |
+| `POST /v1/dispatch-gateway`  | The execution's dispatch token: `X-Aegis-Dispatch-Token: <token>` (agent containers only); see [Dispatch Gateway](#dispatch-gateway) |
 | `POST /v1/identity/token`   | The workload's OIDC token in the request body; see [`POST /v1/identity/token`](#post-v1identitytoken) |
 | `POST /v1/vault/machine-read` | The AEGIS token a workload got from the exchange, as `Authorization: Bearer`; see [Machine reads](#machine-reads) |
 | `POST /v1/seal/attest` | A person's sign-in, an `aegis_` key, or the AEGIS token a workload got from the exchange; see [`POST /v1/seal/attest`](#post-v1sealattest) |
-| `GET /health`                | None                                                     |
+| `GET /v1/billing/prices`     | None                                                     |
+| `GET /health`, `/health/live`, `/health/ready` | None                                   |
 
 ### Service Account Tenant Delegation
 
@@ -37,7 +38,7 @@ A person may send `X-Tenant-Id: t-{uuid}`, a team's tenant id, to act in that te
 
 ### `GET /v1/agents/lookup/{name}`
 
-Look up a deployed agent by its unique name. Returns the agent's ID and manifest metadata.
+Look up a deployed agent by its unique name. Requires the scope `agent:read`. Returns the agent's ID.
 
 **Path parameters:**
 
@@ -56,9 +57,7 @@ Look up a deployed agent by its unique name. Returns the agent's ID and manifest
 
 ```json
 {
-  "agent_id": "agt-uuid",
-  "name": "code-reviewer",
-  "tenant_id": "tenant-slug"
+  "id": "agt-uuid"
 }
 ```
 
@@ -72,7 +71,7 @@ Look up a deployed agent by its unique name. Returns the agent's ID and manifest
 
 ### `GET /v1/agents`
 
-List all deployed agents visible to the caller's resolved tenant context.
+List the deployed agents visible to the caller's resolved tenant context. Requires the scope `agent:list`.
 
 **Request headers:**
 
@@ -81,19 +80,35 @@ List all deployed agents visible to the caller's resolved tenant context.
 | `Authorization` | ✓        | Bearer JWT                                                                                          |
 | `X-Tenant-Id`   | No       | A team's tenant id, to act in that [team workspace](#team-workspaces); for service accounts, scope the listing to this tenant instead of the default `aegis-system` tenant |
 
+**Query parameters:**
+
+| Parameter | Default | Description |
+| --------- | ------- | ----------- |
+| `status` | `active` | `active`, `archived` or `all`. Any other value answers `400`. |
+| `visible` | `true` | `false` leaves out the platform's global agents. |
+| `scope` | none | `global` lists only the platform's global agents. |
+
 **Response `200`:**
 
 ```json
-{
-  "agents": [
-    {
-      "agent_id": "agt-uuid",
-      "name": "code-reviewer",
-      "tenant_id": "tenant-slug"
-    }
-  ]
-}
+[
+  {
+    "id": "agt-uuid",
+    "name": "code-reviewer",
+    "version": "1.0.0",
+    "description": "Reviews a change and reports what it finds.",
+    "status": "active",
+    "labels": {},
+    "scope": "tenant",
+    "created_at": "2026-10-13T07:25:09+00:00",
+    "updated_at": "2026-10-13T07:25:09+00:00",
+    "tenant_id": "tenant-slug",
+    "execution_count": 12
+  }
+]
 ```
+
+The answer is an array. An agent whose manifest declares an input schema also carries it as `input_schema`.
 
 ---
 
@@ -139,7 +154,7 @@ Starts an execution of the agent `{agent_id}`. Requires the scope `agent:execute
 }
 ```
 
-A start the agent refuses answers `422` with `{"error": "<sentence>"}`. A run that names an archived version answers `409` with `error` and `active_version`. Any other failure to start answers `500` with `{"error": "<message>"}`.
+A start the agent refuses, or an input it cannot take, answers `422` with `{"error": "<sentence>"}`. A start over a [rate limit](#rate-limits) answers `429` with the headers `Retry-After`, `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset`, and a body of `error`, `resource`, `window`, `retry_after_seconds`, `limit`, `remaining` and `reset`. A run that names an archived version answers `409` with `error` and `active_version`. Any other failure to start answers `500` with `{"error": "<message>"}`.
 
 ---
 
@@ -197,41 +212,70 @@ With `?volume_id=<id>` the file is read from that volume of the caller's tenant 
 
 ---
 
-### `GET /v1/executions/{id}/stream`
+### `GET /v1/executions/{id}/events`
 
-Stream execution events as [Server-Sent Events (SSE)](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Returns `Content-Type: text/event-stream`.
+Stream execution events as [Server-Sent Events (SSE)](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Requires the scope `execution:stream`. Returns `Content-Type: text/event-stream`.
 
-Each `data:` line is a JSON-encoded `ExecutionEvent` object. Events match the types defined in the [gRPC API reference](/docs/reference/grpc-api).
+Each `data:` line is one event as JSON:
+
+| Field | Description |
+| ----- | ----------- |
+| `event_type` | The event's name in snake case, for example `execution_started`, `iteration_started`, `iteration_completed`, `iteration_failed`, `execution_completed` or `execution_failed`. |
+| `category` | The kind of event, for example `execution`. |
+| `timestamp` | When it happened. |
+| `execution_id`, `agent_id`, `iteration` | What it belongs to; `null` where it does not apply. |
+| `stage` | The part of the run it belongs to, for example `iteration` or `llm`. Left out when there is none. |
+| `message` | One line that says what happened. |
+| `details` | The full event. |
+
+While the route follows a run, each event's `id:` is its time. A client that reconnects with that value in `Last-Event-ID` resumes after it. `?verbose=true` adds the more detailed events.
 
 With `?follow=false` the route answers the execution's history and ends. The history carries the execution's repository rows (`repository_prepared` and the rows of a commit, a push or a landing) with the orchestrator's line, for example "Prepared repository app at /workspace/app: branch aegis/1234abcd created from &lt;sha&gt;".
 
 **Example stream:**
 
 ```text
-data: {"execution_started":{"execution_id":"exec-uuid","agent_id":"agt-uuid","started_at":"2026-03-05T14:00:00Z"}}
+id: 2026-03-05T14:00:00.000000000Z
+data: {"event_type":"execution_started","category":"execution","timestamp":"2026-03-05T14:00:00Z","execution_id":"exec-uuid","agent_id":"agt-uuid","iteration":null,"stage":"execution","message":"Execution exec-uuid started","details":{…}}
 
-data: {"iteration_started":{"execution_id":"exec-uuid","iteration_number":1,"action":"Write a primality check","started_at":"2026-03-05T14:00:01Z"}}
+id: 2026-03-05T14:00:15.000000000Z
+data: {"event_type":"iteration_completed","category":"execution","timestamp":"2026-03-05T14:00:15Z","execution_id":"exec-uuid","agent_id":"agt-uuid","iteration":1,"stage":"iteration","message":"Iteration 1 completed","details":{…}}
 
-data: {"iteration_completed":{"execution_id":"exec-uuid","iteration_number":1,"output":"def is_prime(n): ...","completed_at":"2026-03-05T14:00:15Z"}}
-
-data: {"execution_completed":{"execution_id":"exec-uuid","final_output":"def is_prime(n): ...","total_iterations":1,"completed_at":"2026-03-05T14:00:15Z"}}
+id: 2026-03-05T14:00:16.000000000Z
+data: {"event_type":"execution_completed","category":"execution","timestamp":"2026-03-05T14:00:16Z","execution_id":"exec-uuid","agent_id":"agt-uuid","iteration":null,"stage":"execution","message":"Execution completed after 1 iterations","details":{…}}
 ```
 
-**Example (JavaScript EventSource):**
+**Example (JavaScript):**
+
+The browser's `EventSource` cannot send an `Authorization` header, so read the stream with `fetch`. When the run completes, read its output from `GET /v1/executions/{id}`.
 
 ```javascript
-const es = new EventSource(
-  `https://your-aegis-node/v1/executions/${executionId}/stream`,
-  { headers: { Authorization: `Bearer ${token}` } },
-);
+const base = "https://your-aegis-node";
+const headers = { Authorization: `Bearer ${token}` };
 
-es.onmessage = (e) => {
-  const event = JSON.parse(e.data);
-  if (event.execution_completed) {
-    console.log("Output:", event.execution_completed.final_output);
-    es.close();
+const res = await fetch(`${base}/v1/executions/${executionId}/events`, { headers });
+const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+
+let buffer = "";
+let done = false;
+while (!done) {
+  const chunk = await reader.read();
+  if (chunk.done) break;
+  buffer += chunk.value;
+  const blocks = buffer.split("\n\n");
+  buffer = blocks.pop();
+  for (const block of blocks) {
+    const line = block.split("\n").find((l) => l.startsWith("data:"));
+    if (!line) continue;
+    const event = JSON.parse(line.slice(5));
+    console.log(event.message);
+    if (["execution_completed", "execution_failed", "execution_cancelled"].includes(event.event_type)) done = true;
   }
-};
+}
+await reader.cancel();
+
+const run = await (await fetch(`${base}/v1/executions/${executionId}`, { headers })).json();
+console.log("Output:", run.final_output);
 ```
 
 ---
@@ -556,7 +600,7 @@ No route answers the value of a mailbox, a calendar account, an OAuth token, a t
 
 | Method | Path | Scope | Description |
 | ------ | ---- | ----- | ----------- |
-| `GET` | `/v1/secrets` | Operator | Answers `501` `{"error": "Secret listing is not supported via this endpoint"}`. |
+| `GET` | `/v1/secrets?prefix=<prefix>` | Operator | The secret paths directly under `prefix`, or at the root without one: `{"paths", "count"}`. A path that ends in `/` is a folder. Paths only, never a field name or a value. A prefix that starts with `/` or holds a `.` or `..` segment answers `400`. |
 | `GET` | `/v1/secrets/{path}` | Operator | A secret path's field names, `{"path", "fields"}`. Never its values. |
 | `PUT` | `/v1/secrets/{path}` | Operator | Write a secret path. |
 | `DELETE` | `/v1/secrets/{path}` | Operator | Delete a secret path. |
@@ -865,7 +909,14 @@ See [Tool Routing](/docs/architecture/tool-routing) for the three routing paths 
 
 The inner-loop communication endpoint between `bootstrap.py` and the orchestrator. Handles the full LLM → tool call → LLM cycle.
 
-**This endpoint is called by `bootstrap.py` inside agent containers.** It is bound to the internal Docker network and is not exposed externally.
+**This endpoint is called by `bootstrap.py` inside agent containers.** Every call carries the header `X-Aegis-Dispatch-Token` with the execution's own token. The orchestrator makes the token when it launches the execution, passes it to the container as `AEGIS_DISPATCH_TOKEN`, and revokes it when the execution ends. A call without a live token for the execution it names answers `401`:
+
+```json
+{
+  "error": "dispatch_token_required",
+  "message": "a dispatch call must carry its execution's X-Aegis-Dispatch-Token"
+}
+```
 
 **Request — initial generate:**
 
@@ -900,12 +951,12 @@ The inner-loop communication endpoint between `bootstrap.py` and the orchestrato
 
 ```json
 {
-  "type": "final",
   "content": "def is_prime(n): ...",
-  "tool_calls_executed": 2,
-  "conversation": [...]
+  "tool_calls_executed": 2
 }
 ```
+
+The final answer carries no `type`; an answer whose `type` is `dispatch` is a command to run.
 
 **Response — dispatch a command:**
 
@@ -919,9 +970,13 @@ The inner-loop communication endpoint between `bootstrap.py` and the orchestrato
   "cwd": "/workspace",
   "env_additions": {},
   "timeout_secs": 60,
-  "max_output_bytes": 524288
+  "max_output_bytes": 1048576
 }
 ```
+
+`stdin`, when present, is the text to write to the command's standard input.
+
+**Errors:** a failed model call answers with `{"error": "<tag>: <sentence>"}`: `429` `upstream_rate_limit`, `503` `upstream_unavailable`, or `502` with `upstream_authentication`, `upstream_model_not_found`, `upstream_invalid_input`, `upstream_network` or `upstream_provider`. Any other failure answers `500` with `{"error": "<message>"}`.
 
 ---
 
@@ -1099,6 +1154,9 @@ A field not listed here is refused, and so is a `route` that is not exactly one 
 | `422` | `workflow_not_started` | The workflow does not exist in the workspace, or could not start; the key is free again |
 | `503` | `receipts_unavailable` | The key could not be checked; send it again |
 | `503` | `registry_unavailable` | An inline spec's version could not be registered; send it again |
+
+---
+
 ## Git Repositories
 
 Your git repository bindings: a repository cloned into a workspace volume and mounted in a run at `/workspace/{label}`.
@@ -1122,18 +1180,16 @@ Workflow definition and execution management endpoints are available under `/v1/
 
 ### Workflow Definition Response Fields
 
-When retrieving a workflow definition, the response includes the full manifest metadata:
+`GET /v1/workflows/{name}` answers `id`, `name`, `version`, `description`, `scope`, `status`, `labels`, `created_at`, `updated_at`, `tenant_id`, `input_schema` and `manifest_yaml`. The whole manifest is in `manifest_yaml`, and with it the workflow's output declaration:
 
-| Field                      | Type                  | Description                                                       |
+| Field in the manifest      | Type                  | Description                                                       |
 | -------------------------- | --------------------- | ----------------------------------------------------------------- |
 | `metadata.output_schema`   | object                | JSON Schema declaring the workflow's output shape (if declared).  |
 | `metadata.output_template` | `map[string, string]` | Handlebars expressions for extracting final output (if declared). |
 
-These fields appear alongside existing metadata fields (`name`, `version`, `input_schema`, etc.).
-
 ### Workflow Execution Response Fields
 
-When retrieving a workflow execution (e.g. `GET /v1/workflows/executions/{id}`), the response includes:
+`GET /v1/workflows/executions/{id}` answers `execution_id`, `workflow_id`, `workflow_name`, `status`, `current_state`, `running_states`, `started_at`, `last_transition_at`, `blackboard`, `state_outputs`, `temporal_workflow_id` and `temporal_run_id`. It does not carry the run's output. Once the run has ended, read that from [`GET /v1/executions/{id}`](#get-v1executionsid), which takes a workflow run's id too:
 
 | Field          | Type   | Description                                                                                                                                                              |
 | -------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1240,11 +1296,11 @@ A run's repository rows are among its events: the `repository_prepared` row of e
 
 ## Billing
 
-All billing endpoints require a valid Keycloak Bearer JWT (`Authorization: Bearer <token>`). They return `501 Not Implemented` if `STRIPE_SECRET_KEY` is not configured on the orchestrator.
+Every billing endpoint except `GET /v1/billing/prices` requires a valid Keycloak Bearer JWT (`Authorization: Bearer <token>`). They answer `501` with `{"error": "billing_not_configured", "message": "Stripe billing is not configured"}` when the orchestrator has no Stripe configuration.
 
 ### `GET /v1/billing/prices`
 
-List all available pricing tiers with their Stripe price IDs.
+List all available pricing tiers with their Stripe price IDs. Needs no sign-in. Answers `502` when Stripe cannot be read.
 
 **Response `200`:**
 
@@ -1254,21 +1310,13 @@ List all available pricing tiers with their Stripe price IDs.
     {
       "tier": "pro",
       "product_id": "prod_xxx",
-      "name": "Pro",
-      "description": "For professionals and small teams",
-      "included_seats": 1,
+      "name": "Zaru Pro",
+      "description": "For professionals",
+      "included_seats": 0,
       "monthly": { "price_id": "price_xxx", "amount": 2900, "currency": "usd" },
       "annual": { "price_id": "price_yyy", "amount": 29000, "currency": "usd" },
-      "seat_monthly": {
-        "price_id": "price_seat_m",
-        "amount": 1500,
-        "currency": "usd"
-      },
-      "seat_annual": {
-        "price_id": "price_seat_a",
-        "amount": 15000,
-        "currency": "usd"
-      }
+      "seat_monthly": null,
+      "seat_annual": null
     }
   ]
 }
@@ -1280,7 +1328,7 @@ List all available pricing tiers with their Stripe price IDs.
 | `tiers[].product_id`     | string         | Stripe Product ID                                         |
 | `tiers[].name`           | string         | Human-readable tier name                                  |
 | `tiers[].description`    | string         | Tier description                                          |
-| `tiers[].included_seats` | integer        | Number of seats included in the base price                |
+| `tiers[].included_seats` | integer        | Team seats included in the base price: 0 for `pro`, a personal plan, 5 for `business` and 10 for `enterprise` |
 | `tiers[].monthly`        | object or null | Monthly price (`price_id`, `amount` in cents, `currency`) |
 | `tiers[].annual`         | object or null | Annual price                                              |
 | `tiers[].seat_monthly`   | object or null | Monthly per-seat price                                    |
@@ -1298,7 +1346,10 @@ Create a Stripe Checkout Session for subscribing to a plan.
 {
   "price_id": "price_xxx",
   "seat_price_id": "price_seat_xxx",
-  "seats": 5
+  "seats": 5,
+  "tier": "business",
+  "success_url": "https://your-app.example/billing?ok=1",
+  "cancel_url": "https://your-app.example/billing"
 }
 ```
 
@@ -1306,7 +1357,10 @@ Create a Stripe Checkout Session for subscribing to a plan.
 | --------------- | ------- | -------- | --------------------------------------------- |
 | `price_id`      | string  | Yes      | Stripe Price ID from `GET /v1/billing/prices` |
 | `seat_price_id` | string  | No       | Stripe Price ID for per-seat billing          |
-| `seats`         | integer | No       | Number of additional seats                    |
+| `seats`         | integer | No       | Number of seats beyond the included ones (default 0) |
+| `tier`          | string  | No       | The tier meant; it must match the price's own |
+| `success_url`   | string  | Yes      | Where Stripe sends the browser after payment  |
+| `cancel_url`    | string  | Yes      | Where Stripe sends the browser on cancellation |
 
 **Response `200`:**
 
@@ -1318,11 +1372,26 @@ Create a Stripe Checkout Session for subscribing to a plan.
 
 Redirect the user's browser to the returned `url` to complete payment.
 
+**Errors:**
+
+| HTTP  | Cause |
+| ----- | ----- |
+| `400` | A price is not active, or the prices, `tier` and `seats` do not belong together |
+| `409` | The caller already has a plan: `{"error": "You already have a plan. Reload the page to change it."}` |
+| `502` | Stripe's prices or the caller's subscriptions could not be read |
+| `503` | The orchestrator has no billing store |
+
 ---
 
 ### `POST /v1/billing/portal`
 
 Create a Stripe Customer Portal session for managing payment methods, viewing invoices, and cancelling subscriptions.
+
+**Request body:** `return_url`, required, is where the portal's link back leads.
+
+```json
+{ "return_url": "https://your-app.example/billing" }
+```
 
 **Response `200`:**
 
@@ -1342,21 +1411,24 @@ Get the current user's subscription details.
 
 ```json
 {
+  "tenant_id": "tenant-id",
   "tier": "pro",
   "status": "active",
+  "stripe_subscription_id": "sub_...",
   "current_period_end": "2026-05-15T00:00:00Z",
   "cancel_at_period_end": false,
-  "stripe_customer_id": "cus_..."
+  "seat_count": 0
 }
 ```
 
 | Field                  | Type              | Description                                                                     |
 | ---------------------- | ----------------- | ------------------------------------------------------------------------------- |
 | `tier`                 | string            | Current subscription tier (`free`, `pro`, `business`, `enterprise`)             |
-| `status`               | string            | Stripe subscription status (`active`, `past_due`, `canceled`, `trialing`, etc.) |
+| `status`               | string            | Stripe subscription status (`active`, `past_due`, `canceled`, `trialing`, etc.), or `none` with the tier `free` when there is no subscription |
 | `current_period_end`   | string (ISO 8601) | End of the current billing period                                               |
 | `cancel_at_period_end` | boolean           | Whether the subscription will cancel at period end                              |
-| `stripe_customer_id`   | string            | The Stripe Customer ID associated with this user                                |
+| `stripe_subscription_id` | string or null  | The Stripe Subscription ID                                                      |
+| `seat_count`           | integer           | The subscription's seats                                                        |
 
 ---
 
@@ -1371,24 +1443,28 @@ List invoices for the current user.
   "invoices": [
     {
       "id": "in_...",
-      "amount": 2900,
+      "amount_due": 2900,
+      "amount_paid": 2900,
       "currency": "usd",
       "status": "paid",
-      "created": "2026-04-01T00:00:00Z",
-      "pdf_url": "https://pay.stripe.com/invoice/..."
+      "created": 1775001600,
+      "hosted_invoice_url": "https://invoice.stripe.com/i/...",
+      "invoice_pdf": "https://pay.stripe.com/invoice/..."
     }
-  ]
+  ],
+  "count": 1
 }
 ```
 
 | Field      | Type              | Description                                                       |
 | ---------- | ----------------- | ----------------------------------------------------------------- |
 | `id`       | string            | Stripe Invoice ID                                                 |
-| `amount`   | integer           | Invoice amount in the smallest currency unit (e.g., cents)        |
+| `amount_due`, `amount_paid` | integer | What is due and what was paid, in the smallest currency unit (e.g., cents) |
 | `currency` | string            | Three-letter ISO currency code                                    |
 | `status`   | string            | Invoice status (`draft`, `open`, `paid`, `void`, `uncollectible`) |
-| `created`  | string (ISO 8601) | Invoice creation timestamp                                        |
-| `pdf_url`  | string            | URL to download the invoice PDF                                   |
+| `created`  | integer           | When the invoice was created, in Unix seconds                     |
+| `hosted_invoice_url` | string or null | The invoice's page at Stripe                                |
+| `invoice_pdf` | string or null | URL to download the invoice PDF                                  |
 
 ---
 
@@ -1448,12 +1524,26 @@ The route accepts an `aegis_*` API key as well as a signed-in user's JWT, and an
 
 ### `GET /health`
 
-Liveness probe. Returns `200 OK` when the orchestrator is running.
+Liveness probe. Returns `200 OK` when the orchestrator is running. `GET /health/live` answers the same.
 
 **Response `200`:**
 
 ```json
-{ "status": "ok" }
+{ "status": "healthy", "mode": "live", "uptime_seconds": 86400, "commit": "1a2b3c4d" }
+```
+
+`commit` is the source commit of the build, or `null` when the build does not carry one. `degraded` lists the optional services that are down, and is left out when there are none.
+
+### `GET /health/ready`
+
+Whether the orchestrator can do its work. It always answers `200`, so read `status`: `ready`, or `degraded` when the database or Temporal is configured and does not answer.
+
+```json
+{
+  "status": "ready",
+  "uptime_seconds": 86400,
+  "dependencies": { "database": true, "temporal": true, "cluster_repository": false }
+}
 ```
 
 ---
@@ -1474,21 +1564,20 @@ The `/v1/edge/*` namespace covers enrollment, host management, groups, and fleet
 | Method   | Path                                       | Purpose                                                                    |
 | -------- | ------------------------------------------ | -------------------------------------------------------------------------- |
 | `POST`   | `/v1/edge/enrollment-tokens`              | Issue a one-time enrollment token.                                         |
-| `GET`    | `/v1/edge/hosts`                          | List hosts in the tenant (filterable by tag, label, connected).            |
-| `GET`    | `/v1/edge/hosts/:id`                      | Single host detail with recent command history.                            |
+| `GET`    | `/v1/edge/hosts`                          | List hosts in the tenant.            |
+| `GET`    | `/v1/edge/hosts/:id`                      | Single host.                            |
 | `PATCH`  | `/v1/edge/hosts/:id`                      | Update display name and/or tags.                                           |
-| `POST`   | `/v1/edge/hosts/:id/tags`                 | Atomic add/remove on the tags array.                                       |
 | `DELETE` | `/v1/edge/hosts/:id`                      | Revoke an edge host.                                                       |
 | `GET`    | `/v1/edge/groups`                         | List groups.                                                               |
 | `POST`   | `/v1/edge/groups`                         | Create a group.                                                            |
-| `GET`    | `/v1/edge/groups/:id`                     | Single group with resolved members.                                        |
+| `GET`    | `/v1/edge/groups/:id`                     | Single group.                                        |
 | `PATCH`  | `/v1/edge/groups/:id`                     | Update name, selector, pinned members.                                     |
 | `DELETE` | `/v1/edge/groups/:id`                     | Delete a group.                                                            |
 | `POST`   | `/v1/edge/fleet/preview`                  | Resolve a target without dispatching.                                      |
-| `POST`   | `/v1/edge/fleet/invoke`                   | Dispatch a tool against a target with a fleet policy. **Server-streamed.** |
+| `POST`   | `/v1/edge/fleet/invoke`                   | Dispatch a tool against a target with a fleet policy; answers once, when the run ends. |
 | `POST`   | `/v1/edge/fleet/:fleet_command_id/cancel` | Broadcast `Cancel` to in-flight per-node commands.                         |
-| `GET`    | `/v1/edge/fleet/runs`                     | Fleet run history.                                                         |
-| `GET`    | `/v1/edge/fleet/runs/:id`                 | Single run with per-node detail.                                           |
+| `GET`    | `/v1/edge/fleet/runs`                     | Always an empty list: no run history is kept.                                                         |
+| `GET`    | `/v1/edge/fleet/runs/:id`                 | Always `404`: no run history is kept.                                           |
 
 Required scopes (mapped from Keycloak roles): `aegis.edge.enroll`, `aegis.edge.hosts.{read,write}`, `aegis.edge.groups.write`, `aegis.edge.fleet.{read,manage}`.
 

@@ -37,7 +37,9 @@ The Dispatch Protocol extends the `/v1/dispatch-gateway` endpoint into a bidirec
 
 ## Wire Format
 
-Both sides use a discriminated-union message format serialized as JSON.
+Both sides send JSON.
+
+Every request carries the header `X-Aegis-Dispatch-Token`. The orchestrator makes a token for each execution when it launches it, passes it to the container as `AEGIS_DISPATCH_TOKEN`, and revokes it when the execution ends. A request without a live token for the execution it names is refused `401` `dispatch_token_required`.
 
 ### Agent Message (Agent → Orchestrator)
 
@@ -69,7 +71,7 @@ All messages from `bootstrap.py` to the orchestrator use the `AgentMessage` enve
 
 ### Orchestrator Message (Orchestrator → Agent)
 
-All responses from the orchestrator use the `OrchestratorMessage` envelope.
+The orchestrator answers with a command to run, whose `type` is `dispatch`, or with the final answer, which carries no `type`.
 
 ```json
 // Dispatch command directive
@@ -81,12 +83,11 @@ All responses from the orchestrator use the `OrchestratorMessage` envelope.
   "args": ["build", "--release"],
   "cwd": "/workspace",
   "timeout_secs": 120,
-  "max_output_bytes": 524288
+  "max_output_bytes": 1048576
 }
 
 // Final LLM response
 {
-  "type": "final",
   "content": "The build passed. Here are the results...",
   "tool_calls_executed": 3
 }
@@ -96,7 +97,7 @@ All responses from the orchestrator use the `OrchestratorMessage` envelope.
 
 ## The Dispatch Loop
 
-The protocol operates as a loop that continues until the orchestrator issues a `final` message.
+The protocol operates as a loop that continues until the orchestrator sends the final answer.
 
 1. `bootstrap.py` sends `type: "generate"`.
 2. Orchestrator calls the LLM. If the LLM returns a `cmd.run` tool call:
@@ -104,7 +105,7 @@ The protocol operates as a loop that continues until the orchestrator issues a `
    - Orchestrator responds with `type: "dispatch"`.
 3. `bootstrap.py` receives the dispatch, spawns a subprocess, captures output, and re-POSTs with `type: "dispatch_result"`.
 4. Orchestrator injects the result into the LLM conversation and loops back to step 2.
-5. Once the LLM produces a final text response, the orchestrator responds with `type: "final"`.
+5. Once the LLM produces a final text response, the orchestrator responds with its `content` and no `type`.
 6. `bootstrap.py` prints the content and exits.
 
 If a command cannot be started because its `cwd` does not exist or is not a directory, `bootstrap.py` reports `exit_code` 127 when the `cwd` is missing and 126 otherwise, with a `stderr` beginning `[AEGIS] cannot run command:`; the model receives that result like any other and the loop goes on.

@@ -27,11 +27,11 @@ This separation is intentional: the user's tier context is about what the user c
 
 ---
 
-## The `aegis-system-agent-runtime` Built-In Context
+## The `aegis-system-agent-runtime` Context
 
-`aegis-system-agent-runtime` is a platform-provided security context that ships with AEGIS. It does not need to be defined in `aegis-config.yaml` — the orchestrator registers it automatically at startup.
+The orchestrator starts agent containers under the context named `aegis-system-agent-runtime`. It must be declared under `spec.security_contexts` in `aegis-config.yaml`: the orchestrator loads every context from there and has none compiled in. Define it before you run agents.
 
-### What `aegis-system-agent-runtime` grants
+### What it usually grants
 
 | Capability | Scope |
 |------------|-------|
@@ -40,9 +40,9 @@ This separation is intentional: the user's tier context is about what the user c
 | `web.*` | Outbound web access (search, fetch) |
 | `aegis.agent.*` (read/list) | Introspect the agent registry |
 | `aegis.workflow.*` (read/list/signal) | Introspect and signal workflows |
-| `aegis.task.execute` | Spawn child executions (subject to swarm ceiling rules) |
+| `aegis.task.execute` | Start executions of other agents |
 
-### What `aegis-system-agent-runtime` excludes
+### What it usually excludes
 
 - Destructive platform operations (`aegis.task.remove`)
 - Orchestrator commands (`aegis.system.info`, `aegis.system.config`)
@@ -50,7 +50,7 @@ This separation is intentional: the user's tier context is about what the user c
 
 ### Configuration example
 
-Because `aegis-system-agent-runtime` is built in, you do not define it in `aegis-config.yaml`. The orchestrator's compiled-in definition is equivalent to:
+An entry under `spec.security_contexts` with the grants above:
 
 ```yaml
 - name: "aegis-system-agent-runtime"
@@ -78,9 +78,9 @@ The `path_allowlist` on `fs.*` means that all filesystem tools — reads, writes
 
 ---
 
-## Built-In Contexts
+## Context Names the Platform Uses
 
-The following contexts ship with the platform and do not require operator configuration:
+The orchestrator gives sessions and runs these names. None is compiled in: declare each one you need under `spec.security_contexts`. The descriptions say what each is for; your configuration decides what it grants.
 
 | Context | Surface | Description |
 |---------|---------|-------------|
@@ -93,7 +93,7 @@ The following contexts ship with the platform and do not require operator config
 | `aegis-system-operator` | Operator | Platform operators — all safe tools plus destructive and orchestrator commands |
 | `aegis-tenant-user` | Chat/MCP | Enterprise tenant users (`tenant-{slug}` realms) — the operator context's tools without the orchestrator, attachment and delete tools |
 
-Operator-defined contexts in `aegis-config.yaml` supplement this list but cannot redefine built-in names.
+You can declare more contexts. A name starts with `zaru-`, `tenant-{slug}-`, `aegis-system-` or `aegis-tenant-`; a session that asks for a context with any other name is refused. The prefix says whose it is: a consumer's, that tenant's, the platform's, or a tenant user's.
 
 ---
 
@@ -114,7 +114,7 @@ In `aegis-config.yaml`:
 ```yaml
 spec:
   security_contexts:
-    - name: "research-safe"
+    - name: "aegis-system-research-safe"
       description: "Read-only web access. No shell, no writes."
       capabilities:
         - tool_pattern: "web.search"
@@ -130,7 +130,7 @@ spec:
         - "fs.delete"
         - "cmd.run"
 
-    - name: "coder-unrestricted"
+    - name: "aegis-system-coder"
       description: "Full shell and filesystem access within /workspace."
       capabilities:
         - tool_pattern: "fs.*"
@@ -197,7 +197,7 @@ metadata:
   name: "my-research-agent"
   version: "1.0.0"
 spec:
-  security_context: "research-safe"    # ← references the context by name
+  security_context: "aegis-system-research-safe"    # ← references the context by name
   runtime:
     language: python
     version: "3.11"
@@ -206,7 +206,7 @@ spec:
       You are a research assistant...
 ```
 
-If `spec.security_context` is omitted, the agent gets the default context defined in your node config (typically the most restrictive context available).
+The context must exist: a manifest that names an unknown one is refused with `400`. Only an operator or a service account may register an agent with an `aegis-system-*` context. If `spec.security_context` is omitted, the agent runs in the context its execution is started with.
 
 ---
 
@@ -388,14 +388,6 @@ The orchestrator enforces the context's ownership:
 - a session may attest an `aegis-tenant-*` context only when its principal is from a tenant realm;
 - an agent whose manifest names an `aegis-tenant-*` context can be registered, and its execution started, only by a tenant user;
 - `force` and `version` are stripped from its tool calls, as for the `zaru-*` contexts.
-
----
-
-## Swarm Security Context Ceiling
-
-When an agent spawns child agents in a swarm, the child's security context must be **equal to or more restrictive** than the parent's. Attempting to spawn a child with greater permissions fails immediately with a `SpawnError`.
-
-For example: a parent running under `"coder-unrestricted"` may spawn children using `"research-safe"`, but not vice versa.
 
 ---
 

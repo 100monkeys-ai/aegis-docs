@@ -5,7 +5,7 @@ description: AEGIS is an open-source orchestrator for running autonomous AI agen
 
 # Welcome to AEGIS
 
-AEGIS is a self-hosted orchestrator that manages the full lifecycle of autonomous AI agents — from manifest deployment through iterative execution, workflow coordination, multi-agent swarms, and secure tool access.
+AEGIS is a self-hosted orchestrator that manages the full lifecycle of autonomous AI agents — from manifest deployment through iterative execution, workflow coordination, and secure tool access.
 
 Agents are defined as declarative YAML manifests, executed inside isolated containers (Docker or Podman), and interact with external tools exclusively through the AEGIS orchestrator proxy. The orchestrator enforces security policies, manages credentials, routes tool calls, and handles storage — agents themselves are stateless compute processes.
 
@@ -18,7 +18,7 @@ Agents are defined as declarative YAML manifests, executed inside isolated conta
 | **Declarative agent manifests**    | Define agents as Kubernetes-style YAML with `apiVersion`, `kind`, `metadata`, and `spec`. Deploy, update, pause, and delete agents via CLI or gRPC API.                                                  |
 | **100monkeys iterative execution** | Agents run in a supervised loop: generate output → validate → inject feedback → retry. Up to 10 iterations per execution. Validation is gradient-scored (0.0–1.0), not binary pass/fail.                 |
 | **Workflow FSMs**                  | Compose multiple agents into durable finite state machines backed by Temporal.io. States can be agent executions, container steps, the workflow's own operations, or human approval gates.                                              |
-| **Multi-agent swarms**             | A parent agent can spawn child executions, pass messages between agents, and coordinate on shared resources using TTL-backed locks.                                                                      |
+| **Parallel agents**                | A workflow state can run several agents side by side and combine their results. An agent can also start another with `aegis.task.execute`.                                                                |
 | **SEAL tool routing**              | All MCP tool calls are proxied through the orchestrator with Ed25519-signed envelopes. Agents never hold credentials — the orchestrator resolves secrets and enforces Cedar-based policy rules per call. |
 | **SEAL Tooling Gateway**           | Standalone, cryptographically attested tool orchestration with policy-enforced execution. See [SEAL Gateway](/docs/gateway/overview).                                                                    |
 | **Storage volumes**                | Agents mount ephemeral or persistent volumes over a user-space NFSv3 server. The orchestrator intercepts every POSIX operation for authorization, path validation, and audit logging.                    |

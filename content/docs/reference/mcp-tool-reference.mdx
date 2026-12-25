@@ -598,22 +598,15 @@ Fetches content from a URL, optionally converting HTML to Markdown.
 ## Dispatch Protocol Tool (`cmd.run`)
 
 `cmd.run` is routed via the **Dispatch Protocol** — not the FSAL layer. Commands execute inside the
-agent's ephemeral container. To expose `cmd.run` to an agent, the agent manifest must declare a
-`subcommand_allowlist` under `spec.builtin_dispatchers`:
+agent's ephemeral container. To give an agent `cmd.run`, list it in the manifest's `spec.tools`:
 
 ```yaml
 spec:
-  builtin_dispatchers:
-    - name: cmd
-      capabilities:
-        - name: cmd.run
-          subcommand_allowlist:
-            - "python"
-            - "pip"
-            - "bash"
+  tools:
+    - cmd.run
 ```
 
-Only commands whose first token appears in `subcommand_allowlist` will be permitted.
+The operator limits which commands an agent may run with `command_allowlist` in the security context it runs under. See [Configuring Tools](/docs/agents/configuring-tools).
 
 ### `cmd.run`
 
@@ -625,7 +618,7 @@ Executes a shell command inside the agent's ephemeral container environment. Use
 
 | Property  | Type     | Required | Default | Description                                                                            |
 | --------- | -------- | -------- | ------- | -------------------------------------------------------------------------------------- |
-| `command` | `string` | Yes      | —       | Command to execute. The first token must appear in the agent's `subcommand_allowlist`. |
+| `command` | `string` | Yes      | —       | Command to execute. The security context may limit which commands are allowed. |
 | `args`    | `array`  | No       | —       | Arguments passed to the command, as an array of strings, such as `["-c", "env"]`.      |
 | `env_additions` | `object` | No | — | Environment variables added for this command, as an object of string values.          |
 | `stdin`   | `string` | No       | —       | Text written to the command's standard input, which is then closed; at most `max_output_bytes` bytes. |
@@ -3101,8 +3094,8 @@ Resolve an `EdgeTarget` to a node list without dispatching.
 
 ```json
 {
-  "resolved": [{ "node_id": "...", "name": "...", "status": "Connected" }],
-  "skipped": [{ "node_id": "...", "reason": "Disconnected" }]
+  "resolved": ["<node id>", "<node id>"],
+  "skipped": []
 }
 ```
 
@@ -3120,11 +3113,11 @@ Broadcast `Cancel` to every in-flight per-node command in a fleet operation.
 
 ```json
 {
-  "fleet_command_id": "f-...",
-  "cancelled": 12,
-  "already_terminal": 5
+  "cancelled": true
 }
 ```
+
+`cancelled` is `false` when no run with that id is in flight.
 
 For the broader fleet model, see [fleet operations](/docs/concepts/fleet-operations).
 

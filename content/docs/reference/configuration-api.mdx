@@ -9,7 +9,7 @@ These routes register and read configuration, and they plan or apply a host stat
 
 The read routes and the host-state secret routes take a user bearer token in `Authorization: Bearer <token>`, and the caller's tenant the same way as the [Edge REST API](/docs/reference/edge-rest-api). Every action route takes a SEAL envelope instead; see [Sealed calls](#sealed-calls). In Zaru, the tenant is the workspace you have open. Responses are JSON unless a route answers with an empty body.
 
-A refusal has this body:
+A refusal of a read route or of a host-state secret route has this body:
 
 ```json
 { "status": 400, "code": "bad_request", "message": "…" }
@@ -17,16 +17,25 @@ A refusal has this body:
 
 | HTTP | `code` | When |
 | --- | --- | --- |
-| 400 | `bad_request` | The manifest, the path, or the secret body is not valid, or a plan or apply has no connected edge. |
+| 400 | `bad_request` | The path or the secret body is not valid. |
 | 401 | `seal_envelope_required` | An action route was called without a SEAL envelope, a bearer token alone included. This refusal's body is `{ "error": "seal_envelope_required", "message": "…" }`. |
-| 403 | `forbidden` | A workspace tried to remove a platform provider. |
+| 401 | `authentication_required` | A host-state secret was written by a caller who is not a signed-in person. |
+| 403 | `forbidden` | In a team's workspace, someone other than its owner or an admin wrote a host-state secret. |
 | 404 | `not_found` | No active state of that name, no secret at that path, or no provider of that name. |
-| 409 | `conflict` | A provider took a platform provider's name, or a provider that active states name was removed. |
 | 500 | `internal` | The store could not answer. Host state and provider state both need the orchestrator's database. |
+| 503 | `membership_unavailable` | The caller's role in the team could not be read, so the secret was not written. |
 
 ## Sealed calls
 
 Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, and nothing else, as the [Edge REST API's sealed calls](/docs/reference/edge-rest-api#sealed-calls) do: the call runs through the tool's attestation, profile policy and approval, and answers `200` with the tool's result or `202` while it waits on a card.
+
+When the tool itself refuses, such as for a manifest that is not valid, a name it does not find, or a plan with no connected edge, the answer is still `200`, with this body. Check for `error`:
+
+```json
+{ "tool": "aegis.host_state.update", "error": "…" }
+```
+
+An envelope that calls another tool, or whose argument does not match the path, is refused `400` with `route_mismatch`; one that cannot be read, `400` with `malformed_envelope`.
 
 | Route | Tool | Argument the path fixes |
 | --- | --- | --- |
@@ -79,7 +88,7 @@ Lists the caller's active host states, ordered by name.
 
 ### `POST /v1/host-states`
 
-Registers `manifest_yaml` as the next active version of the name inside the manifest. The answer is the stored state.
+Registers `manifest_yaml` as the next active version of the name inside the manifest. The answer is `{ "host_state": … }`, the stored state.
 
 ### `POST /v1/host-states/validate`
 
@@ -101,13 +110,13 @@ Registers the next version. Refused when `metadata.name` is not `{name}`.
 
 ### `DELETE /v1/host-states/{name}`
 
-Archives the active version. The answer is empty, `204`. A later get or plan answers `404`.
+Archives the active version. The answer is `{ "archived": "<name>" }`. A later get answers `404`.
 
 ### `POST /v1/host-states/{name}/plan`
 
 ### `POST /v1/host-states/{name}/apply`
 
-Both take a SEAL envelope whose arguments are `name`. Plan is check mode: it reports the diff and changes nothing. Apply converges the edges. Both run as soon as you call them. Zaru asks you to confirm an apply before it sends one, and a workflow's `host_state_apply` waits for the run's person.
+Both take a SEAL envelope whose arguments are `name`. Plan is check mode: it reports the diff and changes nothing. Apply converges the edges. A plan runs at once. An apply waits for your approval unless you have set "always allow" for it: the route answers `202` with `{ "status": "approval_pending", "approval_id": "…" }`, and the approved request's `result` holds the answer (`GET /v1/tool-approvals/{id}`). A workflow's `host_state_apply` waits for the run's person.
 
 The answer:
 
@@ -121,10 +130,11 @@ The answer:
 | `skipped` | Edges the target named that were not reached. Each entry is a node id and a reason. |
 | `changed_hosts` | Edges that changed, or would change in check mode |
 | `failed_hosts` | Edges that failed |
+| `not_checked_hosts` | On a plan, how many edges were not sent the programs the state names, because this version is not approved for them. Omitted when none. |
 
 `report` is the `host.apply` report. Each resource is `ok`, `changed`, or `failed`, with a short diff. A secret value in that report is shown as `[secret NAME]`.
 
-The same operations are the MCP tools `aegis.host_state.create`, `update`, `get`, `list`, `validate`, `plan`, `apply`, and `archive`. Create, update, and validate take `manifest_yaml`. The others take `name`. From Zaru or those tools, an apply waits for your approval unless you have set "always allow" for it. A plan runs at once. See [Host state](/docs/concepts/host-state).
+The same operations are the MCP tools `aegis.host_state.create`, `update`, `get`, `list`, `validate`, `plan`, `apply`, and `archive`. Create, update, and validate take `manifest_yaml`. The others take `name`. See [Host state](/docs/concepts/host-state).
 
 ## Host-state secrets
 
@@ -201,7 +211,7 @@ Lists the caller's active provider states.
 
 ### `POST /v1/provider-states`
 
-Registers `manifest_yaml` as the next active version of the name inside the manifest.
+Registers `manifest_yaml` as the next active version of the name inside the manifest. The answer is `{ "provider_state": … }`.
 
 ### `POST /v1/provider-states/validate`
 
@@ -217,7 +227,7 @@ Registers the next version. Refused when `metadata.name` is not `{name}`.
 
 ### `DELETE /v1/provider-states/{name}`
 
-Archives it. The answer is empty, `204`.
+Archives it. The answer is `{ "archived": "<name>" }`.
 
 ### `POST /v1/provider-states/{name}/plan`
 
@@ -242,7 +252,7 @@ In a workflow, plan and apply are the actions `provider_state_plan` and `provide
 
 ## Provider registrations
 
-A provider registration is what a provider state's `spec.provider` names. See [Provider state](/docs/concepts/provider-state#providers). The body of a write is the registration itself:
+A provider registration is what a provider state's `spec.provider` names. See [Provider state](/docs/concepts/provider-state#providers). A write's argument is `registration`, the registration itself. In a team's workspace, only the owner or an admin can add, change or remove one.
 
 ```json
 {
@@ -262,7 +272,7 @@ A provider registration is what a provider state's `spec.provider` names. See [P
 | `description` | Optional |
 | `kinds` | At least one. A `tools` kind has `identity`, `read`, `create`, and optional `update` and `delete`. A `code` kind has `tool` and `generator`. Tool names are given without the server's prefix. |
 
-An answer adds `scope` (`platform` or `workspace`), `created_by`, `created_at` and `updated_at`. A registration that is not valid is refused `400`, and the message lists its problems.
+An answer adds `scope` (`platform` or `workspace`), `created_by`, `created_at` and `updated_at`. A write answers `{ "provider": … }`. A registration that is not valid is refused, and the error lists its problems.
 
 ### `GET /v1/provider-registrations`
 
@@ -270,7 +280,7 @@ Lists the platform's registrations, then the workspace's own. The same read as a
 
 ### `POST /v1/provider-registrations`
 
-Stores the workspace's registration of `name`, replacing one of that name. Refused `409` when `name` is a platform provider's.
+Stores the workspace's registration of `name`, replacing one of that name. Refused when `name` is a platform provider's.
 
 ### `GET /v1/provider-registrations/{name}`
 
@@ -282,4 +292,4 @@ Replaces the workspace's registration. Refused when the body's `name` is not `{n
 
 ### `DELETE /v1/provider-registrations/{name}`
 
-Removes the workspace's registration. The answer is empty, `204`. Refused `403` for a platform provider, and `409`, naming the states, when an active provider state names it.
+Removes the workspace's registration. The answer is `{ "deleted": "<name>" }`. Refused for a platform provider, and, naming the states, when an active provider state names it.

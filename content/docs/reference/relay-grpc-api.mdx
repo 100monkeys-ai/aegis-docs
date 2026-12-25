@@ -17,199 +17,198 @@ This page is the wire-format reference. For the CLI, REST, and concept surfaces,
 
 ```proto
 service NodeClusterService {
-  // Existing RPCs (worker membership, attestation, heartbeat) — see grpc-api reference.
+  // Handshake, worker and cluster RPCs — see the grpc-api reference.
 
-  // Edge-mode extensions:
+  // Edge-mode RPCs:
   rpc ConnectEdge(stream EdgeEvent) returns (stream EdgeCommand);
   rpc RotateEdgeKey(RotateEdgeKeyRequest) returns (RotateEdgeKeyResponse);
+  rpc IssueEnrollmentToken(IssueEnrollmentTokenRequest) returns (IssueEnrollmentTokenResponse);
 }
 ```
 
-The daemon completes the existing `AttestNode` → `ChallengeNode` handshake first (with `role = NODE_ROLE_EDGE`), then opens `ConnectEdge`. The first message on the stream MUST be `EdgeEvent.Hello { envelope, capabilities, stream_id }`.
+`IssueEnrollmentToken` is served by the Relay Coordinator only; every other deployment answers `FailedPrecondition`.
+
+The daemon completes the `AttestNode` → `ChallengeNode` handshake first (with `role = NODE_ROLE_EDGE`), then opens `ConnectEdge`. The first message on the stream MUST be `EdgeEvent.Hello { envelope, capabilities, stream_id }`.
 
 ---
 
 ## `ConnectEdge`
 
-A bidirectional stream. The daemon sends `EdgeEvent` messages outbound; the server sends `EdgeCommand` messages inbound. Every message carries a `SealNodeEnvelope` proving daemon identity.
+A bidirectional stream. The daemon sends `EdgeEvent` messages outbound; the server sends `EdgeCommand` messages inbound. Every `EdgeEvent` carries a `SealNodeEnvelope` proving daemon identity.
 
 ### `EdgeEvent` (daemon → server)
 
 ```proto
 message EdgeEvent {
   oneof event {
-    Hello             hello = 1;
-    Heartbeat         heartbeat = 2;
-    CommandResult     command_result = 3;
-    CommandProgress   command_progress = 4;
-    CapabilityUpdate  capability_update = 5;
+    HelloEvent hello = 1;
+    HeartbeatEvent heartbeat = 2;
+    CommandResultEvent command_result = 3;
+    CommandProgressEvent command_progress = 4;
+    CapabilityUpdateEvent capability_update = 5;
   }
 }
 ```
 
-#### `Hello`
+#### `HelloEvent`
 
 ```proto
-message Hello {
-  SealNodeEnvelope envelope = 1;          // outer envelope, signed by the daemon's node key
+message HelloEvent {
+  SealNodeEnvelope envelope = 1; // signed by the daemon's node key
   EdgeCapabilities capabilities = 2;
-  string stream_id = 3;                    // UUID minted by the daemon
+  string stream_id = 3; // UUID minted by the daemon
+  optional string last_seen_command_id = 4; // informational; nothing is replayed
 }
 ```
 
 The first message on the stream. Capabilities are persisted as the initial `EdgeDaemon.capabilities` snapshot.
 
-#### `Heartbeat`
+#### `HeartbeatEvent`
 
 ```proto
-message Heartbeat {
+message HeartbeatEvent {
   SealNodeEnvelope envelope = 1;
-  google.protobuf.Timestamp sent_at = 2;
+  uint32 active_invocations = 2; // tool calls in flight on the daemon
 }
 ```
 
 Sent every `cluster.heartbeat_interval_secs` (default 30s). Replaces the unary heartbeat for edge daemons. Failure to heartbeat within `stale_threshold_secs` (default 90s) marks the daemon `Unhealthy`.
 
-#### `CommandResult`
+#### `CommandResultEvent`
 
 ```proto
-message CommandResult {
+message CommandResultEvent {
   SealNodeEnvelope envelope = 1;
-  string command_id = 2;                   // matches the InvokeTool that produced it
+  string command_id = 2; // the InvokeToolCommand this answers
   EdgeResult result = 3;
 }
 
 message EdgeResult {
-  oneof outcome {
-    Ok       ok = 1;
-    Err      err = 2;
-    TimedOut timed_out = 3;
-    Cancelled cancelled = 4;
-  }
-
-  message Ok {
-    int32 exit_code = 1;
-    google.protobuf.Any payload = 2;       // tool-specific
-    google.protobuf.Duration duration = 3;
-  }
-
-  message Err {
-    string code = 1;                        // structured error code
-    string message = 2;
-    int32 exit_code = 3;
-  }
-
-  message TimedOut {
-    google.protobuf.Duration deadline = 1;
-  }
-
-  message Cancelled {
-    string reason = 1;
-  }
+  bool ok = 1; // true when the tool succeeded
+  int32 exit_code = 2; // the process exit code, for command-style tools
+  bytes stdout = 3;
+  bytes stderr = 4;
+  google.protobuf.Struct structured_result = 5; // for tools that answer data
+  string error_kind = 6; // empty on success
+  string error_message = 7; // empty on success
 }
 ```
 
-Terminal per-call result. Resolves the dispatcher's `oneshot::Sender<EdgeResult>` for `command_id`.
+Terminal per-call result, which answers the caller that waits on `command_id`. When `ok` is false, `error_kind` says why:
 
-#### `CommandProgress`
+| `error_kind`                 | Meaning                                                                |
+| ---------------------------- | ---------------------------------------------------------------------- |
+| `timeout`                    | The tool did not end before its deadline.                              |
+| `cancelled`                  | The daemon was sent a `CancelCommand` for this command.                |
+| `draining`                   | The daemon takes no new tool calls.                                    |
+| `policy_violation`           | The security context does not allow the call.                          |
+| `security_context_not_found` | The daemon's config holds no context of that name.                     |
+| `envelope_invalid`           | The command's envelope, or its arguments, were refused.                |
+| `tool_not_found`             | The daemon knows no such tool.                                         |
+| `tool_not_locally_supported` | The tool exists and does not run on an edge daemon.                    |
+| `host_state_failed`          | One or more resources of a host state failed.                          |
+| `not_a_hub`                  | The call needs a hub, and this daemon is not one.                      |
+| `internal`                   | The daemon could not start the command or wait for it.                 |
+
+#### `CommandProgressEvent`
 
 ```proto
-message CommandProgress {
+message CommandProgressEvent {
   SealNodeEnvelope envelope = 1;
   string command_id = 2;
-  Chunk chunk = 3;
-}
-
-message Chunk {
-  oneof kind {
-    bytes stdout = 1;
-    bytes stderr = 2;
-    StatusUpdate status = 3;
-  }
+  bytes chunk = 3;
+  uint32 sequence = 4; // per command, increasing
+  bool stderr = 5; // true when the chunk is from stderr
 }
 ```
 
-Streaming chunks during tool execution. Tagged with `node_id` at the dispatcher boundary for fleet aggregation; rendered live in Zaru's per-node grid.
+Chunks of output while a tool runs. The terminal `CommandResultEvent` still follows.
 
-#### `CapabilityUpdate`
+#### `CapabilityUpdateEvent`
 
 ```proto
-message CapabilityUpdate {
+message CapabilityUpdateEvent {
   SealNodeEnvelope envelope = 1;
   EdgeCapabilities capabilities = 2;
 }
 ```
 
-Hot-update of the daemon's capabilities. Persisted on the next heartbeat checkpoint. Note: server-managed `tags` are **never** overwritten by this message — they are operator-managed only.
+Hot-update of the daemon's capabilities, stored when it arrives. Note: server-managed `tags` are **never** overwritten by this message — they are operator-managed only.
 
 ### `EdgeCommand` (server → daemon)
 
 ```proto
 message EdgeCommand {
   oneof command {
-    InvokeTool   invoke_tool = 1;
-    Cancel       cancel = 2;
-    PushConfig   push_config = 3;
-    Drain        drain = 4;
-    Shutdown     shutdown = 5;
+    InvokeToolCommand invoke_tool = 1;
+    CancelCommand cancel = 2;
+    EdgePushConfigCommand push_config = 3;
+    EdgeDrainCommand drain = 4;
+    EdgeShutdownCommand shutdown = 5;
   }
 }
 ```
 
-#### `InvokeTool`
+In this version the server sends `InvokeToolCommand` and `CancelCommand`; it sends none of the other three.
+
+#### `InvokeToolCommand`
 
 ```proto
-message InvokeTool {
-  string command_id = 1;                   // UUID minted by the dispatcher
-  string security_context_name = 2;        // resolved against local merged config
-  SealEnvelope seal_envelope = 3;          // inner envelope: user_security_token, tenant_id, ...
+message InvokeToolCommand {
+  string command_id = 1; // UUID minted by the dispatcher
+  string security_context_name = 2; // resolved in the daemon's local config
+  SealEnvelope seal_envelope = 3; // who calls, in which tenant, under which context
   string tool_name = 4;
   google.protobuf.Struct args = 5;
   google.protobuf.Duration deadline = 6;
 }
+
+message SealEnvelope {
+  string user_security_token = 1; // the calling user's or service account's JWT
+  string tenant_id = 2; // the tenant's slug
+  string security_context_name = 3; // the same name as on the command
+  google.protobuf.Struct payload = 4;
+  bytes signature = 5; // the controller's seal over the command, an RS256 JWS
+}
 ```
 
-The two-envelope pattern: the carrying `EdgeCommand` is wrapped in an outer `SealNodeEnvelope` (proving server identity); `seal_envelope` is the inner envelope (proving user identity).
+The two-envelope pattern: the `SealNodeEnvelope` on the daemon's events proves the daemon's identity to the server, and the `seal_envelope` on the command carries the caller's identity to the daemon. The daemon verifies the envelope's `signature` against the controller keys it pinned at enrollment, and that `tenant_id` is its own tenant, before it runs the tool.
 
-#### `Cancel`
+#### `CancelCommand`
 
 ```proto
-message Cancel {
-  string command_id = 1;                   // the in-flight command to cancel
-  string reason = 2;
+message CancelCommand {
+  string command_id = 1; // the in-flight command to cancel
 }
 ```
 
 Broadcast to every in-flight per-node command on `aegis edge fleet cancel <fleet-command-id>`.
 
-#### `PushConfig`
+#### `EdgePushConfigCommand`
 
 ```proto
-message PushConfig {
-  bytes config_delta = 1;                  // merged-config delta (yaml or canonical-json)
-  string version = 2;
+message EdgePushConfigCommand {
+  google.protobuf.Struct merged_config_delta = 1;
 }
 ```
 
-Hierarchical config delta pushed from the controller. Applied to the daemon's merged config before evaluating the next `InvokeTool`.
+A config delta. The daemon does not apply it: its config is its local file.
 
-#### `Drain`
-
-```proto
-message Drain {}
-```
-
-Refuse new work; finish in-flight; prepare for shutdown. The daemon stops sending Hello-like state and acknowledges the drain.
-
-#### `Shutdown`
+#### `EdgeDrainCommand`
 
 ```proto
-message Shutdown {
-  google.protobuf.Duration grace = 1;
-}
+message EdgeDrainCommand {}
 ```
 
-Terminate after the grace period. The daemon performs a clean shutdown: cancel in-flight calls past grace, flush logs, close the stream.
+Refuse new work. The daemon answers each later `InvokeToolCommand` with the `error_kind` `draining`.
+
+#### `EdgeShutdownCommand`
+
+```proto
+message EdgeShutdownCommand {}
+```
+
+Close the stream. The message carries no grace period.
 
 ---
 
@@ -219,37 +218,40 @@ Atomic key rotation with the dual-signature requirement.
 
 ```proto
 message RotateEdgeKeyRequest {
-  SealNodeEnvelope current_envelope = 1;   // signed by the OLD key (proof of authority)
-  bytes new_public_key = 2;                // raw Ed25519 pubkey
-  bytes signature_with_new_key = 3;        // signature over (node_id || new_public_key) by NEW key
+  SealNodeEnvelope current_envelope = 1; // payload: RotateEdgeKeyInner, signed by the OLD key
+  bytes new_public_key = 2; // raw 32-byte Ed25519 public key
+  bytes signature_with_new_key = 3; // by the NEW key, over the rotation challenge
+}
+
+message RotateEdgeKeyInner {
+  string node_id = 1;
+  bytes new_public_key = 2; // must equal RotateEdgeKeyRequest.new_public_key
+  bytes nonce = 3; // 32 random bytes, part of the challenge
 }
 
 message RotateEdgeKeyResponse {
-  string node_security_token = 1;          // newly-issued token bound to the new key
-  google.protobuf.Timestamp issued_at = 2;
-  google.protobuf.Timestamp expires_at = 3;
-  google.protobuf.Duration overlap_window = 4;   // duration the server records both pubkeys
+  string node_security_token = 1; // new token, bound to the new key
+  google.protobuf.Timestamp expires_at = 2; // 1 hour after issue
+  optional google.protobuf.Timestamp overlap_until = 3;
 }
 ```
+
+The rotation challenge is `sha256("aegis-edge-rotate" || node_id (16 bytes) || new_public_key || nonce)`. The new key may be the same as the old one: `aegis edge token refresh` does that to get a fresh token.
 
 ### Server-side semantics
 
 - Validates the outer envelope against the **current** pubkey (proof of authority).
 - Validates `signature_with_new_key` against `new_public_key` (proof of possession).
-- In a single PostgreSQL transaction:
-  1. `UPDATE edge_daemons SET public_key = $new WHERE node_id = $node`.
-  2. `INSERT INTO token_blacklist (token_id, ...)` for the old `NodeSecurityToken`.
-  3. Issues a new `NodeSecurityToken` bound to `new_public_key`.
-- Records both pubkeys for `overlap_window` so the active gRPC stream survives the swap. The daemon transparently switches to the new token on its next envelope.
+- Stores the new public key and blacklists the old `NodeSecurityToken` in one write.
+- Issues a new `NodeSecurityToken`, valid for 1 hour.
+- Leaves the daemon's open `ConnectEdge` stream up. The daemon reads its new key and token from its state directory at its next connect.
 
 ### Failure modes
 
-| Error                | Reason                                                                 |
-| -------------------- | ---------------------------------------------------------------------- |
-| `InvalidArgument`    | `new_public_key` is malformed or the dual signature fails.             |
-| `Unauthenticated`    | Outer envelope signature does not validate against the current pubkey. |
-| `FailedPrecondition` | Daemon is `Revoked` or `Unhealthy`.                                    |
-| `Aborted`            | Concurrent rotation; client should retry.                              |
+| Error                | Reason                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `FailedPrecondition` | Edge mode is off on this node.                                                                                                                   |
+| `Internal`           | The rotation was refused; the message says why: a malformed key, a signature that does not verify, or a daemon or token that is unknown or revoked. |
 
 ---
 
@@ -257,13 +259,13 @@ message RotateEdgeKeyResponse {
 
 ```proto
 message EdgeCapabilities {
-  string os = 1;
-  string arch = 2;
+  string os = 1; // "linux", "darwin" or "windows"
+  string arch = 2; // "x86_64" or "aarch64"
   repeated string local_tools = 3;
   repeated string mount_points = 4;
   map<string, string> custom_labels = 5;
-  // Note: `tags` are NOT carried on this message — they are server-managed and
-  // never overwritten by the daemon. They live on the EdgeDaemon row only.
+  repeated string tags = 6; // operator-managed: the server ignores what the daemon sends
+  NodeCapabilities node_capabilities = 7; // the same message a worker node registers with
 }
 ```
 
@@ -271,32 +273,34 @@ message EdgeCapabilities {
 
 ## Bootstrap proof on `ChallengeNode`
 
-The existing `ChallengeNodeRequest` gains an optional `bootstrap_proof` oneof for edge enrollment:
+An edge daemon enrolls with the `bootstrap_proof` of its `ChallengeNodeRequest`:
 
 ```proto
 message ChallengeNodeRequest {
-  // ... existing fields ...
-
+  string challenge_id = 1;
+  string node_id = 2;
+  bytes challenge_signature = 3;
   oneof bootstrap_proof {
-    string enrollment_token = 4;
+    string enrollment_token = 4; // the enrollment JWT
   }
 }
 ```
 
 Set when `role = NODE_ROLE_EDGE`. The server validates the JWT (signature, audience, expiry, not-before, tenant id, issuer), redeems `jti` atomically, and binds `node_id ↔ tenant_id` in the same transaction that issues the new `NodeSecurityToken`.
 
-The `NodeSecurityToken` carries a new `tid` claim — the persistent tenant binding for the daemon's lifetime.
+The `NodeSecurityToken` carries a `tid` claim — the persistent tenant binding for the daemon's lifetime.
 
 ---
 
 ## Authentication and authorization
 
-| Method                                                    | Auth                                                                |
-| --------------------------------------------------------- | ------------------------------------------------------------------- |
-| `AttestNode` (with `role = EDGE`)                         | Anonymous; rate-limited 5/min by IP.                                |
-| `ChallengeNode` (with `bootstrap_proof.enrollment_token`) | The token itself proves authorization.                              |
-| `ConnectEdge`                                             | `NodeSecurityToken` Bearer + `SealNodeEnvelope` per stream message. |
-| `RotateEdgeKey`                                           | Dual-signature on the request (old key + new key).                  |
+| Method                                                    | Auth                                                                                                          |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `AttestNode` (with `role = NODE_ROLE_EDGE`)               | Anonymous. Answers `ResourceExhausted` while too many challenges wait for an answer.                       |
+| `ChallengeNode` (with `bootstrap_proof.enrollment_token`) | The token itself proves authorization.                                                                        |
+| `ConnectEdge`                                             | `SealNodeEnvelope`, holding the `NodeSecurityToken`, on the stream's messages.                                |
+| `RotateEdgeKey`                                           | Dual-signature on the request (old key + new key).                                                            |
+| `IssueEnrollmentToken`                                    | Bearer JWT with the scope `node:register`, and the tenant in the `x-aegis-tenant` metadata key.               |
 
 Edge-mode RPCs are permitted on `NodeClusterService` instances with `role = Controller`, `Hybrid`, or `RelayCoordinator`. They are rejected on `Worker`-only nodes.
 
@@ -307,13 +311,11 @@ Edge-mode RPCs are permitted on `NodeClusterService` instances with `role = Cont
 The standard gRPC health protocol is exposed:
 
 ```bash
-grpcurl -insecure relay.example.com:443 grpc.health.v1.Health/Check
+grpc_health_probe -addr=relay.example.com:443 -tls
 ```
 
 ```text
-{
-  "status": "SERVING"
-}
+status: SERVING
 ```
 
 The Relay's readiness probe is wired to this endpoint in the standard pod manifest.

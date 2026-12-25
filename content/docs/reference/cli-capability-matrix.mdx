@@ -11,12 +11,22 @@ This page reflects the implemented `aegis` command surface and its relationship 
 
 | Command             | Subcommands / Shape                                                                                                                                                                          |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `aegis daemon`      | `start`, `stop`, `status`, `install`, `uninstall`                                                                                                                                            |
-| `aegis fuse-daemon` | `start`, `stop`, `status`                                                                                                                                                                    |
-| `aegis agent`       | `deploy`, `list`, `show`, `remove`, `logs`, `generate --input ...`                                                                                                                           |
+| `aegis daemon`      | `start`, `stop`, `status`, `install`, `uninstall`, `vault-orphans` |
+| `aegis fuse-daemon` | `start`, `status` |
+| `aegis agent`       | `deploy`, `list`, `show`, `run`, `archive`, `unarchive`, `versions`, `promote`, `demote`, `logs`, `generate --input ...` |
 | `aegis task`        | `execute`, `status`, `logs`, `cancel`, `remove`, `list`                                                                                                                                      |
-| `aegis workflow`    | `validate`, `deploy`, `deploy --force`, `run`, `run --wait`, `list`, `executions list`, `executions get`, `signal`, `cancel`, `remove`, `describe`, `logs`, `delete`, `generate --input ...` |
-| `aegis node`        | `init`, `join`, `leave`, `peers`                                                                                                                                                             |
+| `aegis workflow`    | `validate`, `deploy`, `run`, `list`, `describe`, `status`, `logs`, `signal`, `cancel`, `remove`, `archive`, `unarchive`, `versions`, `promote`, `demote`, `executions list`, `executions get`, `generate --input ...` |
+| `aegis node`        | `init`, `join`, `peers`, `enrol-token` |
+| `aegis auth`        | `login`, `logout`, `status`, `switch`, `token` |
+| `aegis profile`     | `list`, `show`, `use`, `clear` |
+| `aegis workspace`   | `list`, `use` |
+| `aegis secret`      | `write`, `list`, `delete` |
+| `aegis credential`  | `store`, `connect`, `list`, `get`, `disconnect`, `delete`, `grant add`, `grant list`, `grant revoke` |
+| `aegis db`          | `query --file ...` |
+| `aegis host-state`, `aegis provider-state` | `list`, `get`, `plan`, `apply` |
+| `aegis seal`        | `invoke`, `send` |
+| `aegis platform`    | `trust-bundle --check ...` |
+| `aegis edge`        | See [Edge Tier](#edge-tier) |
 | `aegis config`      | `show`, `validate`, `generate`                                                                                                                                                               |
 | stack lifecycle     | `init`, `up`, `down`, `restart`, `status`, `update`, `uninstall`                                                                                                                             |
 
@@ -27,9 +37,9 @@ Structured output is available on commands that return a bounded result set. Use
 | Command Group                                                                                                      | Structured Output | Notes                                                                                        |
 | ------------------------------------------------------------------------------------------------------------------ | ----------------- | -------------------------------------------------------------------------------------------- |
 | `aegis daemon status`                                                                                              | Yes               | Summary object suitable for JSON/YAML.                                                       |
-| `aegis agent list/show/deploy/remove`                                                                              | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
+| `aegis agent list/show/deploy/archive`                                                                              | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
 | `aegis task execute/status/list/cancel/remove`                                                                     | Yes               | `logs` and `--follow` modes remain stream-oriented.                                          |
-| `aegis workflow validate/deploy/deploy --force/run/run --wait/list/executions list/executions get/describe/delete` | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
+| `aegis workflow validate/deploy/deploy --force/run/run --wait/list/executions list/executions get/describe/archive` | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
 | `aegis node init/join/peers`                                                                                       | Yes               | Finite bootstrap and inspection results.                                                     |
 | `aegis config show/validate`                                                                                       | Yes               | `config generate` uses `--out <path>` instead of `--output`.                                 |
 | `aegis status`                                                                                                     | Yes               | Local and cluster status both return summaries.                                              |
@@ -77,7 +87,7 @@ Only part of the CLI has a direct MCP management-tool equivalent. Local stack li
 | **Task Management**                                    |                                                           |                                                                          |
 | `aegis task execute <agent> [--version <semver>]`      | `aegis.task.execute`                                      | Execute an agent task                                                    |
 | `aegis task status <execution_id>`                     | `aegis.task.status`                                       | Check execution progress and outcome                                     |
-| `aegis task wait <execution_id> [--timeout <seconds>]` | `aegis.task.wait`                                         | Block until execution reaches terminal state                             |
+| `aegis task execute <agent> --wait`                    | `aegis.task.wait`                                         | Block until execution reaches terminal state                             |
 | `aegis task list`                                      | `aegis.task.list`                                         | List recent task executions                                              |
 | `aegis task logs <execution_id>`                       | `aegis.task.logs`                                         | Retrieve task execution event log                                        |
 | `aegis task cancel <execution_id>`                     | `aegis.task.cancel`                                       | Stop a running execution                                                 |
@@ -89,9 +99,9 @@ Only part of the CLI has a direct MCP management-tool equivalent. Local stack li
 The CLI also exposes commands with no current MCP counterpart:
 
 - `aegis daemon start|stop|install|uninstall`
-- `aegis fuse-daemon start|stop|status`
+- `aegis fuse-daemon start|status`
 - `aegis init|up|down|restart|status|update|uninstall`
-- `aegis node init|join|leave|peers`
+- `aegis node init|join|peers|enrol-token`
 - `aegis workflow run --wait`
 
 ---
@@ -117,7 +127,6 @@ For automation, prefer the CLI's structured `--output` contract on the commands 
 
 | Capability                                  | API Path                                            |
 | ------------------------------------------- | --------------------------------------------------- |
-| Workflow execution status/detail            | `aegis.workflow.executions.get`                     |
 | Stimulus ingestion                          | `POST /v1/webhooks/{source}`                        |
 | Swarm-specific lifecycle operations         | Use execution/event APIs and orchestration services |
 | Volume-specific listing/deletion operations | Use storage/volume management APIs                  |
@@ -133,15 +142,13 @@ The `aegis edge` family of subcommands operates on user-installed edge daemons a
 | Daemon enrollment                   | `aegis edge enroll <token>`                                  |
 | Daemon local status                 | `aegis edge status`                                          |
 | Daemon revocation and local cleanup | `aegis edge logout --workspace <ws>`                         |
-| Service-manager unit install        | `aegis edge service install\|uninstall\|reinstall`           |
-| List edges (operator)               | `aegis edge ls [--tag] [--label] [--connected]`              |
+| Service-manager unit install        | `aegis edge service install\|uninstall\|restart\|status\|logs` |
+| List edges (operator)               | `aegis edge ls [--tag]`                                       |
 | Tag mutation                        | `aegis edge tag add\|rm <node-id> <tag>... --workspace <ws>` |
 | Group CRUD                          | `aegis edge group ls\|create\|set-pinned\|rm`                |
 | Fleet target preview                | `aegis edge fleet preview --target <expr>`                   |
 | Fleet dispatch                      | `aegis edge fleet run --target <expr> --tool <name> ...`     |
 | Fleet cancellation                  | `aegis edge fleet cancel <fleet-command-id>`                 |
-| Fleet history                       | `aegis edge fleet runs`                                      |
-| Fleet-wide key rotation             | `aegis edge fleet keys rotate --target <expr>`               |
 | Daemon key rotation                 | `aegis edge keys rotate`                                     |
 | Force token refresh                 | `aegis edge token refresh`                                   |
 | Operator-side revocation            | `aegis edge keys revoke-remote <node-id> --workspace <ws>`   |

@@ -23,9 +23,12 @@
 # work, and no state does it. GitHub's workflow_dispatch of a ref is a
 # manual run of the pipeline on a cut.
 #
-# Until the cutover this file deploys nothing: a shadow run has no
-# environment and no secret (zaru ADR-0229 D1.3), so DEPLOY stops at its
-# token check, and GitHub's deploy.yml stays the deploy.
+# What a cut does follows the tree's migration record (Carbon Forge ADR-0229
+# D1.3 and D1.6). While the record is short of `cut_over`, a run a cut starts
+# is a shadow: it gets no environment and no secret, and deploys nothing. A
+# tree with no record counts as not migrating: a run a cut starts there is no
+# shadow, and it deploys. GitHub's deploy.yml stays the deploy until the
+# cutover, so this pipeline stays paused until the tree has its record.
 #
 # The commit. The first state renders the cut's archive (ADR-149 C2): its
 # commit is SHA, the commit GitHub's archive holds, given to Pages as the
@@ -62,6 +65,9 @@ spec:
     labels:
       pipeline: deploy
   spec:
+    # Each environment's review may wait 72 hours, and a run with no timeout of
+    # its own ends at 6 (AEGIS ADR-015, Update of 2026-12-23): production's review, and eight hours for the run.
+    timeout: 80h
     initial_state: RENDER
     storage:
       shared_volumes:
@@ -205,7 +211,7 @@ spec:
           SITE_URL: https://docs.100monkeys.ai
           # The 100monkeys AI, Inc. account, set so wrangler never has to choose one.
           CLOUDFLARE_ACCOUNT_ID: 7f696bea9939feff1d6d2d902be9bc3c
-          CLOUDFLARE_API_TOKEN: ((secret.aegis-docs/cloudflare#pages_token))
+          CLOUDFLARE_API_TOKEN: ((secret.cloudflare/aegis-docs-pages-deploy#token))
           WRANGLER_SEND_METRICS: 'false'
           WRANGLER_OUTPUT_FILE_PATH: /tmp/wrangler-output.json
         volumes:

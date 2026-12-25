@@ -50,7 +50,9 @@ Supported structured-output commands include agent, task, workflow, node, config
 | `aegis task`           | Execute agents and inspect execution records.                                   |
 | `aegis node`           | Perform cluster node bootstrap and peer operations.                             |
 | `aegis config`         | Show, validate, or generate config files.                                       |
-| `aegis agent`          | Deploy, inspect, remove, log, or generate agents.                               |
+| `aegis agent`          | Deploy, run, inspect, archive, log, or generate agents.                         |
+| `aegis credential`     | Store and share provider credentials: API keys and OAuth accounts.              |
+| `aegis platform`       | Check a deployed trust bundle against the platform CA.                          |
 | `aegis workflow`       | Validate, deploy, run, inspect, signal, cancel, remove, and generate workflows. |
 | `aegis update`         | Pull images, restart services, run migrations, and refresh built-ins.           |
 | `aegis init`           | Guided first-time setup wizard.                                                 |
@@ -262,6 +264,8 @@ Delete a secret, or with `--field`, one field of it. Waits for your answer, as a
 aegis secret delete github/deploy --field token
 ```
 
+`--store` names the store as it does for a write, and `--wait-seconds` (default `900`) is how long to wait for your answer.
+
 ---
 
 ## `aegis db`
@@ -450,23 +454,17 @@ Starts the host-side FUSE daemon. The daemon connects to the orchestrator's gRPC
 ```bash
 aegis fuse-daemon start
 aegis fuse-daemon start --orchestrator-url grpc://localhost:50051
-aegis fuse-daemon start --mount-prefix /tmp/aegis-fuse
+aegis fuse-daemon start --mount-prefix /tmp/aegis-fuse-mounts
 aegis fuse-daemon start --listen-addr 127.0.0.1:50053
 ```
 
 | Flag                 | Default                  | Description                                                                      |
 | -------------------- | ------------------------ | -------------------------------------------------------------------------------- |
-| `--orchestrator-url` | `grpc://localhost:50051` | gRPC endpoint of the orchestrator to proxy FSAL operations through.              |
-| `--mount-prefix`     | `/tmp/aegis-fuse`        | Host directory under which per-volume FUSE mountpoints are created.              |
-| `--listen-addr`      | `127.0.0.1:50053`        | Address the FUSE daemon listens on for mount/unmount RPCs from the orchestrator. |
+| `--orchestrator-url` | `grpc://127.0.0.1:50051` | gRPC endpoint of the orchestrator to proxy FSAL operations through. |
+| `--mount-prefix` | `/tmp/aegis-fuse-mounts` | Host directory under which per-volume FUSE mountpoints are created. |
+| `--listen-addr` | `0.0.0.0:50053` | Address the FUSE daemon listens on for mount and unmount calls from the orchestrator. |
 
-### `aegis fuse-daemon stop`
-
-Stops the running FUSE daemon, unmounting all active FUSE mountpoints.
-
-```bash
-aegis fuse-daemon stop
-```
+The process runs in the foreground; stop it with Ctrl-C or through the service manager that started it.
 
 ### `aegis fuse-daemon status`
 
@@ -545,6 +543,8 @@ aegis restart
 aegis restart --profile temporal
 ```
 
+`--dir <path>` names the stack directory (default `~/.aegis`), and `--profile <name>` one Compose profile.
+
 ### `aegis update`
 
 Refreshes the stack: pull images, restart services, run database migrations, and optionally re-deploy built-in agents and workflows.
@@ -599,6 +599,8 @@ Stops the local stack, removes volumes, and deletes the working directory.
 aegis uninstall
 aegis uninstall --yes
 ```
+
+`--dir <path>` names the stack directory (default `~/.aegis`). `--yes` (`-y`) skips the confirmation.
 
 `aegis uninstall` removes the local stack data directory.  
 `aegis daemon uninstall` only removes the daemon service registration.
@@ -699,6 +701,26 @@ aegis agent logs python-coder --verbose
 | `--errors`, `-e`  | `false` | Show only error entries.                           |
 | `--verbose`, `-v` | `false` | Include verbose log output such as prompt details. |
 
+### `aegis agent run <AGENT>`
+
+Runs a deployed agent, named by UUID or name.
+
+```bash
+aegis agent run python-coder --intent "Write a primality check." --follow
+aegis agent run python-coder --param language=python --wait
+```
+
+| Flag                            | Default | Description                                                                         |
+| ------------------------------- | ------- | ----------------------------------------------------------------------------------- |
+| `--intent <text>`               | none    | Natural-language steering for this execution.                                       |
+| `--input <json>`, `-i`          | none    | Structured input.                                                                   |
+| `--param <key=value>`, `-p`     | none    | One input value. Repeatable.                                                        |
+| `--attachments <json>`          | none    | File references, as for [`aegis task execute`](#aegis-task-execute-agent).          |
+| `--attachment <volume_id:path>` | none    | Shorthand for one file. Repeatable. Not together with `--attachments`.              |
+| `--version <version>`           | latest  | The agent version to run.                                                           |
+| `--follow`, `-f`                | `false` | Stream execution logs.                                                              |
+| `--wait`, `-w`                  | `false` | Block until the execution completes.                                                |
+
 ### `aegis agent generate --input <text>`
 
 Runs the built-in agent generator flow and deploys the generated manifest.
@@ -741,6 +763,8 @@ aegis task execute pdf-summarizer --attachments @refs.json
 | `--context <dict>`              | none         | Context override dictionary as inline JSON/YAML or `@file`. Must deserialize to an object.                                                                                                                                                                                                                                                      |
 | `--attachments <json>`          | none         | File references in the canonical JSON form. Inline JSON array of `AttachmentRef` objects (`[{"volume_id":"...","path":"...","name":"...","mime_type":"...","size":N,"sha256":"..."}]`) or `@file` to read from disk. The receiving agent must declare `attachments` in `spec.input_schema` and include `aegis.attachment.read` in `spec.tools`. |
 | `--attachment <volume_id:path>` | none         | Shorthand. Repeatable. Each occurrence names one file by `volume_id` and `path` within the volume; the CLI stat-s the file via the orchestrator's volume metadata API and constructs the corresponding `AttachmentRef` (filling in `name`, `mime_type`, `size`, and `sha256`). Mutually exclusive with `--attachments`.                         |
+| `--intent <text>` | none | Natural-language steering for the agent. |
+| `--version <version>` | latest | The agent version to run. |
 | `--wait`, `-w`                  | `false`      | Block until the execution completes.                                                                                                                                                                                                                                                                                                            |
 | `--follow`, `-f`                | `false`      | Stream execution logs.                                                                                                                                                                                                                                                                                                                          |
 
@@ -798,6 +822,8 @@ aegis task list --limit 50
 aegis task list --output table
 ```
 
+`--limit` (`-l`) defaults to `20`.
+
 ---
 
 ## `aegis workflow`
@@ -824,6 +850,7 @@ aegis workflow deploy ./deploy-web.yaml --acknowledge-warnings
 | Flag                     | Default | Description                                                    |
 | ------------------------ | ------- | -------------------------------------------------------------- |
 | `--force`                | `false` | Overwrite an existing workflow with the same name and version. |
+| `--scope <scope>` | `tenant` | Visibility: `tenant` or `global`. |
 | `--acknowledge-warnings` | `false` | Acknowledge, without a prompt, the warning of every infrastructure tool the version runs with `approval: unattended`. |
 
 A version that runs `aegis.host_state.apply`, `aegis.provider_state.apply` or `aegis.edge.fleet.invoke` unattended shows each tool's warning and asks you to confirm it before it registers. With no terminal and no `--acknowledge-warnings`, the deploy is refused with the warnings. See [A run's approvals](/docs/reference/workflow-manifest#a-runs-approvals-approval-and-specapprovals).
@@ -841,8 +868,6 @@ aegis workflow run dev-pipeline --blackboard @blackboard.yaml
 aegis workflow run dev-pipeline --param branch=main --param env=staging --follow
 aegis workflow run dev-pipeline --wait
 aegis workflow run dev-pipeline --input @input.yaml --output json
-aegis workflow run review-pipeline --attachment 1bcd...:reports/q3.pdf
-aegis workflow run review-pipeline --attachments @refs.json
 ```
 
 | Flag                            | Default      | Description                                                                                                                                                                                                         |
@@ -850,8 +875,8 @@ aegis workflow run review-pipeline --attachments @refs.json
 | `--input <json>`, `-i`          | empty object | Workflow input as inline JSON/YAML or `@file`. Must deserialize to an object.                                                                                                                                       |
 | `--param <key=value>`, `-p`     | none         | Individual workflow input values merged into the input object. Values are parsed as JSON when possible, otherwise treated as strings.                                                                               |
 | `--blackboard <dict>`           | none         | Startup blackboard override dictionary as inline JSON/YAML or `@file`. Must deserialize to an object.                                                                                                               |
-| `--attachments <json>`          | none         | File references in the canonical JSON form. Inline JSON array of `AttachmentRef` objects or `@file`. Forwarded to every agent state that declares `attachments` in its `input_schema`.                              |
-| `--attachment <volume_id:path>` | none         | Shorthand. Repeatable. Each occurrence names one file by `volume_id` and `path`; the CLI resolves it to a full `AttachmentRef` via the orchestrator's volume metadata API. Mutually exclusive with `--attachments`. |
+| `--intent <text>` | none | Natural-language steering for this execution. |
+| `--version <version>` | latest | The workflow version to run. |
 | `--follow`, `-f`                | `false`      | Stream workflow logs after the execution starts.                                                                                                                                                                    |
 | `--wait`, `-w`                  | `false`      | Block until the workflow execution completes.                                                                                                                                                                       |
 
@@ -868,6 +893,8 @@ aegis workflow list --label team=platform
 aegis workflow list --output json
 ```
 
+`--scope <scope>` lists one scope, `global` or `tenant`, and `--visible` lists every workflow you can run, your workspace's and the global ones.
+
 ### `aegis workflow executions list`
 
 Lists recent workflow executions. The workflow filter accepts either a workflow UUID or a
@@ -875,10 +902,12 @@ workflow name, and the long view resolves the associated workflow metadata when 
 
 ```bash
 aegis workflow executions list
-aegis workflow executions list --workflow-id a1b2c3d4-0000-0000-0000-000000000001
+aegis workflow executions list --workflow a1b2c3d4-0000-0000-0000-000000000001
 aegis workflow executions list --limit 50 --long
 aegis workflow executions list --output json
 ```
+
+`--limit` defaults to `20`.
 
 ### `aegis workflow executions get <EXECUTION_ID>`
 
@@ -887,6 +916,14 @@ Shows the current status, blackboard, and execution metadata for a single workfl
 ```bash
 aegis workflow executions get a1b2c3d4-2222-0000-0000-000000000001
 aegis workflow executions get a1b2c3d4-2222-0000-0000-000000000001 --output json
+```
+
+### `aegis workflow status <EXECUTION_ID>`
+
+Shows the status of one workflow execution.
+
+```bash
+aegis workflow status a1b2c3d4-2222-0000-0000-000000000001
 ```
 
 ### `aegis workflow signal <EXECUTION_ID>`
@@ -931,7 +968,7 @@ aegis workflow describe dev-pipeline --output json
 
 Prints or streams workflow execution logs from the persisted workflow event stream.
 Use `--follow` to tail live events, `--transitions` to focus on state changes, and `--verbose`
-to include resolved workflow and execution metadata.
+to include resolved workflow and execution metadata. `--errors-only` shows only failures.
 
 ```bash
 aegis workflow logs a1b2c3d4-2222-0000-0000-000000000001
@@ -964,6 +1001,15 @@ Lists every version of the workflow, newest first, with its status (`active` or 
 aegis workflow versions dev-pipeline
 ```
 
+### `aegis workflow promote <name>` and `aegis workflow demote <name>`
+
+Change which workspaces see a workflow. `--to` is required: `global` or `tenant` for `promote`, `tenant` for `demote`.
+
+```bash
+aegis workflow promote dev-pipeline --to global
+aegis workflow demote dev-pipeline --to tenant
+```
+
 ### `aegis workflow generate --input <text>`
 
 Runs the built-in workflow generator flow and deploys the resulting workflow.
@@ -973,6 +1019,29 @@ creates missing agents, those manifests are persisted under `.aegis/generated/ag
 ```bash
 aegis workflow generate --input "Create a CI/CD workflow: build, test, and deploy a Rust service."
 aegis workflow generate --input "Create a human-approval gated release workflow" --follow
+```
+
+---
+
+## `aegis credential`
+
+Provider credentials you store once and grant to the agents and workflows that use them. See [credential resolution](/docs/gateway/credential-resolution) for how a call finds one.
+
+| Command                                                      | What it does                                                                                   |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `aegis credential store --provider <name> --label <label>`   | Store an API key, read from `--from-file` or from piped standard input, never from an argument. |
+| `aegis credential connect --provider <name> --redirect-uri <uri>` | Start an OAuth sign-in at a provider.                                                     |
+| `aegis credential list`                                      | List the credentials you can use.                                                              |
+| `aegis credential get <id>`                                  | Show one credential.                                                                           |
+| `aegis credential delete <id>`                               | Delete one. `disconnect` does the same.                                                        |
+| `aegis credential grant add <id> --target-type <type>`       | Grant it to an `agent`, a `workflow` or `all_agents`. The first two need `--target-id <uuid>`. |
+| `aegis credential grant list <id>`                           | List its grants.                                                                               |
+| `aegis credential grant revoke <id> <grant-id>`              | Revoke one grant.                                                                              |
+
+`store` takes `--scope`: `personal` (the default) or `team:<uuid>`.
+
+```bash
+aegis credential store --provider openai --label "CI key" --from-file ./openai.key
 ```
 
 ---
@@ -1000,6 +1069,14 @@ Runs the controller attestation and challenge handshake.
 aegis node join https://aegis-controller.internal:50056
 ```
 
+### `aegis node enrol-token --node-id <uuid>`
+
+On the controller, issues a single-use enrolment token for one worker and prints it once. Put it in the worker's `spec.cluster.controller.token`. `--ttl-hours` is how long it stays valid, 1 to 168 (default `24`).
+
+```bash
+aegis node enrol-token --node-id 7a3b2f10-0000-4000-8000-000000000001
+```
+
 ### `aegis node leave`
 
 This command name exists, but the current single-node baseline returns an error instead of performing deregistration.
@@ -1018,6 +1095,18 @@ aegis node peers --output json
 ```
 
 This command has no CLI filters.
+
+---
+
+## `aegis platform`
+
+### `aegis platform trust-bundle --check <file>`
+
+Checks a deployed trust bundle against the platform CA. It exits non-zero when the bundle does not verify the certificates the CA issues now. Run it where the orchestrator runs.
+
+```bash
+aegis platform trust-bundle --check /etc/aegis/platform-ca.pem
+```
 
 ---
 
@@ -1072,14 +1161,15 @@ The `aegis edge` family is an exception — it publishes a stable exit-code cont
 
 The `aegis` CLI's node-related commands split into two distinct categories. Both operate on `NodeClusterService` but address different topologies.
 
-### Orchestrator Cluster (`aegis cluster`, `aegis node`)
+### Orchestrator Cluster (`aegis node`)
 
 Commands for managing the **internal cluster** — controllers, workers, hybrid nodes that form the AEGIS execution plane. These are tenant-agnostic infrastructure nodes.
 
-- `aegis cluster nodes` — list cluster members.
-- `aegis cluster push-config <node-id>` — push a hierarchical config delta.
-- `aegis node attest` — re-attest a worker.
-- `aegis node forward-execution` — route an execution to a specific worker.
+- `aegis node init` — generate the node's Ed25519 identity keypair.
+- `aegis node join <endpoint>` — attest and register with a controller.
+- `aegis node leave` — not available yet; it answers with an error.
+- `aegis node peers` — list the cluster's registered peers.
+- `aegis node enrol-token --node-id <uuid>` — on the controller, issue a single-use enrolment token for a worker.
 
 ### Edge Daemon (`aegis edge`)
 

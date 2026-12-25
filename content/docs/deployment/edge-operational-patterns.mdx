@@ -29,26 +29,23 @@ A daemon is `Unhealthy` when no heartbeat has arrived within `stale_threshold_se
 ### From the CLI
 
 ```bash
-aegis edge ls --connected            # only Connected hosts
-aegis edge ls --output json          # full record per host
-aegis edge status                    # local view from the host itself
+aegis edge ls                        # every host, with its status
+aegis edge ls --output json          # the same as JSON
+aegis edge status                    # on the host: is it enrolled?
 ```
 
 ### From metrics
 
-The controller / Relay exposes Prometheus metrics for the edge surface:
+A relay serves these Prometheus metrics:
 
-| Metric                                               | Type      | Meaning                                     |
-| ---------------------------------------------------- | --------- | ------------------------------------------- |
-| `aegis_edge_daemons_total{status,tenant}`            | Gauge     | Count of edge daemons by status and tenant. |
-| `aegis_edge_stream_seconds_total`                    | Counter   | Aggregate stream lifetime.                  |
-| `aegis_edge_heartbeats_total{tenant}`                | Counter   | Heartbeat events received.                  |
-| `aegis_edge_commands_dispatched_total{tool,outcome}` | Counter   | Per-tool dispatch outcomes.                 |
-| `aegis_edge_command_duration_seconds{tool}`          | Histogram | Per-tool dispatch latency.                  |
-| `aegis_edge_fleet_runs_total{outcome}`               | Counter   | Fleet runs by outcome.                      |
-| `aegis_edge_fleet_targets_skipped_total{reason}`     | Counter   | Per-skip-reason counts.                     |
+| Metric                                                 | Type      | Meaning                                     |
+| ------------------------------------------------------ | --------- | ------------------------------------------- |
+| `aegis_relay_edge_nodes_connected`                     | Gauge     | Edge nodes connected to this relay.         |
+| `aegis_relay_messages_forwarded_total{direction,result}` | Counter | Messages forwarded, by outcome.             |
+| `aegis_relay_message_duration_seconds`                 | Histogram | Forwarding latency.                         |
+| `aegis_relay_handshake_failures_total{reason}`         | Counter   | Handshakes that failed.                     |
 
-Standard alerting: fire on `aegis_edge_daemons_total{status="Unhealthy"} > 0` for more than 5 minutes, or on the rate of `aegis_edge_commands_dispatched_total{outcome!="ok"}` exceeding a threshold.
+There are no metrics per host, per tool or per fleet run. For the state of one host, use `aegis edge ls` or Zaru.
 
 ---
 
@@ -68,16 +65,16 @@ Logs are JSON-formatted by default. Each line carries `timestamp`, `level`, `nod
 
 ### Streaming logs back to AEGIS
 
-If the daemon's merged config includes an OTLP exporter pointing at your platform's collector (typically `otel.example.com:4317`), the daemon ships logs and traces back automatically. Same shape as orchestrator and worker telemetry; same retention, same alerts.
+If the daemon's config file includes an OTLP exporter pointing at your platform's collector (typically `otel.example.com:4317`), the daemon ships logs and traces back automatically. Same shape as orchestrator and worker telemetry; same retention, same alerts.
 
 ```yaml
 # In ~/.aegis/edge/aegis-config.yaml
-observability:
-  otlp:
-    endpoint: otel.example.com:4317
-    insecure: false
-    headers:
-      x-tenant-id: ${tenant_id}
+spec:
+  observability:
+    logging:
+      otlp_endpoint: "https://otel.example.com:4317"
+      otlp_headers:
+        x-tenant-id: "<tenant id>"
 ```
 
 Network policy permitting, the OTLP egress reuses the daemon's existing TLS connection budget. If your network blocks OTLP egress, the daemon falls back to local logs and you ship them out-of-band.
@@ -116,10 +113,11 @@ If you ship daemon binaries from a known location on each host (typical for mana
 ```bash
 aegis edge fleet run \
   --target tags=managed-fleet \
-  --tool cmd.run --arg cmd="/opt/aegis/upgrade.sh && systemctl --user restart aegis-edge.service" \
+  --tool cmd.run --args '{"cmd":"/opt/aegis/upgrade.sh && systemctl --user restart aegis-edge.service"}' \
   --mode rolling=5 \
   --on-error stop-after=1 \
-  --deadline 120s
+  --deadline-secs 120 \
+  --workspace <ws>
 ```
 
 For unmanaged fleets, the daemon owners run the update themselves on a cadence.
@@ -181,14 +179,17 @@ aegis edge keys revoke-remote <node-id> --workspace <ws>  # if you can't reach t
 ### Suspected key leak (blast radius)
 
 ```bash
-# Rotate every potentially-affected daemon.
-aegis edge fleet keys rotate \
-  --target tags=AnyOf(potentially-affected,prod) \
-  --mode rolling=10 \
-  --on-error continue
+# List the affected hosts.
+aegis edge ls --tag prod
+
+# On each host you still trust:
+aegis edge keys rotate
+
+# For each host you do not trust, or cannot reach:
+aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
-If the blast radius is unclear, target `all`. Fleet rotation is bounded; rotating the entire fleet is the right answer in genuine emergencies.
+If the blast radius is unclear, revoke every host you cannot vouch for. A revoked host needs a new enrollment token to come back.
 
 ### Daemon won't reconnect
 
@@ -224,12 +225,11 @@ There is no "transfer" operation by design — the binding is an identity claim,
 
 ## Health metrics worth alerting on
 
-| Alert                      | Condition                                                              | Action                              |
-| -------------------------- | ---------------------------------------------------------------------- | ----------------------------------- |
-| Daemon Unhealthy           | `aegis_edge_daemons_total{status="Unhealthy"} > 0` for 5m              | Investigate per-daemon              |
-| High dispatch failure rate | `rate(aegis_edge_commands_dispatched_total{outcome!="ok"}[5m]) > 0.05` | Look at logs, recent config changes |
-| Heartbeat starvation       | `rate(aegis_edge_heartbeats_total[5m]) ≈ 0`                            | Network issue or Relay outage       |
-| Fleet runs halting         | `rate(aegis_edge_fleet_runs_total{outcome="halted"}[1h]) > 0`          | Inspect halt reasons                |
+| Alert                | Condition                                                                 | Action                                      |
+| -------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
+| Hosts dropped off    | `aegis_relay_edge_nodes_connected` falls below the number you expect      | Compare with `aegis edge ls`                |
+| Forwarding errors    | `rate(aegis_relay_messages_forwarded_total{result="error"}[5m]) > 0.05`   | Look at the relay's logs, recent changes    |
+| Handshakes failing   | `rate(aegis_relay_handshake_failures_total[5m]) > 0`                      | Check the daemon's version and credentials  |
 
 ---
 

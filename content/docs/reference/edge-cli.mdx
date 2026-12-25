@@ -17,9 +17,10 @@ For step-by-step guides, see [edge host setup](/docs/zaru/edge-host-setup), [edg
 
 ```text
 # Daemon-side (runs on the user's host)
-aegis edge enroll <token> [--config <path>] [--no-service]
+aegis edge enroll <token> [--state-dir <path>] [--no-service]
 aegis edge status [--output json|yaml|table]
 aegis edge logout --workspace <ws> [--no-server] [--no-service] [--force]
+aegis edge daemon [--state-dir <path>] [--config <path>] [--once]
 aegis edge service install [--force] [--keep-existing] [--non-interactive]
 aegis edge service uninstall
 aegis edge service status
@@ -27,27 +28,36 @@ aegis edge service restart
 aegis edge service logs [--follow] [--lines N]
 
 # Operator-side (runs anywhere with a Zaru-issued user token)
-aegis edge ls [--tag T]... [--label K=V]... [--connected] [--output json|yaml|table]
+aegis edge ls [--tag T]... [--output json|yaml|table]
 aegis edge tag add|rm <node-id> <tag>... --workspace <ws>
 
-aegis edge group ls [--output json|yaml|table]
+aegis edge group ls
 aegis edge group create <name> --selector <expr> --workspace <ws>
 aegis edge group set-pinned <group-id> --members <node-id>... --workspace <ws>
 aegis edge group rm <group-id> --workspace <ws>
 
 # Fleet operations
-aegis edge fleet preview --target <expr> [--output json|yaml|table]
+aegis edge fleet preview --target <expr>
 aegis edge fleet run --target <expr> --tool <name> [--args '<json>'] \
                      [--mode sequential|parallel|rolling=N]    \
                      [--max-concurrency N] [--on-error fail-fast|continue|stop-after=N] \
                      [--require-min N] [--deadline-secs 60] --workspace <ws>
 aegis edge fleet cancel <fleet-command-id> --workspace <ws>
-aegis edge fleet runs [--output json|yaml|table]
-aegis edge fleet keys rotate --target <expr> [...same flags as run]
+
+# Hubs, spokes and daemon releases
+aegis edge spoke register --name <n> --hub <node-id> --address <host> --user <u> \
+                          --host-key <key> --ssh-key <path#field> [--ssh-port 22] \
+                          [--daemon <node-id>] [--tag T]... --workspace <ws>
+aegis edge spoke list --workspace <ws>
+aegis edge ring declare --name <n> --member <node-id>... \
+                        [--grace-seconds N] [--hold-seconds N] --workspace <ws>
+aegis edge ring list --workspace <ws>
+aegis edge daemon release --url <https-url> --sha256 <hex> --target <expr> \
+                          [--wait-seconds 3600] --workspace <ws>
 
 # Key & token rotation
 aegis edge keys rotate [--keep-old <duration>] [--force]
-aegis edge token refresh
+aegis edge token refresh [--state-dir <path>]
 aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
@@ -77,8 +87,8 @@ aegis edge enroll <token> [flags]
 
 | Flag                         | Description                                                                                                 |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `--config <path>`            | Path to write the merged `aegis-config.yaml` (default `~/.aegis/edge/aegis-config.yaml`).                   |
-| `--non-interactive`          | Fail rather than prompt for any bootstrap conflict.                                                         |
+| `--state-dir <path>`         | The local edge state directory (default `~/.aegis/edge`). The key, the token and `aegis-config.yaml` are written there. |
+| `--non-interactive`          | Accepted; the command never prompts. An existing key or configuration file stops it unless `--force` or `--keep-existing` is given. |
 | `--force`                    | Assume **Overwrite** for every conflict.                                                                    |
 | `--keep-existing`            | Assume **Reuse** for every conflict. Fails if a Reuse decision would be unsafe (e.g. mismatched `node_id`). |
 | `--dry-run`                  | Print the bootstrap plan without writing files or contacting the server.                                    |
@@ -86,7 +96,7 @@ aegis edge enroll <token> [flags]
 | `--no-service`               | Skip the post-enrollment OS service install. Use when you run your own supervisor.                          |
 | `--output json\|yaml\|table` | Output format for the bootstrap plan. Default `table`.                                                      |
 
-**Behavior:** see the [bootstrap prompt matrix in `edge-config`](/docs/reference/edge-config#bootstrap-prompt-matrix).
+**Behavior:** see [what enrollment writes](/docs/reference/edge-config#what-enrollment-writes).
 
 **Example:**
 
@@ -96,7 +106,7 @@ aegis edge enroll eyJhbGc...3Q --output json
 
 ### `aegis edge status`
 
-Show the daemon's current connection state, tenant binding, and capabilities. Reads local state and queries the server for liveness.
+Show whether this machine is enrolled. The command reads the local state in `~/.aegis/edge` and does not ask the server; to see whether the daemon is connected, use `aegis edge ls` or Zaru.
 
 ```bash
 aegis edge status [--output json|yaml|table]
@@ -105,21 +115,25 @@ aegis edge status [--output json|yaml|table]
 **Example output:**
 
 ```text
-node_id:        n-7a3b2f...
-tenant:         u-8d1c... (personal)
-status:         Connected
-since:          2026-04-28T14:32:11Z
-endpoint:       relay.example.com:443
-heartbeat_age:  4s
-key_fingerprint: SHA256:Lc8j...
-token_expires:  2026-05-28T14:32:11Z
-capabilities:
-  os:           linux
-  arch:         x86_64
-  local_tools:  [shell, docker, kubectl]
-  labels:       { region: home }
-  tags:         [home-server]
+aegis edge status
+  state_dir       : /home/you/.aegis/edge
+  config          : /home/you/.aegis/edge/aegis-config.yaml
+  enrolled        : yes
 ```
+
+### `aegis edge daemon`
+
+Run the edge daemon in the foreground: open the stream, send heartbeats and reconnect when it closes. The service unit runs this command, so you need it only with your own supervisor or to look into a fault.
+
+```bash
+aegis edge daemon [--state-dir <path>] [--config <path>] [--once]
+```
+
+| Flag                 | Description                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `--state-dir <path>` | The local edge state directory (default `~/.aegis/edge`).                            |
+| `--config <path>`    | The configuration file (default `aegis-config.yaml` in the state directory).         |
+| `--once`             | Make one connection attempt, and exit when it fails or the stream closes. For diagnosis. |
 
 ### `aegis edge logout`
 
@@ -167,7 +181,7 @@ The unit's `ExecStart` is rendered against the currently-running `aegis` binary 
 
 ### `aegis edge ls`
 
-List edge daemons in your tenant, filtered by selector.
+List the edge daemons in your tenant.
 
 ```bash
 aegis edge ls [flags]
@@ -178,9 +192,9 @@ aegis edge ls [flags]
 | Flag                         | Description                                                      |
 | ---------------------------- | ---------------------------------------------------------------- |
 | `--tag <T>`                  | Filter to hosts with tag `T`. May be repeated (AND across tags). |
-| `--label <K=V>`              | Filter to hosts with label `K=V`. May be repeated.               |
-| `--connected`                | Only Connected hosts.                                            |
 | `--output json\|yaml\|table` | Output format. Default `table`.                                  |
+
+Each row carries the host's status. The command also accepts `--label` and `--connected`, but they do not filter the list yet.
 
 ### `aegis edge tag`
 
@@ -204,7 +218,7 @@ aegis edge group set-pinned <group-id> --members <node-id>... --workspace <ws>
 aegis edge group rm <group-id> --workspace <ws>
 ```
 
-The `<expr>` selector grammar matches `--target` (see below); `create` takes a selector expression, not `all` or a single host. `set-pinned` replaces the pinned members with the ones listed. Changes call `aegis.edge.group.create`, `aegis.edge.group.update` and `aegis.edge.group.delete` over SEAL; the group's creator is you, as the session attests. `ls` reads the REST listing.
+The `<expr>` selector grammar matches `--target` (see below); `create` takes a selector expression, not `all` or a single host. `ls` prints JSON. `set-pinned` replaces the pinned members with the ones listed. Changes call `aegis.edge.group.create`, `aegis.edge.group.update` and `aegis.edge.group.delete` over SEAL; the group's creator is you, as the session attests. `ls` reads the REST listing.
 
 ---
 
@@ -217,31 +231,29 @@ The same expression language is used for `--target`, `aegis edge group create --
 | Form                          | Meaning                                   |
 | ----------------------------- | ----------------------------------------- |
 | `@<node-id>`                  | Single node by id.                        |
-| `group:<name>`                | Saved group reference.                    |
 | `all`                         | Every Connected edge of the tenant.       |
 | `os=linux`                    | Match `os` field.                         |
 | `arch=x86_64`                 | Match `arch` field.                       |
 | `tools=docker,kubectl`        | All listed tools must be present (AND).   |
 | `labels=region=us`            | Label `region` equals `us`.               |
-| `labels=Exists(gpu)`          | Label `gpu` is set (any value).           |
-| `labels=In(env,prod,staging)` | Label `env` is one of `prod` / `staging`. |
+| `labels=gpu`                  | Label `gpu` is set (any value).           |
 | `tags=prod`                   | Has tag `prod`.                           |
-| `tags=AnyOf(prod,staging)`    | Has at least one of the listed tags.      |
-| `tags=AllOf(prod,db)`         | Has every listed tag.                     |
-| `tags=NoneOf(decommission)`   | Has none of the listed tags.              |
+| `tags=prod,db`                | Has every listed tag (AND).               |
 
 Multiple fragments combine with **AND**. Whitespace separates fragments:
 
 ```text
-tags=prod tags=AllOf(db,team-platform) os=linux tools=docker
+tags=prod,db,team-platform os=linux tools=docker
 ```
+
+The command line does not write "any of", "none of" or "one of" matches, and does not take a saved group as a target. Build those in Zaru, or name them as the `target` of [`aegis.edge.fleet.invoke`](/docs/reference/mcp-tool-reference), such as `{ "Group": "<group id>" }` or `{ "Selector": { "tags": [{ "NoneOf": ["decommission"] }] } }`. Do not write `tags=NoneOf(…)` here: it is read as the name of a tag.
 
 ### `aegis edge fleet preview`
 
-Resolve a target to a node list **without** dispatching.
+Resolve a target to a node list **without** dispatching. It prints the node ids as a JSON array.
 
 ```bash
-aegis edge fleet preview --target <expr> [--output json|yaml|table]
+aegis edge fleet preview --target <expr>
 ```
 
 ### `aegis edge fleet run`
@@ -288,22 +300,55 @@ The dispatcher broadcasts `Cancel` to every in-flight per-node command. Already-
 
 ### `aegis edge fleet runs`
 
-List fleet run history.
+The orchestrator keeps no history of fleet runs, so this command answers an empty list. The outcome of each host is in the output of the `aegis edge fleet run` that started it.
 
 ```bash
-aegis edge fleet runs [--output json|yaml|table]
+aegis edge fleet runs
 ```
 
-### `aegis edge fleet keys rotate`
+---
 
-Fleet-wide key rotation. Same flags as `aegis edge fleet run`.
+## Hubs, spokes and daemon releases
 
-```bash
-aegis edge fleet keys rotate \
-  --target tags=potentially-affected \
-  --mode rolling=5 \
-  --on-error continue
-```
+A hub is an enrolled edge that reaches other hosts over SSH. The guide is [Hubs and Spokes](/docs/guides/hubs-and-spokes). Every command below needs `--workspace`.
+
+### `aegis edge spoke`
+
+`register` records a host that a hub reaches. `list` lists the workspace's spokes.
+
+| Flag of `register`     | Required | Description                                                                       |
+| ---------------------- | -------- | --------------------------------------------------------------------------------- |
+| `--name <n>`           | yes      | A name unique among the workspace's spokes.                                       |
+| `--hub <node-id>`      | yes      | The hub that reaches it.                                                          |
+| `--address <host>`     | yes      | Its address, as the hub dials it.                                                 |
+| `--user <u>`           | yes      | The SSH user. A user other than `root` applies under `sudo -n`.                   |
+| `--host-key <key>`     | yes      | Its pinned host key, `ssh-ed25519 AAAA…`. Any other key is refused.                |
+| `--ssh-key <ref>`      | yes      | `path#field` of the hub's SSH private key in host-state secrets, never the key.   |
+| `--ssh-port <N>`       | no       | Its SSH port (default 22).                                                        |
+| `--daemon <node-id>`   | no       | The edge daemon the host already runs, when it runs one.                          |
+| `--tag <T>`            | no       | A tag a target selector matches. May be repeated.                                 |
+
+### `aegis edge ring`
+
+`declare` makes a ring of hubs that reach one another. `list` lists the workspace's rings, with each member's live state and hub.
+
+| Flag of `declare`     | Required | Description                                                                        |
+| --------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `--name <n>`          | yes      | A name unique among the workspace's rings.                                         |
+| `--member <node-id>`  | yes      | A hub's node id, in ring order. Repeat it for each member.                         |
+| `--grace-seconds <N>` | no       | Seconds a member's hub is down before its predecessor reaches it (default 120).    |
+| `--hold-seconds <N>`  | no       | Seconds a hub is back before it reaches its member again (default 600).            |
+
+### `aegis edge daemon release`
+
+Install a release as the edge daemon of the hosts a target names, one at a time. The run waits for your approval in Zaru.
+
+| Flag                 | Required | Description                                                                       |
+| -------------------- | -------- | --------------------------------------------------------------------------------- |
+| `--url <url>`        | yes      | An `https` URL that serves the `aegis` executable.                                |
+| `--sha256 <hex>`     | yes      | The executable's SHA-256, 64 hex digits.                                          |
+| `--target <expr>`    | yes      | The hosts: `all`, `@<node-id>` or a selector.                                     |
+| `--wait-seconds <N>` | no       | How long to wait for your answer and the rollout, in seconds (default 3600).      |
 
 ---
 
@@ -329,7 +374,7 @@ aegis edge keys rotate [--keep-old <duration>] [--force]
 Force-refresh the `NodeSecurityToken` without rotating the key.
 
 ```bash
-aegis edge token refresh
+aegis edge token refresh [--state-dir <path>]
 ```
 
 ### `aegis edge keys revoke-remote`
@@ -348,41 +393,34 @@ For CI, config-management, and headless flows, `aegis edge enroll` (and any othe
 
 | Flag                | Behavior                                               |
 | ------------------- | ------------------------------------------------------ |
-| `--non-interactive` | Fail rather than prompt for any conflict.              |
+| `--non-interactive` | Stop on a conflict instead of asking.                  |
 | `--force`           | Assume **Overwrite** for every conflict.               |
 | `--keep-existing`   | Assume **Reuse**; fail if Reuse would be unsafe.       |
 | `--dry-run`         | Print the planned actions without executing.           |
 | `--output json`     | Structured output (where the command produces a plan). |
 
-`--non-interactive` is incompatible with prompting. If the command would prompt, it fails with exit code `4`.
+`--non-interactive` is incompatible with prompting. If the command would prompt, it fails with exit code `1`.
 
 ---
 
 ## Exit codes
 
-| Code | Meaning                                                                                   |
-| ---- | ----------------------------------------------------------------------------------------- |
-| `0`  | Success.                                                                                  |
-| `1`  | Generic error (network, server, internal).                                                |
-| `2`  | Argument or flag validation error.                                                        |
-| `3`  | Authentication / authorization error (token expired, scope missing, daemon unauthorized). |
-| `4`  | Bootstrap conflict in non-interactive mode.                                               |
-| `5`  | `EdgeUnavailable` — target offline or not found.                                          |
-| `6`  | Fleet halted by `failure_policy`.                                                         |
-| `7`  | Cancelled by user (Ctrl-C, `aegis edge fleet cancel`).                                    |
-| `8`  | Deadline exceeded.                                                                        |
-| `9`  | `require-min` not satisfied.                                                              |
+| Code | Meaning |
+| ---- | ------- |
+| `0`  | Success. |
+| `1`  | The command failed. The reason is on standard error. |
+| `2`  | An argument or flag is missing or not valid. |
 
 ---
 
 ## Environment variables
 
-| Variable                                   | Purpose                                          |
-| ------------------------------------------ | ------------------------------------------------ |
-| `AEGIS_CONFIG`                             | Override the config file path.                   |
-| `AEGIS_OUTPUT`                             | Default `--output` for commands.                 |
-| `AEGIS_USER_TOKEN`                         | User JWT for operator-side commands.             |
-| `HTTPS_PROXY` / `https_proxy` / `NO_PROXY` | Standard proxy variables, honored by the daemon. |
+| Variable | Purpose |
+| -------- | ------- |
+| `AEGIS_CONFIG_PATH` | The config file path; the same as `--config`. |
+| `AEGIS_HOST`, `AEGIS_PORT` | The API's host and port; the same as `--host` and `--port`. |
+| `AEGIS_WORKSPACE` | The workspace to act in; the same as `--workspace`. |
+| `AEGIS_LOG_LEVEL` | The log level; the same as `--log-level`. Default `info`. |
 
 ---
 

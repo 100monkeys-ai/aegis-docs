@@ -25,22 +25,22 @@ exists**. It does not merge multiple files.
 
 | Order | Location | Notes |
 |---|---|---|
-| 1 | Path in `SEAL_GATEWAY_CONFIG_PATH` | Explicit override; fails fast if unreadable. |
+| 1 | Path in `SEAL_GATEWAY_CONFIG_PATH` | Explicit override. A path where no file exists is skipped, and the search goes on. |
 | 2 | `./seal-gateway-config.yaml` | Working directory of the process. |
 | 3 | `~/.aegis/seal-gateway-config.yaml` | Per-user config on Unix and macOS. |
 | 4 | `/etc/aegis/seal-gateway-config.yaml` (Unix) | System-wide on Linux, BSDs, macOS. |
 | 4 | `%PROGRAMDATA%\Aegis\seal-gateway-config.yaml` (Windows) | System-wide on Windows. |
 
-If none of those files is readable, the gateway falls back to a built-in
-default manifest (the same one you can read at the top of
-[`seal-gateway-config.yaml`](#full-yaml-schema) below) and applies any env
-var overrides on top. That is enough to start a gateway in development; in
-production you should always provide an explicit file.
+If none of those files exists, the gateway starts from its built-in defaults
+and applies the environment variables on top. The defaults alone do not start
+a gateway: the operator JWKS address and the five issuer, audience and signing
+key values under `spec.auth` have no default, and without them it refuses to
+start.
 
 <Callout type="info">
-Set <code>SEAL_GATEWAY_CONFIG_PATH</code> in your container manifest, systemd
-unit, or shell. It is the only discovery rule that fails loudly when the
-file is missing — the others fall through silently.
+A wrong <code>SEAL_GATEWAY_CONFIG_PATH</code> does not stop the gateway: it
+goes on to the next location. Check the log line at startup, which names the
+file it loaded or says that it found none.
 </Callout>
 
 ---
@@ -74,6 +74,13 @@ spec:
     # gRPC listener. ToolWorkflowService and GatewayInvocationService.
     grpc_bind_addr: "0.0.0.0:50055"
 
+    # Certificate and key, as PEM files, for the gRPC listener. Omitted:
+    # gRPC is plaintext, and a call that carries a person's own credential
+    # is refused.
+    # grpc_tls:
+    #   cert_path: "/etc/aegis/tls/seal-gateway.crt"
+    #   key_path: "/etc/aegis/tls/seal-gateway.key"
+
     # The largest body the SEAL routes read, in bytes (default 8 MiB).
     # A larger one is refused 413 before it is read whole.
     seal_body_limit_bytes: 8388608
@@ -103,10 +110,10 @@ spec:
     # How long to cache the JWKS document before refetching.
     jwks_cache_ttl_secs: 300
 
-    # Expected `iss` claim on operator JWTs.
+    # Expected `iss` claim on operator JWTs. Required; no default.
     operator_jwt_issuer: "aegis-keycloak"
 
-    # Expected `aud` claim on operator JWTs.
+    # Expected `aud` claim on operator JWTs. Required; no default.
     operator_jwt_audience: "aegis-seal-gateway"
 
     # JWT claim used to authorize operator role (default "aegis_role").
@@ -114,7 +121,12 @@ spec:
     # "platform-admin" for control-plane writes.
     operator_role_claim: "aegis_role"
 
-    # Expected `aud` claim on SEAL security tokens.
+    # The operator clients, by their token's `azp`, whose service account may
+    # act for the tenant a request names. Any other service account acts for
+    # its own tenant only.
+    operator_delegating_clients: ["aegis-orchestrator"]
+
+    # Expected `aud` claim on SEAL security tokens. Required; no default.
     seal_jwt_audience: "aegis-agents"
 
     # The orchestrator's published SEAL signing keys (GET /v1/seal/jwks on
@@ -198,6 +210,16 @@ spec:
   # aegis-system-default, ...) refuses startup.
   # --------------------------------------------------------------------
   security_contexts: []
+
+  # --------------------------------------------------------------------
+  # mcp_servers — remote MCP servers whose tools the gateway serves, as
+  # <name>.<tool>. No credential goes here: the acting user's own comes
+  # with each call.
+  # --------------------------------------------------------------------
+  mcp_servers: []
+  #  - name: notes                      # lowercase letters, digits, hyphens
+  #    url: "https://notes.example.com/mcp"   # http or https, no user or password
+  #    description: "Team notes"        # optional
 ```
 
 ---
@@ -216,9 +238,10 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_DB` | `sqlite://gateway.db` | Production | `spec.database.url`. Set to a `postgres://` DSN for production. |
 | `SEAL_GATEWAY_OPERATOR_JWKS_URI` | empty | `auth.disabled: false` | `spec.auth.operator_jwks_uri` |
 | `SEAL_GATEWAY_JWKS_CACHE_TTL_SECS` | `300` | Always optional | `spec.auth.jwks_cache_ttl_secs` |
-| `SEAL_GATEWAY_OPERATOR_JWT_ISSUER` | `aegis-keycloak` | Always optional | `spec.auth.operator_jwt_issuer` |
-| `SEAL_GATEWAY_OPERATOR_JWT_AUDIENCE` | `aegis-seal-gateway` | Always optional | `spec.auth.operator_jwt_audience` |
-| `SEAL_GATEWAY_SEAL_JWT_AUDIENCE` | `aegis-agents` | Always optional | `spec.auth.seal_jwt_audience` |
+| `SEAL_GATEWAY_OPERATOR_JWT_ISSUER` | — | Always | `spec.auth.operator_jwt_issuer` |
+| `SEAL_GATEWAY_OPERATOR_JWT_AUDIENCE` | — | Always | `spec.auth.operator_jwt_audience` |
+| `SEAL_GATEWAY_OPERATOR_ROLE_CLAIM` | `aegis_role` | Always optional | `spec.auth.operator_role_claim` |
+| `SEAL_GATEWAY_SEAL_JWT_AUDIENCE` | — | Always | `spec.auth.seal_jwt_audience` |
 | `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` | — | Always | `spec.auth.seal_jwt_jwks_uri`. The orchestrator's published SEAL signing keys. |
 | `SEAL_GATEWAY_SEAL_JWT_JWKS_ISSUER` | — | Always | `spec.auth.seal_jwt_jwks_issuer`. The `iss` a SEAL security token must name: the orchestrator's origin. |
 | `SEAL_GATEWAY_AUTH_DISABLED` | `false` | Never (dev only) | `spec.auth.disabled`. Set to `true` to let operator routes answer without a token. Only a gateway built with the cargo feature `dev-auth-disabled` starts this way; any other build refuses to start. |
@@ -228,6 +251,8 @@ match those parsed by `src/infrastructure/config.rs`.
 | `SEAL_GATEWAY_KEYCLOAK_TOKEN_EXCHANGE_URL` | unset | `HumanDelegated` path | `spec.credentials.keycloak_token_exchange_url` |
 | `SEAL_GATEWAY_KEYCLOAK_CLIENT_ID` | unset | `HumanDelegated` path | `spec.credentials.keycloak_client_id` |
 | `SEAL_GATEWAY_KEYCLOAK_CLIENT_SECRET` | unset | `HumanDelegated` path | `spec.credentials.keycloak_client_secret` |
+| `SEAL_GATEWAY_CONTAINER_CLI` | podman, then docker | Always optional | `spec.cli.container_cli` |
+| `SEAL_GATEWAY_ORCHESTRATOR_URL` | unset | Always optional | `spec.cli.orchestrator_url` |
 | `SEAL_GATEWAY_SEMANTIC_JUDGE_URL` | unset | Tools with `require_semantic_judge: true` | `spec.cli.semantic_judge_url` |
 | `SEAL_GATEWAY_UI_ENABLED` | `true` | Always optional | `spec.ui.enabled` |
 | `SEAL_GATEWAY_NFS_HOST` | `127.0.0.1` | Tools mount NFS | `spec.cli.nfs_server_host` |
@@ -255,8 +280,8 @@ The rules, in order:
    multiple files. If a higher-precedence file is missing a field, the
    built-in default applies — it does not fall through to the next file.
 3. **Built-in defaults apply only to fields the file omits.** Setting
-   `network.bind_addr: ""` is not the same as omitting it; the empty
-   string will fail bind.
+   `network.bind_addr: ""` is not the same as omitting it; the gateway
+   refuses an empty address and does not start.
 
 A worked example. Given this file:
 

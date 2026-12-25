@@ -184,8 +184,8 @@ spec:
 
   runtime:
     # Point the edge node at the orchestrator for callbacks
-    orchestrator_url: "https://orchestrator.internal:8080"
-    docker_network_mode: "aegis-net"
+    orchestrator_url: "https://orchestrator.internal:8088"
+    container_network_mode: "aegis-net"
     nfs_server_host: "127.0.0.1"
 
   # Edge nodes do not need llm_providers or storage config —
@@ -205,20 +205,13 @@ Declare available hardware so the scheduler can make placement decisions:
 
 #### `spec.node.tags`
 
-Tags are used for execution target matching. An agent manifest can specify `spec.execution.target_tags` to pin executions to nodes with matching tags:
-
-```yaml
-# In agent manifest
-spec:
-  execution:
-    target_tags: ["gpu"] # Only schedule on nodes tagged "gpu"
-```
+Tags label a node, such as `gpu` or `large-memory`. A node advertises them when it registers.
 
 ---
 
 ## Cluster Configuration
 
-The `spec.cluster` block configures the gRPC cluster protocol. All nodes require a persistent Ed25519 keypair; if `keypair_path` does not exist on disk, AEGIS auto-generates one on first run.
+The `spec.cluster` block configures the gRPC cluster protocol. All nodes require a persistent Ed25519 keypair; if `node_keypair_path` does not exist on disk, AEGIS auto-generates one on first run.
 
 ### Controller Node
 
@@ -230,12 +223,12 @@ spec:
     region: us-east-1
     tags: [controller, production]
   network:
-    port: 8080
+    port: 8088
     grpc_port: 50051
   cluster:
     role: controller
-    node_id: "ctrl-001" # must match spec.node.id
-    keypair_path: /etc/aegis/node-keypair.pem
+    enabled: true
+    node_keypair_path: /etc/aegis/node-keypair.pem
     cluster_grpc_port: 50056
 ```
 
@@ -253,16 +246,18 @@ spec:
     resources:
       cpu_cores: 16
       memory_gb: 64
+      disk_gb: 500
       gpu: true
   cluster:
+    enabled: true
     role: worker
-    node_id: "worker-gpu-001" # must match spec.node.id
-    controller_endpoint: "https://ctrl-001.internal:50056"
-    keypair_path: /etc/aegis/node-keypair.pem
-    heartbeat_interval_seconds: 30
+    controller:
+      endpoint: "https://ctrl-001.internal:50056"
+    node_keypair_path: /etc/aegis/node-keypair.pem
+    heartbeat_interval_secs: 30
 ```
 
-Workers contact the controller at `controller_endpoint` on startup to perform attestation. The `heartbeat_interval_seconds` (default `30`) controls how frequently the worker sends a `Heartbeat` RPC carrying its current load and capabilities.
+Workers contact the controller at `controller.endpoint` on startup to perform attestation. The `heartbeat_interval_secs` (default `30`) controls how frequently the worker sends a `Heartbeat` RPC carrying its current load and capabilities.
 
 ### Hybrid Node (Standalone / Development)
 
@@ -273,11 +268,10 @@ spec:
     type: hybrid
   cluster:
     role: hybrid # controller + worker in one process
-    node_id: "dev-local"
-    keypair_path: /etc/aegis/node-keypair.pem
+    node_keypair_path: /etc/aegis/node-keypair.pem
 ```
 
-No `controller_endpoint` is needed in `hybrid` mode — the process routes executions to itself.
+No `controller.endpoint` is needed in `hybrid` mode — the process routes executions to itself.
 
 ---
 
@@ -289,7 +283,7 @@ Before a worker can receive forwarded executions, it must prove its identity to 
 Worker                                      Controller
   │                                              │
   │  1. Load Ed25519 keypair from               │
-  │     spec.cluster.keypair_path               │
+  │     spec.cluster.node_keypair_path          │
   │     (auto-generated if absent)              │
   │                                              │
   │──── AttestNode(node_id, public_key) ────────►│
@@ -638,9 +632,9 @@ In rootless Podman deployments, each node runs its own FUSE daemon instance. The
 Each FUSE daemon is configured independently via the node's `aegis-config.yaml`:
 
 ```yaml
-storage:
+runtime:
   fuse_mount_prefix: "/tmp/aegis-fuse"
-  fuse_daemon_address: "127.0.0.1:50052"
+  fuse_daemon_endpoint: "http://127.0.0.1:50053"
 ```
 
 The FUSE daemon does not participate in cluster coordination -- it is purely a local mount management service. Cross-node volume access is handled by the SEAL remote storage protocol, not by FUSE.

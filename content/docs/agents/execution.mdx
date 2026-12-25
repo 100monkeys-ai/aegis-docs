@@ -88,7 +88,7 @@ The `Execution` aggregate root enforces these invariants at the domain level:
 - `max_iterations` cannot be exceeded (default: 5).
 - A completed or failed execution is immutable.
 
-The `ExecutionHierarchy` value object tracks an execution's position within multi-agent structures. It includes an optional `swarm_id` field that links the execution to its parent swarm when spawned as a child agent. This `swarm_id` is propagated to all child executions for end-to-end tracing correlation across the swarm.
+The `ExecutionHierarchy` value object tracks an execution's position within multi-agent structures. It has an optional `swarm_id` field, which is empty: [swarms](/docs/workflows/swarms) are not available.
 
 ---
 
@@ -98,7 +98,7 @@ Within a single container run, `InnerLoopService` implements transparent LLM too
 
 ### Communication Channel
 
-`bootstrap.py` communicates with the orchestrator over a single long-running HTTP POST to `/v1/dispatch-gateway`. This channel carries a discriminated union of message types in both directions.
+`bootstrap.py` communicates with the orchestrator over a single long-running HTTP POST to `/v1/dispatch-gateway`. Every request carries the execution's token, from `AEGIS_DISPATCH_TOKEN`, in the header `X-Aegis-Dispatch-Token`; a request without it is refused `401`.
 
 **Agent → Orchestrator (`AgentMessage`):**
 
@@ -117,10 +117,13 @@ Within a single container run, `InnerLoopService` implements transparent LLM too
 // Return result of a dispatched subprocess
 {
   "type": "dispatch_result",
+  "execution_id": "<execution-uuid>",
   "dispatch_id": "<uuid>",
   "exit_code": 0,
   "stdout": "...",
-  "stderr": ""
+  "stderr": "",
+  "duration_ms": 1243,
+  "truncated": false
 }
 ```
 
@@ -138,7 +141,7 @@ Within a single container run, `InnerLoopService` implements transparent LLM too
 
 ```json
 // LLM produced a final text response — iteration complete
-{ "type": "final", "content": "I have written the solution to /workspace/solution.py" }
+{ "content": "I have written the solution to /workspace/solution.py", "tool_calls_executed": 1 }
 
 // LLM requested a subprocess execution — run it and report back
 { "type": "dispatch", "dispatch_id": "<uuid>", "action": "exec", "command": "python", "args": ["/workspace/test.py"] }
@@ -152,9 +155,9 @@ When the LLM emits a tool call in its response:
 2. The tool result is appended to the conversation as a tool message.
 3. The orchestrator makes another LLM inference call with the updated conversation.
 4. Steps 1–3 repeat until the LLM emits a response with no tool calls.
-5. The orchestrator returns `OrchestratorMessage { type: "final" }` to `bootstrap.py`.
+5. The orchestrator returns the final answer, `{ content, tool_calls_executed }`, to `bootstrap.py`.
 
-From `bootstrap.py`'s perspective, it sends one `generate` message and receives one `final` response. All tool calls happen inside the orchestrator.
+From `bootstrap.py`'s perspective, it sends one `generate` message and receives one final response. All tool calls happen inside the orchestrator.
 
 ---
 
@@ -195,7 +198,8 @@ Orchestrator                              bootstrap.py (in container)
      │    stderr: "" }                           │
      │ ─────────────────────────────────────────▶│
      │                                           │  (LLM continues)
-     │  { type: "final", content: "..." }        │
+     │  { content: "...",                        │
+     │    tool_calls_executed: 1 }               │
      │ ◀─────────────────────────────────────────│
 ```
 

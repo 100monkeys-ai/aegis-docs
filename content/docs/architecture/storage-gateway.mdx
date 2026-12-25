@@ -262,8 +262,8 @@ The orchestrator selects the filesystem transport based on configuration:
 
 | Configuration | Transport | Runtime |
 |---|---|---|
-| `fuse_daemon_address` set | FUSE + bind mount | Rootless Podman |
-| `fuse_daemon_address` unset (default) | NFS volume driver | Rootful Docker |
+| `spec.runtime.fuse_daemon_endpoint` set | FUSE + bind mount | Rootless Podman |
+| `spec.runtime.fuse_daemon_endpoint` unset (default) | NFS volume driver | Rootful Docker |
 | Firecracker runtime (planned, not yet available) | virtio-fs (via FUSE daemon) | Firecracker microVM |
 
 Transport selection is per-node. All transports produce the same observable behavior from the agent's perspective -- a POSIX filesystem at `/workspace` (or the manifest-declared `mount_path`) backed by the same `AegisFSAL` authorization and the same `StorageProvider` backends.
@@ -403,7 +403,7 @@ Persistent volumes, by contrast, survive indefinitely and are managed through th
 
 All NFS mounts use `nolock`. This disables the NLM (Network Lock Manager) protocol, meaning POSIX advisory file locks (`flock`, `fcntl`) are not coordinated across agents.
 
-This is safe for the common case of single-agent-per-volume. For multi-agent coordination (swarms), use the [ResourceLock](/docs/workflows/swarms#resource-locking) mechanism provided by the swarm coordination context instead of POSIX locks.
+This is safe for the common case of single-agent-per-volume. When several agents share a volume, give each its own file or directory; there is no lock that agents can take.
 
 ### Single-Writer Constraint
 
@@ -505,7 +505,7 @@ A common convention for AEGIS deployments is:
 
 ### Health Checks
 
-The orchestrator checks SeaweedFS health via the Filer API on startup and periodically thereafter. If SeaweedFS is unreachable and `fallback_to_local` is enabled in the node configuration, the orchestrator falls back to a local filesystem `StorageProvider`. The local fallback does not support S3 artifact inspection or multi-node access.
+The orchestrator uses the one backend `spec.storage.backend` names. It never switches to another: while SeaweedFS is unreachable, volume operations fail.
 
 ---
 

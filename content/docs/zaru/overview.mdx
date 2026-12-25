@@ -5,7 +5,7 @@ description: How the Zaru consumer product interfaces with the AEGIS orchestrato
 
 # Zaru Integration
 
-**Zaru** (`myzaru.com`) is the consumer-facing product built atop the AEGIS orchestrator. It uses a custom Zaru chat client (`zaru-client`) that connects to AEGIS's execution semantics via the Signed Envelope Attestation Layer (SEAL), providing users access to the Glass Laboratory UX and intelligent agent swarm orchestration.
+**Zaru** (`myzaru.com`) is the consumer-facing product built atop the AEGIS orchestrator. It uses a custom Zaru chat client (`zaru-client`) that connects to AEGIS's execution semantics via the Signed Envelope Attestation Layer (SEAL), providing users access to the Glass Laboratory UX and to agents and workflows.
 
 Zaru's other surface is `zaru`, a command-line program that runs on your own machine; see [Zaru CLI](/docs/zaru-cli/overview).
 
@@ -39,13 +39,11 @@ mcpServers:
 
 See [MCP Client Setup](/docs/zaru/mcp-client-setup) for OAuth and API keys.
 
-## Session and Swarm Management
+## Sessions
 
 In Zaru, a **session** (a single chat conversation) maps directly to a **root `ExecutionId`**.
 
 - **Single Active Root**: A user cannot launch two independent top-level agent tasks concurrently within the same session.
-- **Swarm Subordination**: If the primary agent decides to parallelize work, it can spawn child agents (forming a Swarm). Every child execution is subordinate to the root `ExecutionId` representing the Zaru session.
-- **Cascade Cancellation**: If the user cancels the session via the Zaru UI, the root execution is cancelled, and this cancellation cascades downwards to terminate all active child executions in the swarm.
 
 ## Tier Routing
 
@@ -55,25 +53,23 @@ The Zaru client does not hardcode AEGIS tools locally. It discovers the orchestr
 
 Consumer tiers access AEGIS via `aegis.agent.generate` and `aegis.workflow.generate` — authoring loops that handle creation, validation, and deployment from natural language intent. A person deploys a workflow manifest they give with `aegis.workflow.create` and replaces one with `aegis.workflow.update`, each registered in their own tenant, and answers a run's Human gate with `aegis.workflow.signal`; the four tier contexts admit all three, and they also admit `aegis.agent.create` and `aegis.agent.update`. An external MCP client on any plan lists and calls them, with `aegis.agent.archive` and `aegis.workflow.archive` and their `unarchive`. In a Zaru chat they are refused `403 GENERATE_ONLY_IN_CHAT`: a chat builds and changes agents and workflows by generation. Nothing is deleted; a version leaves by archive. All paid tiers (Pro, Business, Enterprise) share identical consumer tool access. Pro is a personal-only tier bump; Business and Enterprise add colony (team) support. The primary tier differentiators are rate limits, resource allocation, colony support, storage quotas, and self-hosted deployment options.
 
-> **Tier contexts govern the chat surface only.** When a user calls `aegis.task.execute`, the agent container that is spawned does not run under the user's tier context (`zaru-free`, `zaru-pro`, etc.). It runs under the platform's built-in `agent-runtime` context, which grants filesystem access scoped to `/workspace`, shell execution, outbound web access, and aegis read/execution tools. The user's tier context determines whether they are permitted to trigger an execution at all — `agent-runtime` determines what the agent container can do once it is running.
+> **Tier contexts govern the chat surface only.** When a user calls `aegis.task.execute`, the agent container that is spawned does not run under the user's tier context (`zaru-free`, `zaru-pro`, etc.). It runs under the `aegis-system-agent-runtime` context, which grants filesystem access scoped to `/workspace`, shell execution, outbound web access, and aegis read/execution tools. The user's tier context determines whether they are permitted to trigger an execution at all — `aegis-system-agent-runtime` determines what the agent container can do once it is running.
 
-- **Free (`ZaruTier::Free`)** — maps to `"zaru-free"`. Strict rate limits (3 agent executions/min, 20/day). 5-minute execution timeout, 5 max iterations, 1 concurrent execution, 512 MB memory. Limited persistent storage with a configurable volume count.
-- **Pro (`ZaruTier::Pro`)** — maps to `"zaru-pro"`. Full tool access, persistent storage up to 10 GB (30-day TTL), 30-minute timeout, 10 iterations, 5 concurrent executions. Rate limits: 10 agent executions/min, 200/day. BYOK users are exempt from LLM-specific rate limits.
-- **Business (`ZaruTier::Business`)** — maps to `"zaru-business"`. Same tool access as Pro. Adds colony support with 5 included seats, dedicated node option, custom agent and workflow manifests, and audit logs with 90-day retention. 50 GB storage, 4-hour timeout, 50+ concurrent executions. Rate limits: 30 agent executions/min, 1,000/day. Limits are customizable per-tenant.
-- **Enterprise (`ZaruTier::Enterprise`)** — maps to `"zaru-enterprise"`. Same tool access. Adds self-hosted and air-gapped deployment, SAML federation, and a full audit trail with 365-day retention. 100 GB storage, 24-hour timeout, unlimited concurrent executions. Rate limits: 100 agent executions/min, 10,000/day. All limits are fully customizable per-tenant and per-user.
+- **Free (`ZaruTier::Free`)** — maps to `"zaru-free"`. Strict rate limits (3 agent executions/min, 20/day). 5-minute execution timeout, 5 max iterations, 2 concurrent executions, 512 MB memory. Limited persistent storage with a configurable volume count.
+- **Pro (`ZaruTier::Pro`)** — maps to `"zaru-pro"`. Full tool access, persistent storage up to 10 GB (30-day TTL), 30-minute timeout, 10 iterations, 10 concurrent executions. Rate limits: 10 agent executions/min, 200/day. BYOK users are exempt from LLM-specific rate limits.
+- **Business (`ZaruTier::Business`)** — maps to `"zaru-business"`. Same tool access as Pro. Adds colony support with 5 included seats, dedicated node option, custom agent and workflow manifests, and audit logs with 90-day retention. 50 GB storage, 4-hour timeout, 25 concurrent executions. Rate limits: 30 agent executions/min, 1,000/day. Limits are customizable per-tenant.
+- **Enterprise (`ZaruTier::Enterprise`)** — maps to `"zaru-enterprise"`. Same tool access. Adds self-hosted and air-gapped deployment, SAML federation, and a full audit trail with 365-day retention. 100 GB storage, 24-hour timeout, 50 concurrent executions. Rate limits: 100 agent executions/min, 10,000/day. All limits are fully customizable per-tenant and per-user.
 
 | Capability               | Free             | Pro    | Business | Enterprise |
 | ------------------------ | ---------------- | ------ | -------- | ---------- |
 | Tool access              | Slightly reduced | Full   | Full     | Full       |
 | Persistent storage       | Limited          | 10 GB  | 50 GB    | 100 GB     |
 | Max execution timeout    | 5 min            | 30 min | 4 hours  | 24 hours   |
-| Concurrent executions    | 1                | 5      | 50+      | Unlimited  |
+| Concurrent executions    | 2                | 10     | 25       | 50         |
 | Agent executions/min     | 3                | 10     | 30       | 100        |
 | Colony (teams)           | —                | —      | 5 seats  | 10 seats   |
 | Self-hosted / air-gapped | —                | —      | —        | Yes        |
 | Audit log retention      | —                | —      | 90 days  | 365 days   |
-
-Because the system enforces a strict "ceiling rule" during Swarm creation, a child agent can never be spawned with a broader `SecurityContext` than its parent, ensuring tier restrictions apply collectively across the entire agent swarm.
 
 ## Subscription Billing
 

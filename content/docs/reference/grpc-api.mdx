@@ -1,13 +1,13 @@
 ---
 title: gRPC API Reference
-description: aegis.runtime.v1 AegisRuntime service — the Temporal-worker-facing gRPC transport.
+description: The gRPC services of the orchestrator — AegisRuntime, FsalService, NodeClusterService — and the FUSE daemon's FuseMountService.
 ---
 
 # gRPC API Reference
 
-AEGIS exposes a gRPC service on port `50051` (default). The service is defined in Protocol Buffers under the `aegis.runtime.v1` package.
+AEGIS serves gRPC on port `50051` (default). `AegisRuntime`, `FsalService` and `FuseMountService` are defined in Protocol Buffers under the `aegis.runtime.v1` package, `NodeClusterService` under `aegis.cluster.v1`.
 
-Proto source files are in the [`aegis-proto`](https://github.com/100monkeys-ai/aegis-proto) repository under `proto/aegis_runtime.proto`.
+Proto source files are in the [`aegis-proto`](https://github.com/100monkeys-ai/aegis-proto) repository: `proto/aegis_runtime.proto` and `proto/aegis_cluster.proto`.
 
 ---
 
@@ -25,7 +25,7 @@ No method is exempt by default. An `exempt_methods` entry is the full path gRPC 
 
 ## Service: `AegisRuntime`
 
-The single service exported by the orchestrator gRPC server:
+The service the Temporal worker and other callers use:
 
 ```protobuf
 package aegis.runtime.v1;
@@ -67,11 +67,19 @@ rpc ExecuteAgent(ExecuteAgentRequest) returns (stream ExecutionEvent);
 
 ```protobuf
 message ExecuteAgentRequest {
-  string agent_id                         = 1;
-  string input                            = 2;
-  string context_json                     = 3;
+  string agent_id = 1;
+  string input = 2;
+  string context_json = 3;
   optional SecurityPolicy security_policy = 4;
-  optional string workflow_execution_id   = 5; // Link to a workflow execution
+  optional string workflow_execution_id = 5; // link to a workflow execution
+  optional string parent_execution_id = 6; // the execution this one is a child of, for a judge
+  string tenant_id = 7; // the tenant's slug
+  optional string security_context_name = 8; // a named security context, used instead of security_policy
+  optional string intent = 9; // natural-language steering for the agent
+  optional string workspace_volume_id = 10; // a workflow's workspace volume to mount
+  optional string workspace_volume_mount_path = 11; // default: /workspace
+  optional string workspace_remote_path = 12;
+  repeated AttachmentRef attachments = 13; // files the agent may read with aegis.attachment.read
 }
 ```
 
@@ -261,17 +269,28 @@ message ValidateResponse {
 Query Cortex memory for patterns matching a given error signature, to inform the 100monkeys refinement loop.
 
 ```protobuf
-rpc QueryCortexPatterns(QueryCortexRequest) returns (QueryCortexResponse);
+rpc QueryCortexPatterns(QueryCortexPatternsRequest) returns (QueryCortexPatternsResponse);
 
-message QueryCortexRequest {
-  string error_signature           = 1;
-  optional string error_type       = 2;
-  optional uint32 limit            = 3;
+message QueryCortexPatternsRequest {
+  string error_signature = 1;
+  optional string error_type = 2;
+  optional uint32 limit = 3;
   optional float min_success_score = 4;
+  string tenant_id = 5;
 }
 
-message QueryCortexResponse {
-  repeated CortexPattern patterns = 1;
+message QueryCortexPatternsResponse {
+  repeated CortexPatternProto patterns = 1;
+}
+
+message CortexPatternProto {
+  string pattern_id = 1;
+  string error_signature = 2;
+  string error_type = 3;
+  string solution_approach = 4;
+  optional string solution_code = 5;
+  float success_score = 6;
+  uint32 frequency = 7;
 }
 ```
 
@@ -285,12 +304,14 @@ Store a new learned error-solution pattern, or increment the weight of an existi
 rpc StoreCortexPattern(StoreCortexPatternRequest) returns (StoreCortexPatternResponse);
 
 message StoreCortexPatternRequest {
-  string error_signature        = 1;
-  string error_type             = 2;
-  string error_message          = 3;
-  string solution_approach      = 4;
+  string error_signature = 1;
+  string error_type = 2;
+  string error_message = 3;
+  string solution_approach = 4;
   optional string solution_code = 5;
-  repeated string tags          = 7;
+  optional string agent_id = 6;
+  repeated string tags = 7;
+  string tenant_id = 8;
 }
 
 message StoreCortexPatternResponse {
@@ -310,10 +331,11 @@ Issue an SEAL SecurityToken to an agent container after verifying its identity. 
 rpc AttestAgent(AttestAgentRequest) returns (AttestAgentResponse);
 
 message AttestAgentRequest {
-  string agent_id      = 1; // UUID of the agent making the request
-  string execution_id  = 2; // UUID of the active execution
-  string container_id  = 3; // Docker container ID (runtime identity proof)
-  string public_key_pem = 4; // Ephemeral Ed25519 public key (PEM-encoded)
+  string agent_id = 1; // UUID of the agent making the request
+  string execution_id = 2; // UUID of the active execution
+  string container_id = 3; // container ID (runtime identity proof)
+  string public_key_pem = 4; // ephemeral Ed25519 public key (PEM-encoded)
+  string tenant_id = 5; // the tenant's slug
 }
 
 message AttestAgentResponse {
@@ -337,11 +359,9 @@ Invoke a tool on behalf of an agent via orchestrator mediation. Agents do not ca
 rpc InvokeTool(InvokeToolRequest) returns (InvokeToolResponse);
 
 message InvokeToolRequest {
-  string protocol       = 1; // Always "seal/v1"
-  string security_token = 2; // JWT from AttestAgentResponse
-  string signature      = 3; // Ed25519 signature of payload bytes (base64)
-  bytes  payload        = 4; // JSON-RPC payload for the MCP tool call
-  string timestamp      = 5; // ISO 8601 UTC timestamp of envelope creation
+  string security_token = 1; // JWT from AttestAgentResponse
+  string signature = 2; // Ed25519 signature of the payload bytes
+  bytes payload = 3; // JSON-RPC payload of the MCP tool call
 }
 
 message InvokeToolResponse {
@@ -381,6 +401,8 @@ message ExecuteContainerRunRequest {
   NetworkPolicy network = 17; // absent: the step reaches nothing but the orchestrator
   StepCache cache = 18;       // the step's cache, its keys already rendered
   StepArtifacts artifacts = 19;
+  string run_as_user = 20;    // "uid:gid"; empty: the image's own user
+  bool read_only_root_filesystem = 21; // /tmp stays writable
 }
 
 message StepCache {
@@ -446,9 +468,10 @@ Runs one of a workflow's own repository steps on the repository the workflow run
 rpc RunRepositoryAction(RunRepositoryActionRequest) returns (RunRepositoryActionResponse);
 
 message RunRepositoryActionRequest {
-  string workflow_execution_id = 1;  // the run whose repository the step acts on
-  string action                = 2;  // "diff", "commit" or "land"; any other value is refused
-  optional string message      = 3;  // the commit message, for "commit" only
+  string workflow_execution_id = 1; // the run whose repository the step acts on
+  string action = 2; // "diff", "commit" or "land"; any other value is refused
+  optional string message = 3; // the commit message, for "commit" only
+  optional string state_name = 4; // the workflow state the step runs in
 }
 
 message RunRepositoryActionResponse {
@@ -470,27 +493,6 @@ When the step does not act, `sentence` carries the orchestrator's words, such as
 
 ---
 
-## Workflow Execution Messages
-
-The `WorkflowExecution` message returned by workflow-related RPCs includes output schema fields:
-
-```protobuf
-message WorkflowExecution {
-  string execution_id              = 1;
-  string workflow_id               = 2;
-  string status                    = 3;  // "running", "completed", "failed"
-  string current_state             = 4;
-  string blackboard_json           = 5;  // JSON-encoded final Blackboard
-  optional string final_output_json = 6; // JSON-encoded final_output (when output_template is declared)
-  string started_at                = 7;
-  optional string completed_at     = 8;
-}
-```
-
-The `final_output_json` field contains the structured output produced by evaluating the workflow's `output_template` against the final Blackboard. It is `null` when the workflow does not declare an output template or has not yet completed.
-
----
-
 ## Error Codes
 
 | gRPC Status          | Meaning                                      |
@@ -502,18 +504,20 @@ The `final_output_json` field contains the structured output produced by evaluat
 | `RESOURCE_EXHAUSTED` | Rate limit or iteration limit reached.       |
 | `UNAUTHENTICATED`    | Missing or invalid Bearer token.             |
 | `INTERNAL`           | Unhandled error — check daemon logs.         |
-| `UNAVAILABLE`        | Orchestrator temporarily down.               |
+| `UNAVAILABLE`        | Orchestrator temporarily down, or the RPC's service is not configured. |
+| `FAILED_PRECONDITION` | This node cannot serve the RPC, or a step's requirement is not met. |
+| `UNIMPLEMENTED`      | This version does not serve the RPC.         |
 
 ---
 
 ## Service: `NodeClusterService`
 
-The cluster coordination service exposed by **controller** nodes. All inter-node cluster RPCs use this service. Defined in `aegis_cluster.proto` in the [`aegis-proto`](https://github.com/100monkeys-ai/aegis-proto) repository.
+The cluster coordination service. Controllers, the members of an active-active cluster and the Relay Coordinator serve it; an RPC a deployment has no part in answers `FAILED_PRECONDITION`. Defined in `aegis_cluster.proto` in the [`aegis-proto`](https://github.com/100monkeys-ai/aegis-proto) repository.
 
 **Port:** `50056` (default; configurable via `spec.cluster.cluster_grpc_port`)  
 **Package:** `aegis.cluster.v1`
 
-All RPCs (except `AttestNode`) require a valid `NodeSecurityToken` in the `authorization` metadata key and an `SealNodeEnvelope` wrapping the payload. `AttestNode` is unauthenticated (it is the first call a new worker makes).
+`AttestNode` and `ChallengeNode` are the handshake and carry no credential of a session. `IssueEnrollmentToken` is called for a user and takes a Bearer JWT with the scope `node:register`. Every other RPC carries a `SealNodeEnvelope` in its request, holding the `NodeSecurityToken`, a signature and the serialized inner message; nothing is read from the `authorization` metadata key.
 
 ```protobuf
 package aegis.cluster.v1;
@@ -523,12 +527,13 @@ service NodeClusterService {
   rpc AttestNode(AttestNodeRequest) returns (AttestNodeResponse);
   rpc ChallengeNode(ChallengeNodeRequest) returns (ChallengeNodeResponse);
   rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
-  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc Heartbeat(NodeHeartbeatRequest) returns (NodeHeartbeatResponse);
   rpc DeregisterNode(DeregisterNodeRequest) returns (DeregisterNodeResponse);
 
   // Execution routing
   rpc RouteExecution(RouteExecutionRequest) returns (RouteExecutionResponse);
-  rpc ForwardExecution(ForwardExecutionRequest) returns (stream ExecutionEvent);
+  rpc ForwardExecution(ForwardExecutionRequest) returns (ForwardExecutionResponse);
+  rpc CancelExecution(CancelExecutionRequest) returns (CancelExecutionResponse);
 
   // Configuration management
   rpc SyncConfig(SyncConfigRequest) returns (SyncConfigResponse);
@@ -536,6 +541,18 @@ service NodeClusterService {
 
   // Cluster introspection
   rpc ListPeers(ListPeersRequest) returns (ListPeersResponse);
+
+  // Membership and events between members
+  rpc Probe(ProbeRequest) returns (ProbeResponse);
+  rpc Fence(FenceRequest) returns (FenceResponse);
+  rpc StreamClusterEvents(StreamClusterEventsRequest) returns (stream ClusterEventEnvelope);
+
+  // Edge daemons
+  rpc ConnectEdge(stream EdgeEvent) returns (stream EdgeCommand);
+  rpc RotateEdgeKey(RotateEdgeKeyRequest) returns (RotateEdgeKeyResponse);
+  rpc IssueEnrollmentToken(IssueEnrollmentTokenRequest) returns (IssueEnrollmentTokenResponse);
+  rpc InvokeEdgeTool(InvokeEdgeToolRequest) returns (InvokeEdgeToolResponse);
+  rpc CancelFleetCommand(CancelFleetCommandRequest) returns (CancelFleetCommandResponse);
 }
 ```
 
@@ -543,18 +560,27 @@ service NodeClusterService {
 
 ### RPC Summary
 
-| RPC                | Auth Required | Direction                      | Description                                                    |
-| ------------------ | ------------- | ------------------------------ | -------------------------------------------------------------- |
-| `AttestNode`       | No            | Worker → Controller            | Initiate node attestation                                      |
-| `ChallengeNode`    | No            | Controller → Worker (response) | Cryptographic challenge to prove keypair ownership             |
-| `RegisterNode`     | Yes           | Worker → Controller            | Register with capability advertisement after attestation       |
-| `Heartbeat`        | Yes           | Worker → Controller            | Periodic status update; response may carry `NodeCommand`s      |
-| `DeregisterNode`   | Yes           | Worker → Controller            | Graceful deregistration                                        |
-| `RouteExecution`   | Yes           | Any → Controller               | Request an `ExecutionRoute` (target worker) for an execution   |
-| `ForwardExecution` | Yes           | Controller → Worker            | Execute an agent on this worker; streams `ExecutionEvent` back |
-| `SyncConfig`       | Yes           | Worker → Controller            | Request current config from controller                         |
-| `PushConfig`       | Yes           | Controller → Worker            | Controller pushes updated config to worker                     |
-| `ListPeers`        | Yes           | Any → Controller               | List all registered `NodePeer`s and their status               |
+| RPC                    | Envelope | Direction                 | Description                                                              |
+| ---------------------- | -------- | ------------------------- | ------------------------------------------------------------------------ |
+| `AttestNode`           | No       | Node → Controller         | Start the handshake; answers a challenge nonce                           |
+| `ChallengeNode`        | No       | Node → Controller         | Return the signed nonce; answers a `NodeSecurityToken`                   |
+| `RegisterNode`         | Yes      | Worker → Controller       | Register the node's capabilities after the handshake                     |
+| `Heartbeat`            | Yes      | Worker → Controller       | Periodic status update; the response may carry `NodeCommand`s            |
+| `DeregisterNode`       | Yes      | Worker → Controller       | Graceful deregistration                                                  |
+| `RouteExecution`       | Yes      | Any → Controller          | Ask which worker should run an execution                                 |
+| `ForwardExecution`     | Yes      | Member → member           | Hand over an execution; answers the node that owns it                    |
+| `CancelExecution`      | Yes      | Member → member           | Cancel an execution the receiving member owns                            |
+| `SyncConfig`           | Yes      | Worker → Controller       | Compare config versions and fetch the newer config                       |
+| `PushConfig`           | Yes      | Node → Controller         | Store a config layer for one node                                        |
+| `ListPeers`            | Yes      | Any → Controller          | List the registered nodes and their status                               |
+| `Probe`                | Yes      | Member → member           | Is this node alive, which process of it answers, and in what state       |
+| `Fence`                | Yes      | Member → member           | Stop the work of a named process, so that another member can take it over |
+| `StreamClusterEvents`  | Yes      | Member → member           | Stream the events a member publishes                                     |
+| `ConnectEdge`          | Yes      | Edge daemon → Controller  | The edge daemon's long-lived command stream                              |
+| `RotateEdgeKey`        | Yes      | Edge daemon → Controller  | Replace an edge daemon's key                                             |
+| `IssueEnrollmentToken` | No       | User → Relay Coordinator  | Mint an edge enrollment token                                            |
+| `InvokeEdgeTool`       | Yes      | Member → member           | Run a tool on an edge daemon whose stream the receiver holds             |
+| `CancelFleetCommand`   | Yes      | Member → member           | Cancel a fleet command the receiving member runs                         |
 
 ---
 
@@ -563,68 +589,82 @@ service NodeClusterService {
 Before a worker node can participate in the cluster, it must attest its identity to the controller:
 
 ```text
-Worker                              Controller
-  │                                      │
-  │  AttestNode(node_id, public_key_pem) │
-  │─────────────────────────────────────▶│
-  │                                      │  (generate challenge nonce)
-  │  ChallengeNode(nonce)                │
-  │◀─────────────────────────────────────│
-  │                                      │
-  │  (sign challenge with Ed25519 private key)
-  │                                      │
-  │  ChallengeNode(signature)            │
-  │─────────────────────────────────────▶│
-  │                                      │  (verify signature)
-  │  AttestNodeResponse(node_security_token)
-  │◀─────────────────────────────────────│
-  │                                      │
-  │  RegisterNode(capabilities_advertisement)
-  │─────────────────────────────────────▶│
-  │                                      │
-  │  RegisterNodeResponse(peer_id)       │
-  │◀─────────────────────────────────────│
-  │                                      │
-  │  [every 30s] Heartbeat(status, load) │
-  │─────────────────────────────────────▶│
-  │  HeartbeatResponse(commands?)        │
-  │◀─────────────────────────────────────│
+Worker                                Controller
+  │                                        │
+  │  AttestNode(node_id, role, public_key, │
+  │             capabilities, enrolment_token)
+  │───────────────────────────────────────▶│
+  │                                        │  (check the enrolment token,
+  │  AttestNodeResponse(challenge_nonce,   │   generate a nonce)
+  │                     challenge_id)      │
+  │◀───────────────────────────────────────│
+  │                                        │
+  │  (sign the nonce with the Ed25519 private key)
+  │                                        │
+  │  ChallengeNode(challenge_id, node_id,  │
+  │                challenge_signature)    │
+  │───────────────────────────────────────▶│
+  │                                        │  (verify the signature)
+  │  ChallengeNodeResponse(                │
+  │      node_security_token, expires_at)  │
+  │◀───────────────────────────────────────│
+  │                                        │
+  │  RegisterNode(envelope)                │
+  │───────────────────────────────────────▶│
+  │  RegisterNodeResponse(accepted,        │
+  │                       cluster_id)      │
+  │◀───────────────────────────────────────│
+  │                                        │
+  │  [every 30s] Heartbeat(envelope)       │
+  │───────────────────────────────────────▶│
+  │  NodeHeartbeatResponse(pending_commands)
+  │◀───────────────────────────────────────│
 ```
 
-The `NodeSecurityToken` is an RS256 JWT (1-hour TTL) signed by the controller's OpenBao Transit key. It is analogous to the agent `SecurityToken` from SEAL but scoped to node identity. All subsequent RPCs wrap their payload in:
+The `NodeSecurityToken` is an RS256 JWT (1-hour TTL) signed by the controller's OpenBao Transit key. It is analogous to the agent `SecurityToken` from SEAL but scoped to node identity. Every later RPC of the node carries its inner message in:
 
 ```protobuf
 message SealNodeEnvelope {
   string node_security_token = 1; // NodeSecurityToken JWT
-  bytes  signature           = 2; // Ed25519 signature over payload
-  bytes  payload             = 3; // Serialized request message
+  bytes signature = 2; // Ed25519 signature over the signed bytes
+  bytes payload = 3; // serialized inner message, e.g. RegisterNodeInner
+  int64 issued_at_ms = 4; // when the envelope was sealed, ms since the Unix epoch
+  bytes nonce = 5; // at least 16 random bytes, never reused
 }
 ```
+
+The signed bytes are `"aegis-seal-node/v1" || issued_at_ms (8 bytes, big-endian) || len(nonce) (4 bytes, big-endian) || nonce || payload`. The receiver refuses an envelope whose `issued_at_ms` is more than 60 seconds from its own clock, and a nonce it has already accepted from the same node.
 
 ---
 
 ### `AttestNode`
 
-Initiates the attestation handshake. No authentication required. Returns a challenge nonce that the worker must sign.
+Starts the handshake. Returns a challenge nonce that the node must sign. Every role except edge needs a single-use enrolment token bound to its `node_id`; a missing, wrong or used one answers `PERMISSION_DENIED`.
 
 ```protobuf
 rpc AttestNode(AttestNodeRequest) returns (AttestNodeResponse);
 
 message AttestNodeRequest {
-  string node_id       = 1; // Must match spec.node.id / spec.cluster.node_id
-  string public_key_pem = 2; // Ed25519 public key in PEM format
-  NodeRole role        = 3; // WORKER or HYBRID
+  string node_id = 1; // must match spec.node.id
+  NodeRole role = 2;
+  bytes public_key = 3; // raw 32-byte Ed25519 public key, not PEM
+  NodeCapabilities capabilities = 4;
+  string grpc_address = 5; // "host:port" of this node's gRPC server
+  string enrolment_token = 6; // required for every role except edge
 }
 
 message AttestNodeResponse {
-  string challenge_nonce = 1; // Random nonce to be signed with private key
-  string challenge_id    = 2; // Correlation ID for the follow-up ChallengeNode call
+  bytes challenge_nonce = 1; // 32 random bytes to sign with the private key
+  string challenge_id = 2; // UUID for the follow-up ChallengeNode call
 }
 
 enum NodeRole {
-  CONTROLLER = 0;
-  WORKER     = 1;
-  HYBRID     = 2;
+  NODE_ROLE_UNSPECIFIED = 0;
+  NODE_ROLE_CONTROLLER = 1;
+  NODE_ROLE_WORKER = 2;
+  NODE_ROLE_HYBRID = 3;
+  NODE_ROLE_EDGE = 4;
+  NODE_ROLE_RELAY_COORDINATOR = 5;
 }
 ```
 
@@ -632,19 +672,23 @@ enum NodeRole {
 
 ### `ChallengeNode`
 
-Called by the worker to complete the attestation challenge. The worker signs the `challenge_nonce` from `AttestNodeResponse` with its Ed25519 private key and returns the signature. On success, returns a `NodeSecurityToken`.
+Called by the worker to complete the attestation challenge. The worker signs the `challenge_nonce` from `AttestNodeResponse` with its Ed25519 private key and returns the signature. On success the controller answers a `NodeSecurityToken`; any failure answers `UNAUTHENTICATED`.
 
 ```protobuf
 rpc ChallengeNode(ChallengeNodeRequest) returns (ChallengeNodeResponse);
 
 message ChallengeNodeRequest {
-  string challenge_id        = 1; // From AttestNodeResponse
-  bytes  signature           = 2; // Ed25519 signature over challenge_nonce bytes
+  string challenge_id = 1; // from AttestNodeResponse
+  string node_id = 2;
+  bytes challenge_signature = 3; // Ed25519 signature over the challenge_nonce bytes
+  oneof bootstrap_proof {
+    string enrollment_token = 4; // edge daemons only
+  }
 }
 
 message ChallengeNodeResponse {
-  string node_security_token = 1; // RS256 JWT; use as Bearer in subsequent RPCs
-  string expires_at          = 2; // ISO 8601 expiry timestamp (1-hour TTL)
+  string node_security_token = 1; // RS256 JWT; goes in every SealNodeEnvelope
+  google.protobuf.Timestamp expires_at = 2; // 1 hour after issue
 }
 ```
 
@@ -658,20 +702,28 @@ Registers the worker with its capability advertisement after successful attestat
 rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
 
 message RegisterNodeRequest {
-  NodeCapabilityAdvertisement capabilities = 1;
+  SealNodeEnvelope envelope = 1; // payload: RegisterNodeInner
 }
 
-message NodeCapabilityAdvertisement {
-  uint32   gpu_count            = 1;
-  float    vram_gb              = 2;
-  uint32   cpu_cores            = 3;
-  float    available_memory_gb  = 4;
-  repeated string supported_runtimes = 5; // e.g. ["docker"]; "firecracker" is planned
-  repeated string tags               = 6; // Matched against ExecutionTarget tags
+message RegisterNodeInner {
+  string node_id = 1;
+  NodeCapabilities capabilities = 2;
+  string grpc_address = 3; // "host:port" of this node's gRPC server
+}
+
+message NodeCapabilities {
+  uint32 gpu_count = 1;
+  uint32 vram_gb = 2;
+  uint32 cpu_cores = 3;
+  uint32 available_memory_gb = 4;
+  repeated string supported_runtimes = 5; // e.g. "python:3.11", "node:20"
+  repeated string tags = 6; // e.g. "gpu:a100", "region:us-west"
 }
 
 message RegisterNodeResponse {
-  string peer_id = 1; // Assigned NodePeer ID within the NodeCluster aggregate
+  bool accepted = 1;
+  string cluster_id = 2;
+  string message = 3; // confirmation or the reason for a rejection
 }
 ```
 
@@ -679,35 +731,53 @@ message RegisterNodeResponse {
 
 ### `Heartbeat`
 
-Periodic keep-alive sent by worker nodes (default: every 30 seconds). The response may contain `NodeCommand`s instructing the worker to drain, update config, or shut down.
+Periodic keep-alive sent by worker nodes (default: every 30 seconds). The response may carry `NodeCommand`s for the worker.
 
 ```protobuf
-rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+rpc Heartbeat(NodeHeartbeatRequest) returns (NodeHeartbeatResponse);
 
-message HeartbeatRequest {
-  string peer_id                             = 1; // From RegisterNodeResponse
-  uint32 active_execution_count              = 2;
-  float  cpu_utilization_percent             = 3;
-  float  memory_utilization_percent          = 4;
-  NodePeerStatus status                      = 5;
+message NodeHeartbeatRequest {
+  SealNodeEnvelope envelope = 1; // payload: NodeHeartbeatInner
 }
 
-message HeartbeatResponse {
-  repeated NodeCommand commands = 1; // Optional commands for the worker to execute
+message NodeHeartbeatInner {
+  string node_id = 1;
+  NodeStatus status = 2;
+  uint32 active_executions = 3; // executions running on this node now
+  uint32 available_memory_gb = 4; // free memory now
+  float cpu_utilization_percent = 5; // 0.0 to 100.0
 }
 
-enum NodePeerStatus {
-  ACTIVE    = 0;
-  DRAINING  = 1;
-  UNHEALTHY = 2;
+message NodeHeartbeatResponse {
+  repeated NodeCommand pending_commands = 1;
+}
+
+enum NodeStatus {
+  NODE_STATUS_UNSPECIFIED = 0;
+  NODE_STATUS_ACTIVE = 1;
+  NODE_STATUS_DRAINING = 2;
+  NODE_STATUS_UNHEALTHY = 3;
 }
 
 message NodeCommand {
   oneof command {
-    DrainCommand   drain   = 1;
-    ShutdownCommand shutdown = 2;
-    SyncConfigCommand sync_config = 3;
+    DrainCommand drain = 1;
+    PushConfigCommand push_config = 2;
+    ShutdownCommand shutdown = 3;
   }
+}
+
+message DrainCommand {
+  bool drain = 1;
+}
+
+message PushConfigCommand {
+  string config_version = 1;
+  bytes config_payload = 2;
+}
+
+message ShutdownCommand {
+  string reason = 1;
 }
 ```
 
@@ -715,66 +785,93 @@ message NodeCommand {
 
 ### `RouteExecution`
 
-Returns the target worker for a given execution. The `NodeRouter` uses round-robin among healthy workers matching the requested `tags`.
+Returns the target worker for a given execution: round-robin among the active worker and hybrid nodes whose last heartbeat is at most 60 seconds old and whose capabilities, tags included, satisfy `required_capabilities`. `required_capabilities` must be set.
 
 ```protobuf
 rpc RouteExecution(RouteExecutionRequest) returns (RouteExecutionResponse);
 
 message RouteExecutionRequest {
-  string execution_id                    = 1;
-  NodeCapabilityAdvertisement required   = 2; // Minimum capabilities required
+  SealNodeEnvelope envelope = 1; // payload: RouteExecutionInner
+}
+
+message RouteExecutionInner {
+  string execution_id = 1;
+  string agent_id = 2;
+  NodeCapabilities required_capabilities = 3; // what the worker must have at least
+  repeated string preferred_tags = 4;
+  string tenant_id = 5;
 }
 
 message RouteExecutionResponse {
-  string target_node_id       = 1;
-  string worker_grpc_address  = 2; // e.g. "worker-gpu-001.internal:50051"
+  string target_node_id = 1;
+  string worker_grpc_address = 2; // the "host:port" the node registered
 }
 ```
 
 ---
 
-### `ForwardExecution` (server-streaming)
+### `ForwardExecution`
 
-Forwards an execution to this worker. The worker executes the agent and streams `ExecutionEvent` messages back to the caller. Uses the same `ExecutionEvent` type as `AegisRuntime.ExecuteAgent`.
+Hands an execution to another member of an active-active cluster, because the member that received it is at capacity or draining. It answers once the receiving node has claimed the execution. The execution's events reach the other members through the cluster's event stream, not through this call. A repeat for an execution already claimed answers the same.
 
 ```protobuf
-rpc ForwardExecution(ForwardExecutionRequest) returns (stream ExecutionEvent);
+rpc ForwardExecution(ForwardExecutionRequest) returns (ForwardExecutionResponse);
 
 message ForwardExecutionRequest {
-  string execution_id  = 1;
-  string agent_id      = 2;
-  string manifest_yaml = 3; // Serialized agent manifest YAML
-  string input         = 4;
-  string context_json  = 5;
+  SealNodeEnvelope envelope = 1; // payload: ForwardExecutionInner
+}
+
+message ForwardExecutionInner {
+  string execution_id = 1;
+  string agent_id = 2;
+  string input = 3; // JSON-encoded execution input
+  string tenant_id = 4;
+  string originating_node_id = 5; // the node that forwarded the execution
+  reserved 6;
+  reserved "user_security_token";
+  string security_context_name = 7;
+  string caller_identity_json = 8; // the caller as the forwarding node authenticated it
+  int64 vouched_at_unix = 9; // refused when more than 60 s from the receiver's clock
+}
+
+message ForwardExecutionResponse {
+  string owner_node_id = 1; // the node that owns the execution
 }
 ```
 
-See [`ExecuteAgent`](#executeagent-server-streaming) for the `ExecutionEvent` stream format.
+A node that has not joined a cluster answers `FAILED_PRECONDITION`, a draining one `UNAVAILABLE`, and a forward from a node with no live lease is refused `PERMISSION_DENIED`.
 
 ---
 
 ### `ListPeers`
 
-Returns all registered `NodePeer`s in the `NodeCluster` aggregate along with their current status and capabilities.
+Returns the registered nodes with their current status and capabilities.
 
 ```protobuf
 rpc ListPeers(ListPeersRequest) returns (ListPeersResponse);
 
 message ListPeersRequest {
-  optional NodePeerStatus filter_status = 1; // Filter by status; omit for all peers
+  SealNodeEnvelope envelope = 1; // payload: ListPeersInner
+}
+
+message ListPeersInner {
+  repeated NodeStatus filter_status = 1; // empty: every status
+  repeated NodeRole filter_role = 2;
 }
 
 message ListPeersResponse {
-  repeated NodePeer peers = 1;
+  repeated NodeInfo nodes = 1;
+  string cluster_id = 2;
 }
 
-message NodePeer {
-  string   node_id            = 1;
-  NodeRole role               = 2;
-  NodeCapabilityAdvertisement capabilities = 3;
-  string   last_heartbeat_at  = 4; // ISO 8601
-  NodePeerStatus status       = 5;
-  string   grpc_address       = 6;
+message NodeInfo {
+  string node_id = 1;
+  NodeRole role = 2;
+  NodeStatus status = 3;
+  NodeCapabilities capabilities = 4;
+  string grpc_address = 5; // "host:port" of the node's gRPC server
+  google.protobuf.Timestamp last_heartbeat_at = 6;
+  google.protobuf.Timestamp registered_at = 7;
 }
 ```
 
@@ -782,27 +879,40 @@ message NodePeer {
 
 ### `SyncConfig` / `PushConfig`
 
-Configuration synchronization between controller and workers. `SyncConfig` is worker-initiated; `PushConfig` is controller-initiated (typically triggered by a `SyncConfigCommand` in a `HeartbeatResponse`).
+`SyncConfig` lets a node compare the config version it holds with the newest one the controller has for it, and fetch that one when they differ. `PushConfig` stores a config layer for one node on the controller; the node fetches it with `SyncConfig`. Both payloads are JSON.
 
 ```protobuf
 rpc SyncConfig(SyncConfigRequest) returns (SyncConfigResponse);
 rpc PushConfig(PushConfigRequest) returns (PushConfigResponse);
 
-message SyncConfigRequest {}
+message SyncConfigRequest {
+  SealNodeEnvelope envelope = 1; // payload: SyncConfigInner
+}
+
+message SyncConfigInner {
+  string node_id = 1;
+  string current_config_version = 2; // the version the node holds now
+  optional string tenant_id = 3;
+}
 
 message SyncConfigResponse {
-  string config_yaml = 1; // Controller-managed sections of NodeConfig YAML
-  string config_hash = 2; // SHA-256 of config_yaml for idempotency checks
+  bool up_to_date = 1;
+  string latest_version = 2;
+  bytes config_delta = 3; // the merged config; empty when up_to_date is true
 }
 
 message PushConfigRequest {
-  string config_yaml = 1;
-  string config_hash = 2;
+  SealNodeEnvelope envelope = 1; // payload: PushConfigInner
+}
+
+message PushConfigInner {
+  string target_node_id = 1;
+  string config_version = 2;
+  bytes config_payload = 3; // the config layer, JSON
 }
 
 message PushConfigResponse {
   bool accepted = 1;
-  optional string rejection_reason = 2;
 }
 ```
 
@@ -810,44 +920,50 @@ message PushConfigResponse {
 
 ## Service: `FsalService`
 
-The FUSE daemon exposes a gRPC service that proxies POSIX filesystem operations through the orchestrator's `AegisFSAL` layer. The orchestrator calls these RPCs to perform file I/O on behalf of agent containers via the host-side FUSE mountpoints.
+The orchestrator serves POSIX filesystem operations through its `AegisFSAL` layer. The host-side FUSE daemon calls these RPCs to carry out the file I/O of agent containers on its mountpoints.
 
 **Port:** Orchestrator gRPC port (default `50051`)
-**Package:** `aegis.fsal.v1`
+**Package:** `aegis.runtime.v1`
 
 ```protobuf
-package aegis.fsal.v1;
+package aegis.runtime.v1;
 
 service FsalService {
-  rpc Lookup(LookupRequest) returns (LookupResponse);
-  rpc GetAttr(GetAttrRequest) returns (GetAttrResponse);
-  rpc ReadDir(ReadDirRequest) returns (ReadDirResponse);
-  rpc Read(ReadRequest) returns (ReadResponse);
-  rpc Write(WriteRequest) returns (WriteResponse);
-  rpc Create(CreateRequest) returns (CreateResponse);
-  rpc Remove(RemoveRequest) returns (RemoveResponse);
-  rpc Rename(RenameRequest) returns (RenameResponse);
-  rpc MkDir(MkDirRequest) returns (MkDirResponse);
-  rpc RmDir(RmDirRequest) returns (RmDirResponse);
+  rpc Getattr(FsalGetattrRequest) returns (FsalGetattrResponse);
+  rpc Lookup(FsalLookupRequest) returns (FsalLookupResponse);
+  rpc Readdir(FsalReaddirRequest) returns (FsalReaddirResponse);
+  rpc Read(FsalReadRequest) returns (FsalReadResponse);
+  rpc Write(FsalWriteRequest) returns (FsalWriteResponse);
+  rpc CreateFile(FsalCreateFileRequest) returns (FsalCreateFileResponse);
+  rpc CreateDirectory(FsalMutateRequest) returns (FsalMutateResponse);
+  rpc DeleteFile(FsalMutateRequest) returns (FsalMutateResponse);
+  rpc DeleteDirectory(FsalMutateRequest) returns (FsalMutateResponse);
+  rpc Rename(FsalRenameRequest) returns (FsalMutateResponse);
+  rpc Truncate(FsalTruncateRequest) returns (FsalMutateResponse);
+  rpc SetMode(FsalSetModeRequest) returns (FsalMutateResponse);
+  rpc Sync(FsalSyncRequest) returns (FsalMutateResponse);
 }
 ```
 
-Each RPC carries `execution_id` and `volume_id` for authorization. The orchestrator decodes these identifiers, verifies that the requesting execution owns the volume, enforces manifest `FilesystemPolicy`, applies UID/GID squashing, checks quota, and publishes `StorageEvent`s -- identical to the NFS transport path.
+Each RPC carries a `volume_id` and an `execution_id`, a `workflow_execution_id` or both, for authorization. The orchestrator decodes these identifiers, verifies that the requesting execution owns the volume, enforces manifest `FilesystemPolicy`, applies UID/GID squashing, checks quota, and publishes `StorageEvent`s -- identical to the NFS transport path.
 
 ### RPC Summary
 
-| RPC       | Description                                                              |
-| --------- | ------------------------------------------------------------------------ |
-| `Lookup`  | Resolve a filename within a directory to its file attributes and handle. |
-| `GetAttr` | Retrieve file or directory metadata (size, permissions, timestamps).     |
-| `ReadDir` | List directory entries.                                                  |
-| `Read`    | Read bytes from a file at a given offset.                                |
-| `Write`   | Write bytes to a file at a given offset.                                 |
-| `Create`  | Create a new file.                                                       |
-| `Remove`  | Delete a file.                                                           |
-| `Rename`  | Rename or move a file.                                                   |
-| `MkDir`   | Create a directory.                                                      |
-| `RmDir`   | Remove a directory.                                                      |
+| RPC               | Description                                                                          |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `Getattr`         | Retrieve file or directory metadata (size, mode, timestamps).                        |
+| `Lookup`          | Resolve a name within a directory to a file handle.                                  |
+| `Readdir`         | List directory entries.                                                              |
+| `Read`            | Read bytes from a file at a given offset.                                            |
+| `Write`           | Write bytes to a file at a given offset.                                             |
+| `CreateFile`      | Create a new file.                                                                   |
+| `CreateDirectory` | Create a directory.                                                                  |
+| `DeleteFile`      | Delete a file.                                                                       |
+| `DeleteDirectory` | Remove a directory.                                                                  |
+| `Rename`          | Rename or move a file.                                                               |
+| `Truncate`        | Set a file's size.                                                                   |
+| `SetMode`         | Set a file's mode to `0755` or `0644`; any other mode is refused `PERMISSION_DENIED`. |
+| `Sync`            | Write everything the volume's write-back queue holds to storage before answering.    |
 
 ---
 
@@ -855,40 +971,58 @@ Each RPC carries `execution_id` and `volume_id` for authorization. The orchestra
 
 The orchestrator calls the FUSE daemon's `FuseMountService` to manage per-volume FUSE mountpoints during execution lifecycle events. When an execution starts, the orchestrator requests a mount; when the execution ends, it requests an unmount.
 
-**Port:** FUSE daemon listen address (default `127.0.0.1:50053`)
-**Package:** `aegis.fuse.v1`
+**Port:** FUSE daemon listen address (default `0.0.0.0:50053`)
+**Package:** `aegis.runtime.v1`
 
 ```protobuf
-package aegis.fuse.v1;
+package aegis.runtime.v1;
 
 service FuseMountService {
-  rpc Mount(MountRequest) returns (MountResponse);
-  rpc Unmount(UnmountRequest) returns (UnmountResponse);
+  rpc Mount(FuseMountRequest) returns (FuseMountResponse);
+  rpc Unmount(FuseUnmountRequest) returns (FuseUnmountResponse);
+  rpc Health(FuseHealthRequest) returns (FuseHealthResponse);
 }
 
-message MountRequest {
-  string execution_id = 1;
-  string volume_id    = 2;
-  string tenant_id    = 3;
+message FuseMountRequest {
+  string volume_id = 1;
+  string execution_id = 2;
+  string mount_point = 3; // empty: the daemon chooses it
+  repeated string read_paths = 4; // the paths the execution may read
+  repeated string write_paths = 5; // the paths the execution may write
+  uint32 container_uid = 6;
+  uint32 container_gid = 7;
+  string workflow_execution_id = 8;
 }
 
-message MountResponse {
-  string mount_path = 1;  // Host path to the FUSE mountpoint, e.g. /tmp/aegis-fuse/<volume_id>
+message FuseMountResponse {
+  string mountpoint = 1; // the host path of the mount
 }
 
-message UnmountRequest {
-  string execution_id = 1;
-  string volume_id    = 2;
+message FuseUnmountRequest {
+  string volume_id = 1;
+  string execution_id = 2; // empty: every mount of the volume
 }
 
-message UnmountResponse {}
+message FuseUnmountResponse {
+  bool unmounted = 1; // false: there was no such mount
+}
+
+message FuseHealthRequest {}
+
+message FuseHealthResponse {
+  bool healthy = 1;
+  uint64 active_mount_count = 2;
+  uint64 degraded_mount_count = 3;
+  uint64 oldest_mount_age_secs = 4;
+  string version = 5;
+}
 ```
 
 ### Mount Lifecycle
 
 1. Orchestrator calls `Mount` with execution and volume identifiers.
-2. FUSE daemon creates a FUSE mountpoint at `<mount_prefix>/<volume_id>`.
-3. FUSE daemon returns the host path in `MountResponse.mount_path`.
+2. FUSE daemon creates a FUSE mountpoint at `mount_point`, or at `<mount_prefix>/<execution_id>.<volume_id>` when the request names none.
+3. FUSE daemon returns the host path in `FuseMountResponse.mountpoint`.
 4. Orchestrator bind-mounts the host path into the agent container at the manifest-declared `mount_path`.
 5. When the execution ends, orchestrator calls `Unmount` to tear down the FUSE mountpoint.
 
@@ -896,7 +1030,7 @@ message UnmountResponse {}
 
 ## Edge Mode Extensions to `NodeClusterService`
 
-Two new RPCs extend the existing `NodeClusterService` for edge daemon support. There is no separate `EdgeService` — daemon attestation, registration, rotation, and stream all flow through the same service on port `50056`.
+`ConnectEdge` and `RotateEdgeKey` extend `NodeClusterService` for edge daemons. There is no separate `EdgeService` — daemon attestation, registration, rotation, and stream all flow through the same service on port `50056`.
 
 ### `ConnectEdge`
 
@@ -912,11 +1046,11 @@ A bidirectional stream. The daemon sends `EdgeEvent` (Hello, Heartbeat, CommandR
 rpc RotateEdgeKey(RotateEdgeKeyRequest) returns (RotateEdgeKeyResponse);
 ```
 
-Atomic key rotation with a **dual-signature** requirement: the request is signed by both the old key (proof of authority) and the new key (proof of possession). The server commits the rotation in a single PostgreSQL transaction (update pubkey, blacklist old token, issue new token) and records both pubkeys for an overlap window so the active gRPC stream survives the swap.
+Atomic key rotation with a **dual-signature** requirement: the request is signed by both the old key (proof of authority) and the new key (proof of possession). The server stores the new key and blacklists the old token in one write, then issues a new token. The daemon's open `ConnectEdge` stream survives the rotation.
 
 ### `ChallengeNode` bootstrap proof
 
-The existing `ChallengeNodeRequest` gains an optional `bootstrap_proof` oneof for edge enrollment:
+An edge daemon enrolls with the `bootstrap_proof` of its `ChallengeNodeRequest`:
 
 ```proto
 oneof bootstrap_proof {
@@ -924,6 +1058,6 @@ oneof bootstrap_proof {
 }
 ```
 
-Set when `role = NODE_ROLE_EDGE`. The server validates the JWT, atomically redeems `jti`, persists the `EdgeDaemon` row, and issues a `NodeSecurityToken` with a new `tid` claim — the persistent tenant binding for the daemon's lifetime.
+Set when `role = NODE_ROLE_EDGE`. The server validates the JWT, atomically redeems `jti`, persists the `EdgeDaemon` row, and issues a `NodeSecurityToken` with a `tid` claim — the persistent tenant binding for the daemon's lifetime.
 
 For the full edge gRPC reference (message shapes, error codes, transport details), see [relay gRPC API](/docs/reference/relay-grpc-api).

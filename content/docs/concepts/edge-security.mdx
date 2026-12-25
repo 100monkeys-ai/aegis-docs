@@ -54,8 +54,8 @@ When a `InvokeTool` command arrives, the daemon performs every check the orchest
 
 1. **Outer envelope** verifies the controller's signature against the daemon's pinned controller key (set at enrollment).
 2. **Inner envelope** verifies the user signing key, the JWT signature on `user_security_token`, and the freshness of the `iat`/`exp` claims.
-3. The daemon resolves `security_context_name` against `spec.security_contexts` from its **local merged config**, applying the same hierarchical configuration semantics it would apply on the controller.
-4. The resolved policy gates the call to local built-in dispatchers (`cmd.run`, `fs.*`) and any local MCP servers.
+3. The daemon resolves `security_context_name` against `spec.security_contexts` in its own **local config file**.
+4. The resolved policy gates the call to local built-in dispatchers (`cmd.run`, `fs.*`).
 5. If the resolved context requires it, the **Semantic Judge** is invoked locally to pre-validate the call.
 
 If any step fails, the daemon returns a structured error and refuses to execute. The dispatcher counts that as a per-node failure for fleet failure-policy accounting.
@@ -63,7 +63,7 @@ If any step fails, the daemon returns a structured error and refuses to execute.
 <Callout type="warn">
   SecurityContext verification is **not** delegated to the controller. Each
   daemon enforces it locally. This means the daemon must hold a current copy of
-  the security context spec — pushed via `PushConfig` whenever it changes — and
+  the security context spec in its own config file, and
   a misconfigured daemon will refuse calls that the controller would have
   allowed. The fail-closed posture is intentional.
 </Callout>
@@ -103,7 +103,7 @@ aegis edge enroll <token>
 The CLI:
 
 1. Decodes the JWT (without verifying — the server will verify) and extracts `cep`.
-2. Bootstraps local state at `~/.aegis/edge/` (see [the bootstrap matrix](/docs/reference/edge-config#bootstrap-prompt-matrix)).
+2. Bootstraps local state at `~/.aegis/edge/` (see [what enrollment writes](/docs/reference/edge-config#what-enrollment-writes)).
 3. Generates an Ed25519 keypair if none exists.
 4. Calls `AttestNode { role: EDGE, public_key, … }` against the endpoint from the token. This call is anonymous and rate-limited (5 per minute) — same posture as worker attestation.
 5. Calls `ChallengeNode` with the `enrollment_token` attached as the `bootstrap_proof` field.
@@ -122,16 +122,16 @@ Tokens default to 15 minutes. If you copy the `aegis edge enroll <token>` comman
 
 ## Local SecurityContext enforcement
 
-The daemon executes tool calls locally — built-in dispatchers like `cmd.run` and `fs.*`, plus any MCP servers configured in its merged config. Every call passes through the **same** SecurityContext machinery the orchestrator runs:
+The daemon executes tool calls locally — built-in dispatchers like `cmd.run` and `fs.*`. Every call passes through the **same** SecurityContext machinery the orchestrator runs:
 
-- `mcp_servers`, `builtin_dispatchers`, and `security_contexts` in the merged config are the authority.
+- `builtin_dispatchers` and `security_contexts` in the daemon's own config are the authority.
 - The `security_context_name` in the inner envelope picks one of those contexts.
 - The resolved context's allowed-tools, network policy, filesystem policy, resource limits, and Semantic Judge requirements all apply.
 
-The hierarchical configuration story is unchanged on the edge: defaults flow from the daemon's bundled config, then `~/.aegis/config.yaml`, then `~/.aegis/edge/aegis-config.yaml`, then any `PushConfig` delta from the controller. The merged result is what the daemon evaluates.
+The daemon reads one file, `~/.aegis/edge/aegis-config.yaml`. It merges no other file and ignores a `PushConfig` command from the controller.
 
 <Callout type="info">
-A consequence of local enforcement is that **changes to security contexts must propagate to the daemon before they take effect for new calls.** When you edit a context in the controller, push the updated config (`aegis cluster push-config <node-id>` or via the Zaru UI) before issuing new fleet runs that depend on the new context.
+A consequence of local enforcement is that **changes to security contexts must propagate to the daemon before they take effect for new calls.** When you edit a context in the controller, make the same edit in each daemon's config file and restart the daemon before issuing new fleet runs that depend on it.
 </Callout>
 
 ---
@@ -188,15 +188,9 @@ The operator-side revocation. The server marks `EdgeDaemon.status = Revoked`, bl
 aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
-### Fleet-wide rotation
+### When many hosts are affected
 
-If you suspect a key has been leaked across multiple hosts, run:
-
-```bash
-aegis edge fleet keys rotate --target tags=prod
-```
-
-Same fleet semantics as any other operation — sequential and rolling are recommended; parallel is allowed if you accept the (brief) elevated load on the controller. Each host's rotation is atomic; partial failures are reported per-node.
+No command rotates many hosts at once. Run `aegis edge keys rotate` on each host, or revoke the hosts you cannot trust with `aegis edge keys revoke-remote`.
 
 See [edge key rotation](/docs/guides/edge-key-rotation) for the full operational guide.
 
@@ -225,7 +219,7 @@ When a tenant is deleted, every edge daemon bound to that tenant is automaticall
 | **Cross-tenant isolation**   | `tid` claim on `NodeSecurityToken`, enforced at the router boundary         |
 | **Replay protection**        | One-time-use enrollment tokens; per-call `command_id` UUIDs                 |
 | **NAT traversal**            | Pull-based bidirectional gRPC stream; no inbound port required              |
-| **Compromised-key recovery** | Atomic dual-signature rotation; fleet-wide rotation for blast-radius events |
+| **Compromised-key recovery** | Dual-signature rotation on the host; revocation from any machine |
 | **Local policy enforcement** | Same SecurityContext spec evaluated on the daemon as on the controller      |
 | **Fail-closed posture**      | Verification failures refuse the call rather than degrading to permit       |
 | **Atomic enrollment**        | `INSERT … ON CONFLICT` redemption; no replay paths leak a second binding    |

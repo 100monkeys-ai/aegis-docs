@@ -20,8 +20,8 @@ The daemon searches for a config file in the following order. The first match wi
 1. `--config <path>` CLI flag
 2. `AEGIS_CONFIG_PATH` environment variable
 3. `./aegis-config.yaml` (working directory)
-4. `~/.aegis/config.yaml`
-5. `/etc/aegis/config.yaml` (Linux/macOS)
+4. `~/.aegis/aegis-config.yaml`
+5. `/etc/aegis/aegis-config.yaml` (Linux/macOS), or `%ProgramData%\Aegis\aegis-config.yaml` (Windows)
 
 ---
 
@@ -74,6 +74,8 @@ The sections documented below all belong under the top-level `spec:` key.
 
 ## Full Annotated Configuration
 
+Every section below belongs under `spec:`. The sections are printed at the left margin to keep the lines short: in your file, indent each one by two spaces under `spec:`.
+
 ```yaml
 apiVersion: 100monkeys.ai/v1
 kind: NodeConfig
@@ -122,11 +124,13 @@ llm_providers:
           - code
           - reasoning
         context_window: 128000 # Max context window in tokens. Required.
+        attempt_timeout_secs: 600
         cost_per_1k_tokens: 0.005 # Default: 0.0 (free/local)
       - alias: fast
         model: gpt-4o-mini
         capabilities: [chat, code]
         context_window: 128000
+        attempt_timeout_secs: 600
         cost_per_1k_tokens: 0.00015
 
   - name: anthropic-primary
@@ -139,6 +143,7 @@ llm_providers:
         model: claude-sonnet-4-5
         capabilities: [chat, code, reasoning]
         context_window: 200000
+        attempt_timeout_secs: 600
         cost_per_1k_tokens: 0.003
 
   - name: ollama-local
@@ -150,6 +155,7 @@ llm_providers:
         model: qwen2.5-coder:32b
         capabilities: [chat, code]
         context_window: 32000
+        attempt_timeout_secs: 600
         cost_per_1k_tokens: 0.0
 
 # ─── LLM Selection Strategy ───────────────────────────────────────────────────
@@ -218,6 +224,24 @@ runtime:
   #   Docker Desktop (Win/Mac):     "host.docker.internal"
   #   Linux bridge network:         "172.17.0.1"  (Docker bridge gateway)
   #   Remote / VM host:             "<physical host IP>"
+  # ── FUSE Daemon (rootless Podman deployments) ──────────────────────────────
+  # When set, the orchestrator uses the host-side FUSE daemon for agent
+  # container volume mounts instead of NFS. Required for rootless Podman.
+  # Omit both fields to use NFS (default for rootful Docker).
+
+  # Host directory under which per-volume FUSE mountpoints are created.
+  # Default: /tmp/aegis-fuse-mounts
+  fuse_mount_prefix: "/tmp/aegis-fuse"
+  # URL of the external FUSE daemon's FuseMountService gRPC endpoint.
+  # This is the gRPC service exposed by the host-side FUSE daemon process,
+  # not the internal FSAL (filesystem abstraction) service.
+  # When set, enables FUSE transport for agent workspace mounts.
+  # When absent, the orchestrator falls back to in-process FUSE, which requires
+  # the orchestrator itself to run on the host with /dev/fuse access (not
+  # suitable for rootless Podman deployments).
+  # Default: null (in-process FUSE / NFS mode)
+  fuse_daemon_endpoint: "http://127.0.0.1:50053"
+
   nfs_server_host: "env:AEGIS_NFS_HOST"
   # NFS server listen port. Default: 2049
   nfs_port: 2049
@@ -296,11 +320,8 @@ cluster:
 # ─── Storage ──────────────────────────────────────────────────────────────────
 # Optional. Defaults to local_host backend.
 storage:
-  # Storage backend. Options: seaweedfs | local_host. Default: local_host
+  # Storage backend. Options: seaweedfs | local_host | opendal. Default: local_host
   backend: seaweedfs
-  # Gracefully fall back to local storage when SeaweedFS is unreachable.
-  # Default: true
-  fallback_to_local: true
   # NFS Server Gateway listen port. Default: 2049
   nfs_port: 2049
 
@@ -325,35 +346,11 @@ storage:
     # S3 gateway region. Default: us-east-1
     s3_region: "us-east-1"
 
-  # Local storage config. Used when backend: local_host, or as the fallback target.
+  # Local storage config. Used only when backend: local_host.
   local_host:
-    # Base directory for local volume storage.
-    # Default: /var/lib/aegis/local-volumes
-    base_path: "/var/lib/aegis/local-volumes"
-    # Default TTL for ephemeral volumes in hours. Default: 24
-    default_ttl_hours: 24
-    # Default per-volume size quota in MB. Default: 1000
-    default_size_limit_mb: 1000
-    # Hard ceiling on any single volume size in MB. Default: 10000
-    max_size_limit_mb: 10000
-
-  # ── FUSE Daemon (rootless Podman deployments) ──────────────────────────────
-  # When set, the orchestrator uses the host-side FUSE daemon for agent
-  # container volume mounts instead of NFS. Required for rootless Podman.
-  # Omit both fields to use NFS (default for rootful Docker).
-
-  # Host directory under which per-volume FUSE mountpoints are created.
-  # Default: /tmp/aegis-fuse
-  fuse_mount_prefix: "/tmp/aegis-fuse"
-  # Address of the external FUSE daemon's FuseMountService gRPC endpoint.
-  # This is the gRPC service exposed by the host-side FUSE daemon process,
-  # not the internal FSAL (filesystem abstraction) service.
-  # When set, enables FUSE transport for agent workspace mounts.
-  # When absent, the orchestrator falls back to in-process FUSE, which requires
-  # the orchestrator itself to run on the host with /dev/fuse access (not
-  # suitable for rootless Podman deployments).
-  # Default: null (in-process FUSE / NFS mode)
-  fuse_daemon_address: "127.0.0.1:50053"
+    # Directory on the host that holds the volumes.
+    # Default: /var/lib/aegis/local-host-volumes
+    mount_point: "/var/lib/aegis/local-host-volumes"
 
 # ─── Deploy Built-In Templates ───────────────────────────────────────────────
 # Deploy vendored built-in agent and workflow templates on startup.
@@ -371,37 +368,6 @@ deploy_builtins: false
 # definitions have changed and stale registrations need to be flushed.
 # Accepts: "true" | "false" | "env:VAR_NAME". Optional. Default: disabled.
 force_deploy_builtins: "false"
-
-# ─── MCP Tool Servers ─────────────────────────────────────────────────────────
-# External MCP server processes. Optional array.
-mcp_servers:
-  - name: web-search # Unique server name on this node. Required.
-    enabled: true # Default: true
-    # Executable path (absolute or relative to /usr/local/bin). Required.
-    executable: "node"
-    # Command-line arguments. Default: []
-    args:
-      - "/opt/aegis-tools/web-search/index.js"
-    # Tool capabilities this server provides (used for routing). Default: []
-    capabilities:
-      - web.search
-      - web.fetch
-    # API keys and tokens — resolved via env: or secret: prefixes.
-    # Values are injected as environment variables into the server process.
-    credentials:
-      SEARCH_API_KEY: "secret:aegis-system/tools/search-api-key"
-    # Non-secret environment variables for the server process. Default: {}
-    environment:
-      LOG_LEVEL: "info"
-    # Health check configuration.
-    health_check:
-      interval_seconds: 60 # Default: 60
-      timeout_seconds: 5 # Default: 5
-      method: "tools/list" # MCP method used for health check. Default: tools/list
-    # Resource limits for the server process.
-    resource_limits:
-      cpu_millicores: 1000 # 1000 = 1 CPU core
-      memory_mb: 512
 
 # ─── SEAL (Signed Envelope Attestation Layer) ────────────────────────────────────
 # Optional. The audiences and lifetime of the SecurityTokens this node issues.
@@ -760,29 +726,16 @@ security_contexts:
     deny_list: []
 
 # ─── Builtin Dispatchers ──────────────────────────────────────────────────────
-# Configuration for the in-process Dispatch Protocol handler.
-# The cmd dispatcher is NOT an MCP server — it runs subprocesses inside agent
-# containers via the bidirectional bootstrap channel.
+# Optional. The orchestrator's own tools, one entry per tool. Every built-in tool
+# is present without an entry; write one only to set a key or change a default.
 builtin_dispatchers:
-  cmd:
-    # Enable cmd.run dispatch. Default: true
-    enabled: true
-    # Default per-subprocess timeout in seconds. Default: 60
-    default_timeout_secs: 60
-    # Ceiling timeout an agent manifest may request. Default: 300
-    max_timeout_ceiling_secs: 300
-    # Maximum stdout + stderr captured per subprocess in bytes. Default: 524288 (512 KB)
-    max_output_bytes: 524288
-    # Maximum concurrent subprocesses per execution. Default: 1
-    max_concurrent_per_execution: 1
-    # Environment variables that must never be forwarded to agent subprocesses.
-    global_env_denylist:
-      - AEGIS_TOKEN
-      - OPENAI_API_KEY
-      - ANTHROPIC_API_KEY
-      - SEAL_PRIVATE_KEY
-      - AWS_SECRET_ACCESS_KEY
-      - GOOGLE_API_KEY
+  - name: "web.search" # The tool's name. Required.
+    description: "Native web search powered by the Brave Search API" # Required.
+    enabled: true # Default: true
+    api_key: "env:BRAVE_SEARCH_API_KEY" # Supports env: and secret:
+    capabilities:
+      - name: web.search
+        skip_judge: true # read-only lookup
 
 # ─── IAM (OIDC) ───────────────────────────────────────────────────────────────
 # Optional. Omit to disable JWT validation (dev only; never in production).
@@ -935,8 +888,8 @@ observability:
     # otlp_protocol: grpc   # grpc (default) | http. Override: AEGIS_OTLP_PROTOCOL
     # otlp_headers:         # auth headers; values support env: / secret:
     #   Authorization: "env:OTLP_AUTH_TOKEN"
-    # otlp_min_level: info  # min level exported. Override: AEGIS_OTLP_LOG_LEVEL
-    # otlp_service_name: aegis-orchestrator  # service.name attr. Override: AEGIS_OTLP_SERVICE_NAME
+    # min_level: info       # min level exported. Override: AEGIS_OTLP_LOG_LEVEL
+    # service_name: aegis-orchestrator  # service.name attr. Override: AEGIS_OTLP_SERVICE_NAME
     # batch:
     #   max_queue_size: 2048
     #   scheduled_delay_ms: 5000
@@ -1092,11 +1045,12 @@ Optional. Configures the node's role in the multi-node cluster topology.
 | Key                         | Type     | Required | Default  | Description                                                        |
 | --------------------------- | -------- | -------- | -------- | ------------------------------------------------------------------ |
 | `enabled`                   | bool     | ❌       | `false`  | Enable cluster mode.                                               |
-| `role`                      | enum     | ✅       | `hybrid` | Node role: `controller` \| `worker` \| `hybrid`                    |
-| `controller_endpoint`       | string   | ❌       | —        | gRPC endpoint of the controller node. Required for `role: worker`. |
+| `role`                      | enum     | ❌       | `hybrid` | Node role: `controller` \| `worker` \| `hybrid`                    |
+| `controller.endpoint` | string | ❌ | — | gRPC endpoint of the controller node. Required for `role: worker`. |
+| `controller.token` | string | ❌ | — | Bootstrap token for the first attestation. Supports `env:`. |
 | `cluster_grpc_port`         | u16      | ❌       | `50056`  | Port for `NodeClusterService` (controllers/hybrids)                |
 | `peers`                     | string[] | ❌       | `[]`     | Static list of peer controller addresses                           |
-| `node_keypair_path`         | string   | ✅       | —        | Path to the persistent Ed25519 keypair file for node identity      |
+| `node_keypair_path`         | string   | ❌       | `~/.aegis/node_keypair`        | Path to the persistent Ed25519 keypair file for node identity      |
 | `heartbeat_interval_secs`   | u64      | ❌       | `30`     | Interval in seconds for worker heartbeats                          |
 | `token_refresh_margin_secs` | u64      | ❌       | `120`    | Token re-attestation margin in seconds                             |
 | `tls.enabled`               | bool     | ❌       | `true`   | Enable TLS for cluster communication                               |
@@ -1112,8 +1066,7 @@ Optional. Defaults to the `local_host` backend.
 
 | Key                                | Type   | Default                        | Description                                                         |
 | ---------------------------------- | ------ | ------------------------------ | ------------------------------------------------------------------- |
-| `backend`                          | enum   | `local_host`                   | `seaweedfs` \| `local_host`                                         |
-| `fallback_to_local`                | bool   | `true`                         | Gracefully fall back to local storage when SeaweedFS is unreachable |
+| `backend`                          | enum   | `local_host`                   | `seaweedfs` \| `local_host` \| `opendal`                                         |
 | `nfs_port`                         | u16    | `2049`                         | NFS Server Gateway listen port                                      |
 | `seaweedfs.filer_url`              | string | `http://localhost:8888`        | SeaweedFS Filer endpoint                                            |
 | `seaweedfs.mount_point`            | string | `/var/lib/aegis/storage`       | Host filesystem mount point                                         |
@@ -1123,10 +1076,7 @@ Optional. Defaults to the `local_host` backend.
 | `seaweedfs.gc_interval_minutes`    | u32    | `60`                           | Expired volume GC interval (minutes)                                |
 | `seaweedfs.s3_endpoint`            | string | null                           | Optional SeaweedFS S3 gateway endpoint                              |
 | `seaweedfs.s3_region`              | string | `us-east-1`                    | S3 gateway region                                                   |
-| `local_host.base_path`             | string | `/var/lib/aegis/local-volumes` | Base directory for local volume storage                             |
-| `local_host.default_ttl_hours`     | u32    | `24`                           | Default TTL for ephemeral volumes (hours)                           |
-| `local_host.default_size_limit_mb` | u64    | `1000`                         | Default per-volume quota (MB)                                       |
-| `local_host.max_size_limit_mb`     | u64    | `10000`                        | Hard ceiling on volume size (MB)                                    |
+| `local_host.mount_point` | string | `/var/lib/aegis/local-host-volumes` | Directory on the host that holds the volumes |
 
 ---
 
@@ -1140,24 +1090,9 @@ Optional. Default: `false`.
 
 ---
 
-### `spec.mcp_servers`
+### External MCP servers
 
-Optional array. Each entry defines an external MCP Tool Server process.
-
-| Key                              | Type     | Default      | Description                                                     |
-| -------------------------------- | -------- | ------------ | --------------------------------------------------------------- |
-| `name`                           | string   | —            | Unique server name on this node                                 |
-| `enabled`                        | bool     | `true`       | Whether to start this server                                    |
-| `executable`                     | string   | —            | Executable path                                                 |
-| `args`                           | string[] | `[]`         | Command-line arguments                                          |
-| `capabilities`                   | string[] | `[]`         | Tool names this server provides (used for routing)              |
-| `credentials`                    | map      | `{}`         | API keys/tokens injected as env vars. Values support `secret:`. |
-| `environment`                    | map      | `{}`         | Non-secret env vars for the server process                      |
-| `health_check.interval_seconds`  | u64      | `60`         | Health check interval                                           |
-| `health_check.timeout_seconds`   | u64      | `5`          | Health check timeout                                            |
-| `health_check.method`            | string   | `tools/list` | MCP method used to health-check the server                      |
-| `resource_limits.cpu_millicores` | u32      | `1000`       | CPU limit (1000 = 1 core)                                       |
-| `resource_limits.memory_mb`      | u32      | `512`        | Memory limit (MB)                                               |
+`spec.mcp_servers` is not a key of this file, and the orchestrator starts no MCP server process. A remote MCP server is registered in the SEAL gateway's own configuration, under its `spec.mcp_servers`, and named here under [`spec.seal_gateway.remote_servers`](/docs/reference/node-config#specseal_gateway). See [Configuring Tools](/docs/agents/configuring-tools).
 
 ---
 
@@ -1203,16 +1138,17 @@ Each `capabilities` entry (`CapabilityDefinition`):
 
 ### `spec.builtin_dispatchers`
 
-Optional. Configures the `cmd` Dispatch Protocol handler. This is an in-process handler — it is not an MCP server process.
+Optional array. The orchestrator's own tools, one entry per tool. A built-in tool with no entry here keeps its compiled-in defaults, so omitting the section does not switch a tool off.
 
-| Key                                | Type     | Default        | Description                                                 |
-| ---------------------------------- | -------- | -------------- | ----------------------------------------------------------- |
-| `cmd.enabled`                      | bool     | `true`         | Enable `cmd.run` dispatch                                   |
-| `cmd.default_timeout_secs`         | u64      | `60`           | Default subprocess timeout                                  |
-| `cmd.max_timeout_ceiling_secs`     | u64      | `300`          | Maximum timeout an agent manifest may request               |
-| `cmd.max_output_bytes`             | u64      | `524288`       | Max stdout + stderr per subprocess (512 KB)                 |
-| `cmd.max_concurrent_per_execution` | u32      | `1`            | Max concurrent subprocesses per execution                   |
-| `cmd.global_env_denylist`          | string[] | _(see sample)_ | Env vars that must never be forwarded to agent subprocesses |
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `name` | string | — | The tool's name, such as `cmd.run`, `fs.read` or `web.search`. Required. |
+| `description` | string | — | What the model reads about the tool. Required. |
+| `enabled` | bool | `true` | Whether this entry is active |
+| `api_key` | string | null | Key for a tool that calls an outside service. `web.search` needs one. Supports `env:` and `secret:`. |
+| `capabilities` | array | `[]` | Per-tool settings, each with a `name` and `skip_judge` |
+
+The limits of one `cmd.run` call are arguments of the call: `timeout_secs` (default `600`) and `max_output_bytes` (default `1048576`). See [Configuring Tools](/docs/agents/configuring-tools#the-arguments-of-a-call).
 
 ---
 
@@ -1269,7 +1205,7 @@ Optional. Controls IAM/OIDC JWT enforcement on the gRPC endpoint. Requires `spec
 
 | Key              | Type     | Default | Description |
 | ---------------- | -------- | ------- | ----------- |
-| `enabled`        | bool     | `true`  | Enforce JWT validation on gRPC methods |
+| `enabled`        | bool     | `false`  | Enforce JWT validation on gRPC methods |
 | `exempt_methods` | string[] | `[]`    | Methods served without a token, each the full path gRPC serves it at: `/aegis.runtime.v1.AegisRuntime/<Method>` or `/aegis.cluster.v1.NodeClusterService/<Method>`. An entry in any other form matches nothing. |
 
 ---
@@ -1388,14 +1324,14 @@ Optional.
 | `logging.otlp_endpoint`                    | string | null                 | `AEGIS_OTLP_ENDPOINT`     | OTLP collector endpoint. Setting this enables OTLP log export.                                                                                   |
 | `logging.otlp_protocol`                    | enum   | `grpc`               | `AEGIS_OTLP_PROTOCOL`     | `grpc` \| `http`                                                                                                                                 |
 | `logging.otlp_headers`                     | map    | `{}`                 | `AEGIS_OTLP_HEADERS`      | Key-value headers sent with every OTLP export RPC. Values support `env:` and `secret:` prefixes. Env var uses comma-separated `key=value` pairs. |
-| `logging.otlp_min_level`                   | string | `info`               | `AEGIS_OTLP_LOG_LEVEL`    | Minimum log level forwarded to OTLP (does not affect stdout).                                                                                    |
-| `logging.otlp_service_name`                | string | `aegis-orchestrator` | `AEGIS_OTLP_SERVICE_NAME` | `service.name` resource attribute                                                                                                                |
-| `logging.otlp_batch.max_queue_size`        | u32    | `2048`               | —                         | Maximum buffered records before export                                                                                                           |
-| `logging.otlp_batch.scheduled_delay_ms`    | u64    | `5000`               | —                         | Batch flush interval (ms)                                                                                                                        |
-| `logging.otlp_batch.max_export_batch_size` | u32    | `512`                | —                         | Records per export RPC                                                                                                                           |
-| `logging.otlp_batch.export_timeout_ms`     | u64    | `10000`              | —                         | Per-call timeout (ms)                                                                                                                            |
-| `logging.otlp_tls.verify`                  | bool   | `true`               | —                         | Verify OTLP endpoint TLS certificate                                                                                                             |
-| `logging.otlp_tls.ca_cert_path`            | string | null                 | —                         | Custom CA certificate for self-signed backends                                                                                                   |
+| `logging.min_level`                   | string | `info`               | `AEGIS_OTLP_LOG_LEVEL`    | Minimum log level forwarded to OTLP (does not affect stdout).                                                                                    |
+| `logging.service_name`                | string | `aegis-orchestrator` | `AEGIS_OTLP_SERVICE_NAME` | `service.name` resource attribute                                                                                                                |
+| `logging.batch.max_queue_size`        | u32    | `2048`               | —                         | Maximum buffered records before export                                                                                                           |
+| `logging.batch.scheduled_delay_ms`    | u64    | `5000`               | —                         | Batch flush interval (ms)                                                                                                                        |
+| `logging.batch.max_export_batch_size` | u32    | `512`                | —                         | Records per export RPC                                                                                                                           |
+| `logging.batch.export_timeout_ms`     | u64    | `10000`              | —                         | Per-call timeout (ms)                                                                                                                            |
+| `logging.tls.verify`                  | bool   | `true`               | —                         | Verify OTLP endpoint TLS certificate                                                                                                             |
+| `logging.tls.ca_cert_path`            | string | null                 | —                         | Custom CA certificate for self-signed backends                                                                                                   |
 
 #### `metrics`
 
@@ -1423,7 +1359,6 @@ cluster:
   role: edge
   controller:
     endpoint: relay.example.com:443 # SaaS default; OSS overrides to local controller
-    tls: { enabled: true }
   node_keypair_path: ~/.aegis/edge/node.key
   heartbeat_interval_secs: 30
   edge:

@@ -101,23 +101,32 @@ spec:
 The Relay's `aegis-config.yaml`:
 
 ```yaml
-cluster:
-  enabled: true
-  role: relay-coordinator
-  cluster_grpc_port: 50056
-  ingress:
-    public_endpoint: relay.example.com # advertised in enrollment tokens (cep claim)
+spec:
+  cluster:
+    enabled: true
+    role: relay-coordinator
+    cluster_grpc_port: 50056
+    ingress:
+      public_endpoint: relay.example.com # advertised in enrollment tokens (cep claim)
 
-# Standard AEGIS dependencies — same shape as the controller.
-keycloak:
-  endpoint: https://auth.example.com
-openbao:
-  endpoint: https://secrets.example.com
-postgres:
-  dsn: $POSTGRES_DSN
+  # Standard AEGIS dependencies — the same keys as the controller's config.
+  iam:
+    realms:
+      - slug: aegis-system
+        issuer_url: "https://auth.example.com/realms/aegis-system"
+        jwks_uri: "https://auth.example.com/realms/aegis-system/protocol/openid-connect/certs"
+        audience: "aegis-orchestrator"
+        kind: system
+  secrets:
+    backend:
+      address: "https://secrets.example.com"
+      approle:
+        role_id: "env:OPENBAO_ROLE_ID"
+  database:
+    url: "env:AEGIS_DATABASE_URL"
 ```
 
-`mcp_servers`, `builtin_dispatchers`, and `security_contexts` are **not** required on the Relay — it does not execute tools, only relays them.
+`builtin_dispatchers` and `security_contexts` are **not** required on the Relay — it does not execute tools, only relays them.
 
 ---
 

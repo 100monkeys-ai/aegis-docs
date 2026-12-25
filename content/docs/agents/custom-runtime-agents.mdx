@@ -130,7 +130,9 @@ The protocol has three message types:
 |---|---|---|
 | `AgentMessage {type:"generate"}` | bootstrap → orchestrator | Start / continue the inner loop |
 | `OrchestratorMessage {type:"dispatch"}` | orchestrator → bootstrap | Run a subprocess inside the container |
-| `OrchestratorMessage {type:"final"}` | orchestrator → bootstrap | Inner loop complete; print `content` and exit |
+| `{content, tool_calls_executed}`, with no `type` | orchestrator → bootstrap | Inner loop complete; print `content` and exit |
+
+**Every request carries the execution's token.** The orchestrator puts it in the container as `AEGIS_DISPATCH_TOKEN`. Send it as the header `X-Aegis-Dispatch-Token` on every POST, and never print it. A call without it is refused `401` `dispatch_token_required`.
 
 ```python
 #!/usr/bin/env python3
@@ -153,6 +155,7 @@ EXECUTION_ID = os.environ["AEGIS_EXECUTION_ID"]
 AGENT_ID = os.environ.get("AEGIS_AGENT_ID", "")
 ITERATION = int(os.environ.get("AEGIS_ITERATION", "1"))
 MODEL_ALIAS = os.environ["AEGIS_MODEL_ALIAS"]
+DISPATCH_TOKEN = os.environ["AEGIS_DISPATCH_TOKEN"]
 
 
 def post_json(payload: dict, timeout: int = 0) -> dict:
@@ -161,7 +164,10 @@ def post_json(payload: dict, timeout: int = 0) -> dict:
     req = urllib.request.Request(
         f"{ORCHESTRATOR_URL}/v1/dispatch-gateway",
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "X-Aegis-Dispatch-Token": DISPATCH_TOKEN,
+        },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout or None) as resp:
@@ -248,7 +254,7 @@ def main():
         }
     )
 
-    # Execute any dispatch commands until the orchestrator issues type="final".
+    # Execute any dispatch commands until the final answer, which carries no type.
     while msg.get("type") == "dispatch":
         msg = post_json(run_dispatch(msg))
 
@@ -406,7 +412,7 @@ CMD ["tail", "-f", "/dev/null"]
 
 The orchestrator creates every agent container with the command `/bin/sh -c "trap 'exit 0' TERM; tail -f /dev/null & wait"`, which replaces the image's `CMD` and exits as soon as the container is stopped, so the image must provide `/bin/sh` and `tail`. Your bootstrap runs beside it, started by the orchestrator.
 
-The custom bootstrap must implement the dispatch protocol to communicate with the orchestrator via `AEGIS_ORCHESTRATOR_URL`. The orchestrator sets this variable at container start to the correct host address for the active runtime (Docker or Podman).
+The custom bootstrap must implement the dispatch protocol to communicate with the orchestrator via `AEGIS_ORCHESTRATOR_URL`, with `AEGIS_DISPATCH_TOKEN` as the header `X-Aegis-Dispatch-Token` on every request. The orchestrator sets this variable at container start to the correct host address for the active runtime (Docker or Podman).
 
 ---
 

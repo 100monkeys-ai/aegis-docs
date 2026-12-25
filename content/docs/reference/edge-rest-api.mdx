@@ -24,42 +24,33 @@ For broader API context, see [REST API reference](/docs/reference/rest-api).
 
 ### `POST /v1/edge/enrollment-tokens`
 
-Issue a new enrollment token bound to the caller's `effective_tenant`.
+Issue a new enrollment token for the caller's tenant. In a team's workspace only the team's owner or an admin can.
 
-**Request body:**
+**Tool arguments:**
 
 ```json
-{
-  "name": "workstation-east",
-  "ttl_seconds": 900,
-  "team_tenant_id": "t-..."
-}
+{ "issued_to": "workstation-east" }
 ```
 
-| Field            | Type   | Required | Default | Description                                                                                                                    |
-| ---------------- | ------ | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `name`           | string | no       | —       | Friendly display name to associate with the resulting daemon.                                                                  |
-| `ttl_seconds`    | int    | no       | `900`   | Token lifetime in seconds. Must be ≤ `900` (15 minutes).                                                                       |
-| `team_tenant_id` | string | no       | —       | Team tenant id to issue the token under. Caller must have admin rights on that team. Defaults to the caller's personal tenant. |
+| Field       | Type   | Required | Description                                     |
+| ----------- | ------ | -------- | ----------------------------------------------- |
+| `issued_to` | string | yes      | Who or what the token is for, stored in the token. |
+
+The token is valid for 15 minutes.
 
 **Response:**
 
 ```json
 {
   "token": "eyJhbGc...3Q",
-  "expires_at": "2026-04-28T14:47:11Z",
+  "expires_at": "2026-04-28T14:47:11+00:00",
   "controller_endpoint": "relay.example.com:443",
-  "qr_payload": "aegis-edge-enroll://eyJhbGc...3Q"
+  "qr_payload": "...",
+  "command_hint": "..."
 }
 ```
 
-**Errors:**
-
-| Code | Meaning                                                             |
-| ---- | ------------------------------------------------------------------- |
-| 400  | Invalid `ttl_seconds` (>900) or unknown `team_tenant_id`.           |
-| 401  | Missing or invalid auth, or no SEAL envelope (`seal_envelope_required`). |
-| 403  | Caller lacks `aegis.edge.enroll` scope or admin rights on the team. |
+`command_hint` is the command to run on the host, and `qr_payload` the same for a QR code. Both carry the token, so treat them as secrets.
 
 ---
 
@@ -67,71 +58,32 @@ Issue a new enrollment token bound to the caller's `effective_tenant`.
 
 ### `GET /v1/edge/hosts`
 
-List edge hosts in the caller's tenant.
-
-**Query parameters:**
-
-| Parameter   | Type                      | Description                           |
-| ----------- | ------------------------- | ------------------------------------- |
-| `tag`       | string (repeatable)       | Filter to hosts with all listed tags. |
-| `label`     | string `K=V` (repeatable) | Filter to hosts with the given label. |
-| `connected` | bool                      | Only Connected hosts.                 |
-| `cursor`    | string                    | Pagination cursor.                    |
-| `limit`     | int                       | Page size; default 50, max 200.       |
+List the edge hosts in the caller's tenant. An operator's request lists every tenant's. The route takes no filters and answers every host at once.
 
 **Response:**
 
 ```json
-{
-  "items": [
-    {
-      "node_id": "n-7a3b2f...",
-      "name": "workstation-east",
-      "tenant_id": "u-8d1c...",
-      "status": "Connected",
-      "since": "2026-04-28T14:32:11Z",
-      "last_heartbeat_at": "2026-04-28T14:51:43Z",
-      "tags": ["prod", "team-platform"],
-      "capabilities": {
-        "os": "linux",
-        "arch": "x86_64",
-        "local_tools": ["shell", "docker", "kubectl"],
-        "labels": { "region": "us-east-1" }
-      }
-    }
-  ],
-  "next_cursor": null
-}
+[
+  {
+    "id": "7a3b2f10-...",
+    "name": "workstation-east",
+    "tenant_id": "u-8d1c...",
+    "status": "connected",
+    "connected": true,
+    "tags": ["prod", "team-platform"],
+    "os": "linux",
+    "arch": "x86_64",
+    "enrolled_at": "2026-03-15T10:12:08+00:00",
+    "last_seen_at": "2026-04-28T14:51:43+00:00"
+  }
+]
 ```
+
+`status` is the host's stored state. `connected` says whether the host's stream is open now. `last_seen_at` is `null` for a host that has sent no heartbeat.
 
 ### `GET /v1/edge/hosts/:id`
 
-Get a single host's full record, including recent command history.
-
-**Response:**
-
-```json
-{
-  "node_id": "n-7a3b2f...",
-  "name": "workstation-east",
-  "tenant_id": "u-8d1c...",
-  "status": "Connected",
-  "enrolled_at": "2026-03-15T10:12:08Z",
-  "since": "2026-04-28T14:32:11Z",
-  "last_heartbeat_at": "2026-04-28T14:51:43Z",
-  "tags": ["prod", "team-platform"],
-  "capabilities": { "...": "..." },
-  "recent_commands": [
-    {
-      "command_id": "c-...",
-      "tool": "cmd.run",
-      "dispatched_at": "2026-04-28T14:50:11Z",
-      "outcome": "ok",
-      "duration_ms": 1234
-    }
-  ]
-}
-```
+Get a single host, in the same shape. Answers `404` for a host that is not in your tenant.
 
 ### `PATCH /v1/edge/hosts/:id`
 
@@ -146,18 +98,19 @@ Update a host's display name and/or tags.
 }
 ```
 
-The `tags` array is a **complete replacement** — to add or remove individual tags atomically, use the `tags` add/remove subresource:
+The answer is `{ "host": { "node_id", "name", "tags", "status" } }`.
 
-```http
-POST /v1/edge/hosts/:id/tags
-{ "add": ["db-host"], "remove": ["staging"] }
+The `tags` array is a **complete replacement**. To add or remove individual tags, pass `add_tags` or `remove_tags`; this is what `aegis edge tag add|rm` sends:
+
+```json
+{ "add_tags": ["db-host"], "remove_tags": ["staging"] }
 ```
 
 ### `DELETE /v1/edge/hosts/:id`
 
 Revoke an edge host. Marks the daemon `Revoked`, blacklists its `NodeSecurityToken`, drops the active gRPC stream.
 
-**Response:** `204 No Content`.
+**Response:** `{ "revoked": "<node id>" }`.
 
 ---
 
@@ -168,21 +121,23 @@ Revoke an edge host. Marks the daemon `Revoked`, blacklists its `NodeSecurityTok
 List groups in the tenant.
 
 ```json
-{
-  "items": [
-    {
-      "id": "g-a3f4...",
-      "name": "production-db-hosts",
-      "selector": {
-        "tags": [{ "AllOf": ["prod", "db"] }],
-        "tools": ["docker"]
-      },
-      "pinned_members": ["n-7a3b2f..."],
-      "resolved_member_count": 4,
-      "created_at": "2026-04-01T09:00:00Z"
-    }
-  ]
-}
+[
+  {
+    "id": "a3f4c1d2-...",
+    "name": "production-db-hosts",
+    "tenant_id": "u-8d1c...",
+    "selector": {
+      "os": null,
+      "arch": null,
+      "tools": ["docker"],
+      "labels": [],
+      "tags": [{ "AllOf": ["prod", "db"] }]
+    },
+    "pinned_members": ["7a3b2f10-..."],
+    "created_by": "...",
+    "created_at": "2026-04-01T09:00:00+00:00"
+  }
+]
 ```
 
 ### `POST /v1/edge/groups`
@@ -198,35 +153,21 @@ Create a group.
     "os": "linux",
     "tools": ["docker"],
     "tags": [{ "AllOf": ["prod", "db"] }],
-    "labels": [{ "Equals": { "region": "us-east-1" } }]
+    "labels": [{ "Equals": ["region", "us-east-1"] }]
   },
   "pinned_members": []
 }
 ```
 
+`name` and `selector` are required. The answer is `{ "group": { "id", "name", "selector", "pinned_members", "created_by", "created_at" } }`.
+
 ### `GET /v1/edge/groups/:id`
 
-Fetch a single group, with the resolved member list at request time.
-
-```json
-{
-  "id": "g-a3f4...",
-  "name": "production-db-hosts",
-  "selector": { "...": "..." },
-  "pinned_members": [],
-  "resolved_members": [
-    {
-      "node_id": "n-7a3b2f...",
-      "name": "workstation-east",
-      "status": "Connected"
-    }
-  ]
-}
-```
+Fetch a single group, in the same shape. To see which hosts it resolves to now, use [`POST /v1/edge/fleet/preview`](#post-v1edgefleetpreview) with `{ "target": { "Group": "<id>" } }`.
 
 ### `PATCH /v1/edge/groups/:id`
 
-Update a group's name, selector, or pinned members.
+Update a group's name, selector, or pinned members. The answer has the shape of the group's creation.
 
 ```json
 {
@@ -237,7 +178,7 @@ Update a group's name, selector, or pinned members.
 
 ### `DELETE /v1/edge/groups/:id`
 
-Delete a group.
+Delete a group. The answer is `{ "deleted": "<group id>" }`.
 
 ---
 
@@ -265,80 +206,52 @@ The `target` field is a tagged-union over `Node`, `Group`, `Selector`, `All`:
 { "Node": "n-7a3b2f..." }
 { "Group": "g-a3f4..." }
 { "Selector": { "...": "..." } }
-{ "All": null }
+"All"
 ```
 
 **Response:**
 
 ```json
 {
-  "resolved": [
-    {
-      "node_id": "n-7a3b2f...",
-      "name": "workstation-east",
-      "status": "Connected"
-    },
-    {
-      "node_id": "n-1c8d4e...",
-      "name": "workstation-west",
-      "status": "Connected"
-    }
-  ],
-  "skipped": [{ "node_id": "n-9f2a31...", "reason": "Disconnected" }]
+  "resolved": ["7a3b2f10-...", "1c8d4e22-..."]
 }
 ```
 
 ### `POST /v1/edge/fleet/invoke`
 
-Dispatch a tool against a target with a fleet dispatch policy. The route takes a SEAL envelope calling `aegis.edge.fleet.invoke` and answers with the tool's JSON result once the run ends; see [`aegis.edge.fleet.invoke`](/docs/reference/mcp-tool-reference) for its fields. The events below are the run's progress as the fleet run reports it.
+Dispatch a tool against a target with a fleet dispatch policy. The route takes a SEAL envelope calling `aegis.edge.fleet.invoke` and answers with the tool's JSON result once the run ends; see [`aegis.edge.fleet.invoke`](/docs/reference/mcp-tool-reference) for every field.
 
 **Tool arguments:**
 
 ```json
 {
-  "target": { "Group": "g-a3f4..." },
-  "tool": "service.restart",
+  "target": { "Group": "a3f4c1d2-..." },
+  "tool_name": "service.restart",
   "args": { "name": "nginx" },
-  "policy": {
-    "mode": { "Rolling": { "batch": 5 } },
-    "max_concurrency": 5,
-    "failure_policy": { "StopAfter": 1 },
-    "require_min_targets": null,
-    "per_target_deadline_secs": 30
-  }
+  "mode": "rolling",
+  "batch": 5,
+  "max_concurrency": 5,
+  "failure_policy": "stop-after",
+  "stop_after": 1,
+  "deadline_secs": 30
 }
 ```
 
-**Run progress events:**
+**Response:**
 
-```text
-event: command_progress
-data: {"node_id":"n-7a3b2f...","command_id":"c-...","chunk":{"stdout":"Reloading systemd..."}}
-
-event: command_progress
-data: {"node_id":"n-7a3b2f...","command_id":"c-...","chunk":{"stdout":"nginx.service restarted"}}
-
-event: command_result
-data: {"node_id":"n-7a3b2f...","command_id":"c-...","result":{"ok":{"exit_code":0,"duration_ms":1234}}}
-
-...
-
-event: fleet_result
-data: {
-  "fleet_command_id": "f-a3f4...",
-  "targets_resolved": ["n-7a3b2f...","n-1c8d4e..."],
-  "targets_skipped": [],
-  "summary": {"ok": 6, "err": 1, "timed_out": 0, "cancelled": 2, "not_started": 3}
+```json
+{
+  "fleet_command_id": "5d0c9e61-...",
+  "resolved": ["7a3b2f10-...", "1c8d4e22-..."],
+  "skipped": [{ "node_id": "1c8d4e22-...", "reason": "..." }],
+  "hosts": [
+    { "node_id": "7a3b2f10-...", "ok": true, "exit_code": 0, "stdout": "nginx.service restarted" }
+  ],
+  "failed_hosts": 0
 }
 ```
 
-**Run errors:**
-
-| Reason                   | Meaning                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------- |
-| `RequireMinNotSatisfied` | Resolved target count below `require_min_targets`; no per-node calls dispatched.      |
-| `EdgeUnavailable`        | A `Node` target is offline or not found.                                              |
-| `Halted`                 | `failure_policy` triggered a halt. The terminal `fleet_result` carries the breakdown. |
+`cancelled` is present when the run was cancelled, and says why. A run whose target resolves to fewer hosts than `require_min_targets` is cancelled and reaches no host.
 
 ### `POST /v1/edge/fleet/:fleet_command_id/cancel`
 
@@ -347,72 +260,16 @@ Broadcast `Cancel` to every in-flight per-node command in a fleet operation.
 **Response:**
 
 ```json
-{
-  "fleet_command_id": "f-a3f4...",
-  "cancelled": 12,
-  "already_terminal": 5
-}
+{ "cancelled": true }
 ```
 
 ### `GET /v1/edge/fleet/runs`
 
-List historical fleet runs in the tenant.
-
-**Query parameters:**
-
-| Parameter | Description                                            |
-| --------- | ------------------------------------------------------ |
-| `cursor`  | Pagination cursor.                                     |
-| `limit`   | Page size; default 50, max 200.                        |
-| `tool`    | Filter by tool name.                                   |
-| `outcome` | Filter by outcome (`complete`, `halted`, `cancelled`). |
-
-**Response:**
-
-```json
-{
-  "items": [
-    {
-      "fleet_command_id": "f-a3f4...",
-      "tool": "service.restart",
-      "target": { "Group": "g-..." },
-      "policy": { "...": "..." },
-      "started_at": "2026-04-28T14:32:11Z",
-      "ended_at": "2026-04-28T14:34:07Z",
-      "outcome": "halted",
-      "summary": { "ok": 6, "err": 1, "cancelled": 2, "not_started": 3 }
-    }
-  ],
-  "next_cursor": null
-}
-```
+The orchestrator does not keep a history of fleet runs. This route answers `{ "runs": [] }`.
 
 ### `GET /v1/edge/fleet/runs/:fleet_command_id`
 
-Fetch a single run with per-node detail.
-
-```json
-{
-  "fleet_command_id": "f-a3f4...",
-  "tool": "service.restart",
-  "target": { "...": "..." },
-  "policy": { "...": "..." },
-  "started_at": "2026-04-28T14:32:11Z",
-  "ended_at": "2026-04-28T14:34:07Z",
-  "outcome": "halted",
-  "per_node": [
-    {
-      "node_id": "n-7a3b2f...",
-      "command_id": "c-...",
-      "outcome": "ok",
-      "exit_code": 0,
-      "duration_ms": 1234,
-      "stdout_tail": "...",
-      "stderr_tail": ""
-    }
-  ]
-}
-```
+Answers `404`, for the same reason. The per-host results of a run are in the answer of the call that started it.
 
 ---
 
@@ -422,14 +279,14 @@ A spoke is a host that a hub edge reaches over SSH. The guide is [Hubs and Spoke
 
 ### `POST /v1/edge/spokes`
 
-Registers a spoke. The body has `name`, `hub`, `address`, `user`, `host_key`, `ssh_key`, and optionally `port` (default `22`), `tags`, `labels` and `daemon`. Unknown fields are refused. The answer is the spoke with its `id`.
+Registers a spoke. The body has `name`, `hub`, `address`, `user`, `host_key`, `ssh_key`, and optionally `port` (default `22`), `tags`, `labels` and `daemon`. Unknown fields are refused. The answer is `{ "spoke": … }`, the spoke with its `id`.
 
-Status codes:
+It is refused when:
 
-- `400`: the registration is invalid. For example, the host key is unpinned, `ssh_key` is not `path#field`, the hub is not one of your edges or does not declare `ssh-hub`, the same hub already reaches `daemon` through another entry, or another entry for `daemon` pins a different host key. The body lists every problem.
+- the registration is invalid. For example, the host key is unpinned, `ssh_key` is not `path#field`, the hub is not one of your edges or does not declare `ssh-hub`, the same hub already reaches `daemon` through another entry, or another entry for `daemon` pins a different host key. The answer lists every problem.
+- a spoke with that name already exists in this tenant.
 
 A host that runs a daemon may be a spoke of several hubs: one entry per hub, each naming the same `daemon`.
-- `409`: a spoke with that name already exists in this tenant.
 
 ### `GET /v1/edge/spokes`
 
@@ -441,7 +298,7 @@ Reads one spoke. Answers `404` for a spoke that is not in your tenant.
 
 ### `DELETE /v1/edge/spokes/:id`
 
-Removes a spoke. Answers `204 No Content`.
+Removes a spoke. Answers `{ "deleted": "<spoke id>" }`.
 
 ### `POST /v1/edge/spokes/:id/bootstrap`
 
@@ -480,12 +337,12 @@ The executable's bytes (`application/octet-stream`), when `:sha256` is its SHA-2
 
 Declares a hub ring. The body has `name`, `members` (2 to 64 node ids in ring order) and optionally `grace_seconds` (default `120`, at least `10`) and `hold_seconds` (default `600`, longer than the grace). Unknown fields are refused. The guide is [Hub rings](/docs/guides/hubs-and-spokes#hub-rings).
 
-Status codes:
+It is refused when:
 
-- `400`: the ring is invalid. For example, a member is not one of your edges or does not declare `ssh-hub`, a member is not yet a spoke of another member's hub, or a member's entries pin different host keys. The body lists every problem.
-- `409`: a ring with that name exists in this tenant, or a member is already in a ring.
+- the ring is invalid. For example, a member is not one of your edges or does not declare `ssh-hub`, a member is not yet a spoke of another member's hub, or a member's entries pin different host keys. The answer lists every problem.
+- a ring with that name exists in this tenant, or a member is already in a ring.
 
-The answer is the ring: `id`, `name`, `members`, `grace_seconds`, `hold_seconds`, `health`, `created_by`, `created_at`. Each `health` entry has `node_id`, `live`, `settled`, `declared_hub`, `hub` (or `null`) and `hub_since`.
+The answer is `{ "ring": … }` with `id`, `name`, `members`, `grace_seconds`, `hold_seconds`, `health`, `created_by`, `created_at`. Each `health` entry has `node_id`, `live`, `settled`, `declared_hub`, `hub` (or `null`) and `hub_since`.
 
 ### `GET /v1/edge/rings`
 
@@ -497,7 +354,7 @@ Reads one ring with each member's health. Answers `404` for a ring that is not i
 
 ### `DELETE /v1/edge/rings/:id`
 
-Removes a ring. Its moves are kept. Answers `204 No Content`.
+Removes a ring. Its moves are kept. Answers `{ "deleted": "<ring id>" }`.
 
 ### `GET /v1/edge/rings/:id/moves`
 
@@ -528,7 +385,7 @@ Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as 
 
 The host-state, provider-state and provider-registration routes take envelopes the same way; see [Configuration API](/docs/reference/configuration-api#sealed-calls).
 
-A sealed call answers `200` with the tool's result, or `202` with `status: "approval_pending"` and the card's id when it waits on an approval. A refusal has the shape of `POST /v1/seal/invoke`'s. An envelope that calls another tool, or whose argument does not match the path, is refused with `400 route_mismatch` before anything runs. A sealed fleet invoke answers with the tool's JSON result, not a stream.
+A sealed call answers `200` with the tool's result, or `202` with `status: "approval_pending"` and the card's id when it waits on an approval. A refusal by the attestation, the profile or the approval has the shape of `POST /v1/seal/invoke`'s. When the tool itself refuses, such as for a host it does not find or a body that is not valid, the answer is still `200`, with `{ "tool": "…", "error": "…" }`: check for `error`. An envelope that calls another tool, or whose argument does not match the path, is refused with `400 route_mismatch` before anything runs. A sealed fleet invoke answers with the tool's JSON result, not a stream.
 
 On these routes the envelope is the credential: a request whose body is an envelope needs no `Authorization` header, because the envelope's attestation identifies the caller. A request without an envelope, a bearer token alone included, is refused before anything runs:
 

@@ -53,7 +53,7 @@ const ON_GITHUB = {
 };
 
 // The one vault path the deploy's secret is read from (AEGIS ADR-164 V4).
-const PAGES_TOKEN = '((secret.aegis-docs/cloudflare#pages_token))';
+const PAGES_TOKEN = '((secret.cloudflare/aegis-docs-pages-deploy#token))';
 
 // The Node line check every state that runs npm makes first.
 const NODE_LINE = `test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)"`;
@@ -288,6 +288,34 @@ test('the deploy runs in production and reads the live site back', () => {
   const hosts = (deploy.network?.egress ?? []).map((e) => e.host).filter(Boolean);
   assert.ok(hosts.includes('api.cloudflare.com'));
   assert.ok(hosts.includes('docs.100monkeys.ai'));
+});
+
+// Whether a cut deploys is decided by Carbon Forge from the tree's migration
+// record (ADR-0229 D1.3, D1.6), not by this file, so the file says both cases.
+test('the deploy says what a cut does with a migration record, and what it does without one', () => {
+  const header = read('.carbon/pipelines/aegis-docs-deploy.yaml')
+    .split('\nname: ')[0]
+    .replace(/\n# ?/g, ' ')
+    .replace(/ +/g, ' ');
+  for (const sentence of [
+    'While the record is short of `cut_over`, a run a cut starts is a shadow: it gets no environment and no secret, and deploys nothing.',
+    'A tree with no record counts as not migrating: a run a cut starts there is no shadow, and it deploys.',
+  ]) {
+    assert.ok(header.includes(sentence), sentence);
+  }
+  assert.doesNotMatch(header, /Until the cutover this file deploys nothing/);
+});
+
+// A review of a deploy may wait 72 hours, and AEGIS ends a run with no
+// timeout of its own at 6 (AEGIS ADR-015, Update of 2026-12-23; zaru
+// ITEM-828).
+test('the deploy outlasts the review of every environment it enters', () => {
+  const entered = new Set(
+    Object.values(states('aegis-docs-deploy.yaml')).flatMap((s) => s.environment ?? []),
+  );
+  const hours = /^(\d+)h$/.exec(manifest('aegis-docs-deploy.yaml').spec?.timeout ?? '');
+  assert.ok(hours, 'spec.timeout is set, in hours');
+  assert.ok(Number(hours[1]) > 72 * entered.size);
 });
 
 test('the deploy names its one secret by vault path only, on the deploy alone', () => {
