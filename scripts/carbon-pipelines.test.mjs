@@ -120,9 +120,10 @@ test('aegis-docs-ci.yaml is the envelope Carbon Forge reads, around an inline Wo
   envelope('aegis-docs-ci.yaml', 'aegis-docs-ci', 'aegis-docs-ci');
 });
 
-test('every landing and cut starts a ci run, unfiltered, and a lane only when asked', () => {
+// A landing and the cut itself start none (zaru ITEM-1341).
+test("a cut's candidate starts a ci run, unfiltered, and a lane only when asked", () => {
   const on = pipeline('aegis-docs-ci.yaml').on;
-  assert.deepEqual(Object.keys(on).sort(), ['cut.taken', 'lane.landed', 'manual']);
+  assert.deepEqual(Object.keys(on).sort(), ['cut.prepared', 'manual']);
   for (const [event, filters] of Object.entries(on)) {
     assert.deepEqual(filters ?? {}, {}, `${event} is filtered`);
   }

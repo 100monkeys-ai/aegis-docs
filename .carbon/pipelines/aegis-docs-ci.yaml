@@ -36,25 +36,22 @@
 #
 name: aegis-docs-ci
 
-# GitHub runs browser-check.yml and security.yml on a push to main and on a
-# pull request to main. Here a push is lane.landed, and a lane runs this
-# only when asked, once it is ready to land (pipelines.run naming the lane,
-# on: manual), never on each patch (2026-12-23, zaru ITEM-1341). The
-# definition is always the trunk's (ADR-0217 D2.3). cut.taken is added: every
-# cut runs ci.
-# security.yml's weekly schedule is not translated: a schedule run reads the
-# trunk, which every landing already ran, and Carbon Forge starts no
-# schedule run yet (zaru ITEM-1437).
+# A cut's candidate runs this, once per candidate (cut.prepared), so what is cut
+# has been tested first. A landing starts nothing, and neither does the cut
+# itself, which names the state its candidate held (zaru ITEM-1341, 2026-12-25).
+# A lane runs this only when asked, once it is ready to land (pipelines.run
+# naming the lane, on: manual). The definition is always the trunk's (ADR-0217
+# D2.3).
+# security.yml's weekly schedule is not translated (zaru ITEM-1437).
 on:
-  lane.landed: {}
-  cut.taken: {}
+  cut.prepared: {}
   manual: {}
 
-# GitHub's workflows name no concurrency. A trunk run's group here is its
-# revision, which no other run shares, so cancel_in_progress cancels only a
-# lane's earlier run (ADR-0217 D3.10), as every other Carbon pipeline does.
+# A candidate's group is its snapshot and a trunk run's its revision, so neither
+# cancels the other: cancel_in_progress cancels only a run of the same lane or
+# revision (ADR-0217 D3.10).
 concurrency:
-  group: 'ci-{{#if input.carbon_pipeline.lane}}lane-{{input.carbon_pipeline.lane}}{{else}}rev-{{input.carbon_pipeline.revision_id}}{{/if}}'
+  group: 'ci-{{#if input.carbon_pipeline.lane}}lane-{{input.carbon_pipeline.lane}}{{else}}{{#if input.carbon_pipeline.snapshot_id}}cut-{{input.carbon_pipeline.snapshot_id}}{{else}}rev-{{input.carbon_pipeline.revision_id}}{{/if}}{{/if}}'
   cancel_in_progress: true
 
 spec:
