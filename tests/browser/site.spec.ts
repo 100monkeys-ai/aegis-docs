@@ -258,6 +258,20 @@ test('no docs page shows its title twice', async ({ request }) => {
   expect(twice, 'pages that show their title twice').toEqual([]);
 });
 
+// The same for the Markdown behind "Copy Markdown" and /llms-full.txt, where
+// Fumadocs writes a heading's id after its words.
+test('the Markdown of a docs page names the page once', async ({ request }) => {
+  for (const [slug, title] of [
+    ['getting-started', 'Getting Started'],
+    ['deployment/iam', 'IAM & Identity Federation'],
+  ]) {
+    const response = await request.get(`/llms.mdx/docs/${slug}`);
+    expect(response.status(), slug).toBe(200);
+    const headings = (await response.text()).split('\n').filter((line) => line.startsWith(`# ${title}`));
+    expect(headings, slug).toEqual([`# ${title}`]);
+  }
+});
+
 test('in-site navigation', async ({ page }) => {
   const problems = watch(page);
   expect((await page.goto('/docs/agents/overview'))?.status()).toBe(200);
