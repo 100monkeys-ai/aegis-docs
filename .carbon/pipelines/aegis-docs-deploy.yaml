@@ -111,7 +111,10 @@ spec:
             if [ "$built" = yes ]; then
               # deb.debian.org over https: the apt-debian preset admits 443 alone.
               sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources
-              if npx playwright install --with-deps chromium; then chromium=yes; else failed=1; fi
+              # Chromium's download from its own bucket's host, as ci's.
+              node -e 'require("node:http").createServer((q, s) => s.writeHead(307, { location: q.url.replace("/builds/cft/", "https://chrome-for-testing-public.storage.googleapis.com/") }).end()).listen(4873, "127.0.0.1")' &
+              if PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST=http://127.0.0.1:4873 npx playwright install --with-deps chromium; then chromium=yes; else failed=1; fi
+              kill $!
             fi
             if [ "$chromium" = yes ]; then
               BROWSER_CHECK_SHOTS=test-results/screenshots npm run test:browser || failed=1
@@ -141,6 +144,7 @@ spec:
             - { host: raw.githubusercontent.com, ports: [443], protocol: tls }
             - { host: fonts.googleapis.com, ports: [443], protocol: tls }
             - { host: fonts.gstatic.com, ports: [443], protocol: tls }
+            - { host: chrome-for-testing-public.storage.googleapis.com, ports: [443], protocol: tls }
             - { host: cdn.playwright.dev, ports: [443], protocol: tls }
             - { host: playwright.download.prss.microsoft.com, ports: [443], protocol: tls }
         transitions: []

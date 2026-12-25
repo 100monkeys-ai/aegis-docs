@@ -202,6 +202,29 @@ test('every state that runs apt points it at https first, as the apt-debian pres
   assert.deepEqual(refused, [], `states that run apt before \`${aptOverHttps}\``);
 });
 
+// cdn.playwright.dev sends Chromium's download on to storage.googleapis.com,
+// the host of everybody's buckets, which no step may reach. The bucket of
+// Chrome for Testing has a host of its own: the step sends Playwright's
+// installer there and admits that host alone (zaru ITEM-1341).
+test("every state that installs Playwright's browser downloads it from its own bucket's host", () => {
+  const bucket = 'chrome-for-testing-public.storage.googleapis.com';
+  const install =
+    'PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST=http://127.0.0.1:4873 npx playwright install --with-deps chromium';
+  let found = 0;
+  for (const [name, state] of allStates()) {
+    const text = command(state);
+    if (!text.includes('npx playwright install')) continue;
+    found += 1;
+    const sent = text.indexOf(`q.url.replace("/builds/cft/", "https://${bucket}/")`);
+    assert.ok(sent >= 0, `${name} sends no download to ${bucket}`);
+    assert.ok(sent < text.indexOf(install), `${name} does not install through its own server`);
+    const hosts = (state.network?.egress ?? []).map((e) => e.host).filter(Boolean);
+    assert.ok(hosts.includes(bucket), `${name} does not admit ${bucket}`);
+    assert.ok(!hosts.includes('storage.googleapis.com'), `${name} admits everybody's buckets`);
+  }
+  assert.ok(found > 0, 'a state installs a browser');
+});
+
 test('a ci run reads no secret and names no environment', () => {
   assert.doesNotMatch(read('.carbon/pipelines/aegis-docs-ci.yaml'), /\(\(secret\./);
   for (const [name, state] of Object.entries(states('aegis-docs-ci.yaml'))) {
