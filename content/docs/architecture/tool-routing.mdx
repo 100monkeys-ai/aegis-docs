@@ -5,7 +5,14 @@ description: The three tool routing paths — FSAL host file operations, remote 
 
 # MCP Tool Routing
 
-The AEGIS orchestrator mediates every tool call an agent makes. No tool call travels directly from the agent container to a tool server. Instead, the `SealMiddleware` receives all tool call envelopes, verifies them, and routes them via one of three paths based on the tool's type.
+The AEGIS orchestrator mediates every tool call an agent makes. No tool call travels directly from the agent container to a tool server. The orchestrator checks each call against the run's security context and routes it via one of three paths based on the tool's type.
+
+A call reaches the orchestrator in one of two ways:
+
+- **From the agent's model.** The model's answer names a tool, and the orchestrator's own loop runs it. The loop is driven by `bootstrap.py`, whose requests carry the run's dispatch token. There is no SEAL envelope on this way.
+- **Over SEAL.** A client, or a process in the container, sends a signed `SealEnvelope` to `POST /v1/seal/invoke`. The orchestrator verifies the signature and the `SecurityToken` first.
+
+Both ways then run the same policy check and the same routing.
 
 ---
 
@@ -19,7 +26,7 @@ The **Orchestrator Proxy Pattern** provides three hard guarantees regardless of 
 
 **Full audit trail** — Every invocation, routing decision, and policy violation is published as a domain event on the internal event bus, giving the Cortex learning system and your external audit infrastructure a complete, tamper-resistant record of agent actions.
 
-**Semantic pre-dispatch review** — When `execution.tool_validation` is configured for a tool, the orchestrator runs that judge before the call enters the routing pipeline. The judge is a semantic gate, not a replacement for authorization: approved calls still pass through SEAL and policy enforcement, while rejected calls are blocked synchronously without side effects.
+**Semantic pre-dispatch review** — When `execution.tool_validation` is configured for a tool, the orchestrator runs that judge before the call enters the routing pipeline. The judge is a semantic gate, not a replacement for authorization: approved calls still pass through policy enforcement, while rejected calls are blocked synchronously without side effects.
 
 If an operator explicitly disables the judge with `skip_judge`, the tool still remains subject to the normal policy-before-action path. The bypass only removes the semantic review step; it does not weaken routing or authorization checks.
 
@@ -31,14 +38,14 @@ If an operator explicitly disables the judge with `skip_judge`, the tool still r
 Agent Container                  Orchestrator Host                   External
     │                                   │                              │
     │  POST /v1/dispatch-gateway        │                              │
-    │  (SealEnvelope wrapping           │                              │
-    │   tool call in messages[])        │                              │
+    │  (X-Aegis-Dispatch-Token,         │                              │
+    │   messages[])                     │                              │
     │──────────────────────────────────►│                              │
     │                                   │                              │
-    │                         SealMiddleware                           │
-    │                           1. Verify Ed25519 signature            │
-    │                           2. Validate SecurityToken (JWT)        │
-    │                           3. PolicyEngine: check capabilities    │
+    │                         Inner loop                               │
+    │                           1. The model asks for a tool           │
+    │                           2. Load the run's SecurityContext      │
+    │                           3. Check its capabilities              │
     │                           4. Route to ToolRouter                 │
     │                                   │                              │
     │                    ┌──────────────┼──────────────┐               │
@@ -111,9 +118,8 @@ Agent LLM output:
              arguments: {path: "/workspace/solution.py", content: "..."}}
          │
          ▼
-SealMiddleware
-  · Verify SealEnvelope (Ed25519 signature, SecurityToken JWT, expiry)
-  · PolicyEngine: is /workspace/solution.py in path_allowlist? YES
+Orchestrator
+  · Policy check: is /workspace/solution.py in path_allowlist? YES
          │
          ▼
 AegisFSAL.write(file_handle, offset, data)
@@ -152,12 +158,8 @@ Agent tool call:
   {name: "carbon-forge.pages.read", arguments: {...}}
          │
          ▼
-SealMiddleware
-  · Verify SealEnvelope
-  · PolicyEngine: does the security context allow carbon-forge.pages.read? YES
-         │
-         ▼
 Orchestrator
+  · Policy check: does the security context allow carbon-forge.pages.read? YES
   · "carbon-forge" is named in spec.seal_gateway.remote_servers
   · Hands the gateway the acting person's own credential for that server
          │
@@ -267,7 +269,7 @@ For the full `builtin_dispatchers` and `subcommand_allowlist` field schemas, see
 
 **Used for:** `aegis.file.*`, `aegis.volume.*`, `aegis.git.*`, `aegis.script.*`
 
-These tool families are handled entirely in-process by the orchestrator. Each call passes through `SealMiddleware` (signature verification, JWT validation, policy check) and then dispatches to an internal Rust handler rather than an external MCP server process, the container's `bootstrap.py`, or a separate tool daemon. Results are returned synchronously to the agent inner loop.
+These tool families are handled entirely in-process by the orchestrator. Each call passes the policy check and then dispatches to an internal Rust handler rather than an external MCP server process, the container's `bootstrap.py`, or a separate tool daemon. Results are returned synchronously to the agent inner loop.
 
 Because these handlers run in the orchestrator address space, credential isolation is automatic (the orchestrator holds all relevant credentials — Git remote tokens, storage backend credentials, tenant scope — and the agent container never sees them) and every invocation publishes the same `MCPToolEvent` variants as the other routing paths for auditability.
 
@@ -364,7 +366,7 @@ Every routing decision publishes a domain event on the internal event bus. These
 
 | Event                                              | Trigger                                            |
 | -------------------------------------------------- | -------------------------------------------------- |
-| `MCPToolEvent::InvocationRequested`                | `SealMiddleware` accepts and validates an envelope |
+| `MCPToolEvent::InvocationRequested`                | The orchestrator takes up a tool call              |
 | `MCPToolEvent::InvocationCompleted`                | Tool result returned to agent                      |
 | `MCPToolEvent::InvocationFailed`                   | Tool server error or subprocess non-zero exit      |
 | `MCPToolEvent::ToolPolicyViolation`                | `PolicyEngine` denies the call before routing      |

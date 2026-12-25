@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Response } from '@playwright/test';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // The browser check. It loads the built site in Chromium and asserts what a
@@ -238,6 +238,25 @@ for (const slug of docsPages) {
     expect(problems).toEqual([]);
   });
 }
+
+// The page template shows the title. The same words as the first heading of
+// the text would show it twice, on the page and in its table of contents.
+test('no docs page shows its title twice', async ({ request }) => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, '').trim();
+  const slugs = readdirSync(contentRoot, { recursive: true, encoding: 'utf8' })
+    .filter((path) => path.endsWith('.mdx'))
+    .map((path) => path.replaceAll('\\', '/').replace(/(^|\/)index\.mdx$|\.mdx$/, ''));
+  expect(slugs.length).toBeGreaterThan(100);
+  const twice: string[] = [];
+  for (const slug of slugs) {
+    const response = await request.get(slug === '' ? '/docs' : `/docs/${slug}`);
+    expect(response.status(), slug).toBe(200);
+    const headings = [...(await response.text()).matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((h) => plain(h[1]));
+    expect(headings.length, `${slug} has a title`).toBeGreaterThan(0);
+    if (headings.lastIndexOf(headings[0]) > 0) twice.push(slug);
+  }
+  expect(twice, 'pages that show their title twice').toEqual([]);
+});
 
 test('in-site navigation', async ({ page }) => {
   const problems = watch(page);

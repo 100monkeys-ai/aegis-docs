@@ -13,17 +13,19 @@ the SEAL protocol, and the management and gRPC APIs.
 ## Where It Sits in the Stack
 
 The gateway is a standalone Rust binary (`aegis-seal-gateway`) that lives
-between agents and the external world. Every tool invocation an agent makes
-that targets a non-AEGIS resource — a REST API, a SaaS platform, a CLI
-binary — is wrapped in a signed envelope by the agent and dispatched to the
-gateway. The orchestrator itself is not in the hot path for these calls.
+between AEGIS and the external world. An agent's tool call goes to the
+orchestrator, which checks it against the run's security context. When the
+tool is one the gateway publishes, or belongs to a remote MCP server, the
+orchestrator calls the gateway over gRPC with its operator token.
 
-The gateway is responsible for four concerns at every invocation: it
-**verifies** the envelope's Ed25519 signature against the session's
-registered public key, **enforces** the session's bound security context
-against the requested capability, **resolves** any credentials the tool
-requires from OpenBao without ever exposing them to the agent, and
-**audits** the call as a structured domain event.
+A client may also call the gateway itself, over REST, with a signed SEAL
+envelope. The gateway then **verifies** the envelope's Ed25519 signature
+against the session's registered public key and **enforces** the session's
+security context.
+
+On both paths the gateway **resolves** the credential a tool needs without
+exposing it to the agent, and **audits** the call as a structured domain
+event.
 
 For how the orchestrator provisions SEAL sessions, chooses security
 contexts, and co-deploys with the gateway, see

@@ -5,7 +5,7 @@ description: A signed, attested boundary between agents and external APIs that c
 
 # SEAL Gateway
 
-The **SEAL Gateway** sits between agents and the outside world. Every call an agent makes to an external API, CLI, or SaaS service goes through it. SEAL stands for **Signed Envelope Attestation Layer** — every invocation is wrapped in a signed envelope so the platform has a verifiable, auditable record of who called what tool, with what arguments, on whose behalf.
+The **SEAL Gateway** sits between agents and the outside world. Every call an agent makes to an external API, CLI, or SaaS service goes through it. An agent's call reaches it through the orchestrator, which checks the call first. SEAL stands for **Signed Envelope Attestation Layer**: a client that calls the gateway itself wraps the call in a signed envelope, which proves who called what tool, with what arguments, on whose behalf.
 
 The gateway does two big things. First, it acts as a security boundary: it verifies envelope signatures and identity tokens, resolves credentials just-in-time from OpenBao or via Keycloak token exchange, spawns ephemeral containers for CLI tools, and tears everything down when the call finishes. Second, it compresses ugly multi-step REST flows into clean single-shot tools. Most real-world APIs require an agent to chain three, five, or ten REST calls just to get one useful result — burning tokens, latency, and reasoning budget. SEAL lets you author a **ToolWorkflow**: a named macro-tool that wraps that whole sequence behind one invocation. The agent sees one tool with one description; the gateway runs the steps, threads state between them, and returns the final answer.
 
@@ -13,7 +13,7 @@ The gateway does two big things. First, it acts as a security boundary: it verif
 
 ## Key ideas
 
-- **Signed Envelope Attestation Layer** — every tool call carries a signed envelope verified end-to-end.
+- **Signed Envelope Attestation Layer** — a call sent over SEAL carries a signed envelope, which the receiver verifies. The orchestrator's own calls to the gateway carry its operator token instead.
 - **ToolWorkflows** — multi-step REST sequences exposed to agents as a single semantic tool.
 - **Ephemeral CLI tools** — command-line tools run in disposable containers spawned and destroyed per call.
 - **JIT credential resolution** — secrets are fetched only at the moment of invocation and never persisted in tool definitions.

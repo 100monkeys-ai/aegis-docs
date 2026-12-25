@@ -63,7 +63,10 @@ security:
 
 ## Layer 2: SEAL (Signed Envelope Attestation Layer)
 
-SEAL is the protocol-level security layer that governs all MCP tool calls. Every tool invocation from an agent is wrapped in a cryptographically signed `SealEnvelope`. The orchestrator verifies the signature and evaluates the call against the agent's assigned `SecurityContext` before forwarding to any tool server.
+The orchestrator evaluates every tool call against the run's `SecurityContext` before it runs the tool or forwards the call. A call reaches it in one of two ways:
+
+- **From the agent's model.** The orchestrator's own loop runs the tool the model asked for. `bootstrap.py` drives that loop with the run's dispatch token, and there is no SEAL envelope.
+- **Over SEAL.** A client, or a process in the container, sends the call in a signed `SealEnvelope`. The orchestrator verifies the signature and the token before the policy check.
 
 ### Key Concepts
 
@@ -71,8 +74,8 @@ SEAL is the protocol-level security layer that governs all MCP tool calls. Every
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **`SecurityContext`** | A named set of permitted tool capabilities defined in node config (e.g., `"aegis-system-agent-runtime"`, `"research-safe"`, `"aegis-system-operator"`). |
 | **`SecurityToken`**   | A short-lived JWT issued by the orchestrator at attestation time, scoping the agent to its `SecurityContext`.                                           |
-| **`SealEnvelope`**    | Every tool call is wrapped in an envelope containing the `SecurityToken`, an Ed25519 signature, and the inner MCP payload.                              |
-| **`PolicyEngine`**    | Cedar-based rule evaluator that checks each tool call against the `SecurityContext` capabilities.                                                       |
+| **`SealEnvelope`**    | What a call sent over SEAL is wrapped in: the `SecurityToken`, an Ed25519 signature, and the inner MCP payload.                                         |
+| **`PolicyEngine`**    | The built-in rule evaluator that checks each tool call against the `SecurityContext` capabilities.                                                       |
 
 ### The Session a Run Is Issued
 
@@ -83,7 +86,7 @@ When the orchestrator starts an agent's container, it issues the run a SEAL sess
 3. It records the session (the public key, the token, the context and the expiry) in its own store and on the SEAL gateway.
 4. It starts the container with the token as `AEGIS_SEAL_TOKEN` and the private key, base64, as `AEGIS_SEAL_PRIVATE_KEY`.
 
-A process in the container signs each tool call's envelope with that key and sends it, with the token, to the orchestrator's `POST /v1/seal/invoke`. A container reaches the orchestrator and nothing else, so that is where its calls go.
+A process in the container that calls a tool itself signs the call's envelope with that key and sends it, with the token, to the orchestrator's `POST /v1/seal/invoke`. A container reaches the orchestrator and nothing else, so that is where its calls go.
 
 ### Attestation
 
@@ -98,26 +101,28 @@ A process may also attest for itself with `POST /v1/seal/attest`:
 
 ### Per-Call Authorization
 
-On every tool call:
+On every call sent over SEAL:
 
 1. `SealMiddleware` in the orchestrator receives the `SealEnvelope`.
 2. It verifies the Ed25519 signature against the session's public key: the one issued with the run, or the one registered at attestation.
 3. It decodes the `SecurityToken` and verifies it is not expired and matches the current `execution_id`.
 4. It passes the tool name and parameters to the `PolicyEngine`.
-5. The `PolicyEngine` evaluates Cedar rules for the tool pattern against the `SecurityContext` capabilities:
+5. The `PolicyEngine` evaluates the rules for the tool pattern against the `SecurityContext` capabilities:
    - Does the capability list include a pattern matching this tool name?
    - If the call is a filesystem operation, is the path within the allowlist for this capability?
    - Has the rate limit for this tool been exceeded?
 6. If all checks pass, the tool call is forwarded to the appropriate routing path.
-7. Any failure at steps 2–5 emits a `PolicyViolationBlocked` event and returns an error to the agent.
+7. Any failure at steps 2–5 returns an error to the caller.
+
+A call from the agent's model skips steps 1 to 3: the orchestrator already knows which run it is serving. Steps 4 to 7 are the same.
 
 ### Credential Isolation
 
-Agents **never receive** API keys, database credentials, or other secrets. The orchestrator resolves credentials from OpenBao (see [Secrets Management](/docs/deployment/secrets)) and injects them directly into outbound tool call requests — invisible to the agent process. This is enforced architecturally: the credential resolution happens in the orchestrator host process after the `SealEnvelope` is verified.
+Agents **never receive** API keys, database credentials, or other secrets. The orchestrator resolves credentials from OpenBao (see [Secrets Management](/docs/deployment/secrets)) and injects them directly into outbound tool call requests — invisible to the agent process. This is enforced architecturally: the credential is resolved outside the container, after the call has passed the policy check.
 
 ### Non-Repudiation
 
-Because every tool call is signed with the agent's ephemeral Ed25519 private key, and only the orchestrator can issue `SecurityToken`s, there is a cryptographic audit trail proving which agent made which tool call. An agent cannot deny a tool invocation it made.
+A call sent over SEAL is signed with its session's own Ed25519 key, and only the orchestrator issues `SecurityToken`s, so the signature ties the call to that session. A call from the agent's model is not signed: the orchestrator runs it itself and records it with the run's execution id.
 
 ---
 

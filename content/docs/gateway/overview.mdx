@@ -8,8 +8,8 @@ description: A standalone, signed-envelope tooling gateway that puts policy, cre
 The **SEAL Gateway** is a standalone tool-orchestration daemon. It sits between
 automated clients (LLM agents, MCP clients, internal scripts, CI runners) and
 arbitrary upstream tools — REST APIs, CLI binaries, multi-step workflows — and
-enforces a cryptographically signed, policy-evaluated envelope around every
-call. You can run it without the AEGIS Orchestrator and without Zaru: a single
+checks every call before it runs: a client proves itself with a signed
+envelope, and an orchestrator with its operator token. You can run it without the AEGIS Orchestrator and without Zaru: a single
 binary, a config file, a SQLite database, and you are in business.
 
 If you have agents calling raw HTTP APIs, shelling out to `kubectl`, or invoking
@@ -116,7 +116,8 @@ saved.
 ### The Trust Layer
 
 Wrapping the three capabilities above is **SEAL** — the Signed Envelope
-Attestation Layer. Every invocation arrives as an envelope containing:
+Attestation Layer. A client's invocation over REST arrives as an envelope
+containing:
 
 - A **payload** describing the tool call
 - An **Ed25519 signature** over the payload, verified against the issuer's
@@ -129,6 +130,9 @@ Attestation Layer. Every invocation arrives as an envelope containing:
 
 If any of those checks fails, the call is rejected before any policy
 evaluation, credential resolution, or upstream traffic occurs.
+
+The [gRPC API](/docs/gateway/grpc-api) takes no envelope: its caller is the
+orchestrator, which authenticates with its operator token.
 
 ---
 
@@ -205,9 +209,9 @@ tenants, multiple teams, or as the back end for a SaaS product.
 
 ### AEGIS-Integrated
 
-The same binary, run alongside the AEGIS Orchestrator. The orchestrator issues
-the SEAL envelopes that the gateway verifies, and the gateway is the single
-egress point for all agent tool traffic. See
+The same binary, run alongside the AEGIS Orchestrator. The orchestrator
+checks each agent's tool call and forwards those for the gateway's tools and
+for remote MCP servers over gRPC, with its operator token. See
 [Integration with AEGIS](/docs/gateway/integration-with-aegis) for the
 identity-bridging, tenant-mapping, and security-context-routing details.
 

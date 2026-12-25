@@ -24,8 +24,7 @@ the two services are co-deployed.
 
 ## How AEGIS Orchestrator Provisions SEAL Sessions
 
-When an `Execution` aggregate transitions into the `Running` state, the
-orchestrator does not hand the agent container a long-lived shared secret.
+When an execution starts, the orchestrator does not hand the agent container a long-lived shared secret.
 Instead, it provisions a fresh, single-execution SEAL session and embeds the
 private signing key into the runtime environment.
 
@@ -36,24 +35,26 @@ The flow:
    step 3.
 2. **Session registration.** The orchestrator authenticates to the gateway
    using its operator JWT and calls `POST /v1/seal/sessions`, supplying:
-   - `session_id` — the orchestrator's `ExecutionId` (so audit trails line up)
-   - `public_key` — the public half of the freshly generated keypair
-   - `security_context` — the resolved `scp` for this execution (see below)
-   - `expires_at` — bounded to the execution's wall-clock budget
-3. **Key injection.** The private key is written to the agent container's
-   ephemeral runtime config (a tmpfs mount, never persisted), alongside the
-   gateway endpoint URL and the assigned `session_id`. The agent's SEAL
-   client library reads these on startup and uses them to sign every
-   envelope.
-4. **Session teardown.** When the execution terminates — successfully, on
-   error, on timeout, or on operator cancellation — the orchestrator calls
-   `DELETE /v1/seal/sessions/{session_id}`. The gateway purges the public
-   key and any in-flight nonce state. Replay of captured envelopes after
-   teardown is rejected with `session_not_found`.
+   - `execution_id` and `agent_id` — so audit trails line up
+   - `public_key_b64` — the public half of the freshly generated keypair
+   - `security_token` — the token it issued for this run
+   - `security_context` — the resolved context for this execution (see below)
+   - `allowed_tool_patterns` — the tools the agent's manifest names
+   - `expires_at` — the token's own expiry
+
+   It records the same session in its own store.
+3. **Key injection.** The container starts with the private key, base64, as
+   `AEGIS_SEAL_PRIVATE_KEY` and the token as `AEGIS_SEAL_TOKEN`. A process in
+   the container that calls a tool itself signs the envelope with that key and
+   sends it to the orchestrator's `POST /v1/seal/invoke`: the container
+   reaches the orchestrator, not the gateway.
+
+The tools the agent's model asks for need no envelope: the orchestrator's own
+loop runs them. See [MCP Tool Routing](/docs/architecture/tool-routing).
 
 This means every execution has its own distinct session and signing key.
 There is no shared "agent identity" across executions, and a leaked private
-key is bounded to a single execution's lifetime.
+key is bounded to a single execution's session.
 
 For the underlying envelope format and verification rules, see
 [Authentication](/docs/gateway/authentication).
@@ -179,8 +180,8 @@ gateway's control plane, and as the SEAL session owner for every execution.
 │  │  ┌──────────────────────┐  │  │                            │  │
 │  │  │ Tool Dispatch        │  │  │  ┌──────────────────────┐  │  │
 │  │  │  - aegis.* internal  │  │  │  │ Tool Executors       │  │  │
-│  │  │  - SEAL gateway for  │  │  │  │  - HTTP / API specs  │  │  │
-│  │  │    everything else   │  │  │  │  - Workflows         │  │  │
+│  │  │  - SEAL gateway for ─┼──┼──┼─▶│  - HTTP / API specs  │  │  │
+│  │  │    the rest (gRPC)   │  │  │  │  - Workflows         │  │  │
 │  │  └──────────────────────┘  │  │  │  - Ephemeral CLI     │  │  │
 │  └────────────┬───────────────┘  │  └──────────────────────┘  │  │
 │               │                  └────────────┬───────────────┘  │
@@ -190,8 +191,8 @@ gateway's control plane, and as the SEAL session owner for every execution.
 │  │  Agent Container       │    │  External Tools / APIs     │    │
 │  │  (Podman, ephemeral)   │    │  (GitHub, Stripe, k8s API, │    │
 │  │   - holds SEAL priv key│    │   internal services, CLIs) │    │
-│  │   - signs envelopes ───┼───▶│                            │    │
-│  │   - calls gateway       │    │                            │    │
+│  │   - calls orchestrator │    │                            │    │
+│  │     only               │    │                            │    │
 │  └────────────────────────┘    └────────────────────────────┘    │
 │                                                                  │
 └──────────────────────────────────────────────────────────────────┘
@@ -199,19 +200,17 @@ gateway's control plane, and as the SEAL session owner for every execution.
 
 Key properties of this topology:
 
-- **The agent talks to the gateway, not the orchestrator,** for every tool
-  call that resolves to a registered gateway tool. The orchestrator is not
-  in the hot path.
-- **The orchestrator talks to the gateway** only for control-plane
-  operations: session lifecycle and (occasionally) tool registration on
-  behalf of an operator.
+- **The agent talks to the orchestrator, not the gateway.** The orchestrator
+  checks each tool call and forwards the ones for the gateway over gRPC.
+- **The orchestrator talks to the gateway** for those calls, and for
+  control-plane operations: sessions and, on behalf of an operator, tool
+  registration.
 - **The gateway never talks back to the orchestrator** for authorization
   decisions. Every decision the gateway makes is local, based on its own
   config, its own session table, and its own policy engine.
-- **Both services share the same OpenBao instance** for credential
-  resolution, but they hold independent OpenBao tokens with disjoint
-  policies. The orchestrator cannot read tool credentials; the gateway
-  cannot read agent-runtime secrets.
+- **Credentials stay out of the agent's container.** The gateway resolves the
+  credential of a tool it publishes. For a remote MCP server, the orchestrator
+  hands it the acting person's own credential for that one call.
 
 For the deployment-mechanics view (Podman pod definitions, env vars,
 networking), see [Deployment](/docs/gateway/deployment).
@@ -223,7 +222,7 @@ networking), see [Deployment](/docs/gateway/deployment).
 If you are running AEGIS Orchestrator, the gateway is already part of your
 stack — the orchestrator provisions per-execution SEAL sessions, stamps the
 correct security context, injects signing keys into agent containers, and
-tears sessions down on completion. You do not need to do anything extra to
+forwards agents' calls to the gateway. You do not need to do anything extra to
 get this behavior; it is the default.
 
 What you *do* need to do is register the tools your agents will use. The
