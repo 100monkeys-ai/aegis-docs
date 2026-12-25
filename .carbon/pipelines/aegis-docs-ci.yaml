@@ -27,6 +27,13 @@
 #
 # Images: every image is pinned by digest through ghcr.io/100monkeys-ai/mirror:
 #   node 24   docker/library/node 24-bookworm   sha256:2eff7bfe…  (Playwright's --with-deps needs Debian)
+# What the steps ask for (zaru ITEM-1939). AEGIS gives a step to whichever
+# server asks first, and three of our four have 2 CPUs and 7 GB and also run
+# production. So the audit runs after the browser check, and one step at a
+# time asks for at most 4 GiB and 2 CPUs. The sizes are estimates, not
+# measured; ITEM-1939 says what each rests on. A step that uses more memory
+# than it names is killed (exit code 137).
+#
 name: aegis-docs-ci
 
 # GitHub runs browser-check.yml and security.yml on a push to main and on a
@@ -66,9 +73,10 @@ spec:
         - name: run-out
           size_limit_bytes: 1073741824
     states:
-      # Every job needs START, as every GitHub job starts from the event: the
-      # initial state cannot declare needs (AEGIS ADR-015, Update of
-      # 2026-12-19), and a needs state starts once START has ended.
+      # The initial state cannot declare needs (AEGIS ADR-015, Update of
+      # 2026-12-19), and a needs state starts once every state it needs has
+      # succeeded. A failed browser check holds the audit back, and the
+      # run's error names it.
       START:
         kind: Action
         action: update_blackboard
@@ -123,7 +131,7 @@ spec:
         volumes:
           - { name: tree, mount_path: /workspace, read_only: true }
           - { name: run-out, mount_path: /out }
-        resources: { cpu: 4000, memory: 8Gi, timeout: 30m }
+        resources: { cpu: 2000, memory: 4Gi, timeout: 30m }
         cache:
           key: npm-aegis-docs
           restore_keys: [npm-]
@@ -150,7 +158,7 @@ spec:
       NPM_AUDIT:
         kind: ContainerRun
         name: NPM Security Audit
-        needs: [START]
+        needs: [BROWSER_CHECK]
         image: ghcr.io/100monkeys-ai/mirror/public.ecr.aws/docker/library/node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624
         shell: true
         command:
@@ -163,7 +171,7 @@ spec:
           CI: 'true'
         volumes:
           - { name: tree, mount_path: /workspace, read_only: true }
-        resources: { cpu: 1000, memory: 1Gi, timeout: 10m }
+        resources: { cpu: 500, memory: 512Mi, timeout: 10m }
         network:
           egress:
             - preset: npm
