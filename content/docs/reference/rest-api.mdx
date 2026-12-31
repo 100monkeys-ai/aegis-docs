@@ -503,6 +503,44 @@ One request, whole, `arguments` and `result` included, as `{"request": {...}}` w
 | `403` | `{"error": "insufficient_scope", "required": "tool_approval:read"}` | A token without the scope. |
 | `503` | `{"error": "Tool approvals are not configured on this node"}` | The node has no tool approval store. |
 
+### `POST /v1/tool-approvals/{id}/decision`
+
+Answer a pending request of your own. Scope `tool_approval:decide`.
+
+```json
+{ "decision": "once", "acknowledged_warning": false }
+```
+
+| `decision` | What it does |
+|---|---|
+| `once` | Runs this call. |
+| `always` | Runs this call, and every later one like it without asking. |
+| `deny` | Refuses this call. |
+| `always_deny` | Refuses this call, and every later one like it without asking. |
+
+`acknowledged_warning` is `true` when the person was shown the request's `standing_allow_warning`; `always` on such a tool is refused without it. An approved call runs before the route answers, and goes on when the caller goes away. The answer is `{"request": {...}}` with the call's `result` or `error`.
+
+| HTTP | Body | Cause |
+|---|---|---|
+| `404` | `{"error": "Not found"}` | No such request of yours in this workspace. |
+| `409` | `{"error": "already_decided", "status"}` | It was answered before. |
+| `409` | `{"error": "expired", "status"}` | It was not answered in time. |
+| `409` | `{"error": "standing_allow_warning", "message"}` | `always` without `acknowledged_warning`. |
+| `409` | `{"error": "each_call", "message"}` | This call is answered each time; choose `once` or `deny`. |
+| `403` | `{"error": "not_reviewer", "message"}` | Only the reviewers of the environment may let this run in. |
+| `403` | `{"error": "web_only", "message"}` | This call is answered signed in to Zaru Web. |
+
+### Standing choices
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `GET` | `/v1/tool-approval-policies` | `tool_approval:read` | What you answered with `always` or `always_deny`, `{"count", "policies"}`: each its `id`, `tool_name`, `binding_id`, `profile_id`, `effect` (`allow` or `deny`), `created_at` and `created_by`. |
+| `DELETE` | `/v1/tool-approval-policies/{id}` | `tool_approval:decide` | Take one back. The next such call asks again. `204`. |
+| `GET` | `/v1/provider-read-confirmations` | `tool_approval:read` | The [provider registrations](/docs/reference/configuration-api#provider-registrations) whose read tools you let your plans call, `{"count", "confirmations"}`. |
+| `DELETE` | `/v1/provider-read-confirmations/{id}` | `tool_approval:decide` | Take one back. Your next plan with that provider calls nothing until you confirm it again. `204`. |
+
+They are your own, in the workspace the request acts in. An id that is not yours answers `404`.
+
 ---
 
 ## Schedules
@@ -608,6 +646,14 @@ A `profile` that is not one of your profiles' ids in the key's workspace, or a `
 
 A key acts in its workspace on every call it makes: SEAL attestation and tool discovery (which the Zaru MCP server and the SDKs use), and `POST /v1/api-keys/validate`, which answers it as `workspace`. Your membership of a team workspace is checked on every call. If you have left the team, the call is refused `403` `key_workspace_not_member`, with a message naming the team, and never acts in another workspace; choose another workspace for the key. A call that sends `X-Tenant-Id` naming any workspace but the key's is refused `403` `key_workspace_mismatch`: change the key's workspace instead. A suspended team workspace is refused `402` as it is for a signed-in member. A key of another person's, a revoked key or none answers `404` "API key not found or already revoked".
 
+### `POST /v1/api-keys/validate`
+
+Whom a key stands for. Send the key itself as `Authorization: Bearer aegis_…`, and no body; a server that takes `aegis_` keys from its own callers uses this route to check them.
+
+**Response `200`:** `{"user_id", "tenant_id", "workspace", "aegis_role", "scopes", "zaru_tier", "profile"}`. `workspace` is the workspace its calls act in, `tenant_id` its owner's own. `zaru_tier` is the owner's plan now, or `null` for an operator's key. While the key holds an [operator escalation](#operator-escalation), `aegis_role` is the escalation's and `operator_escalation` holds its `expires_at`.
+
+A key that is unknown, revoked or expired answers `401`, and one whose owner has left its team workspace `403` `key_workspace_not_member`.
+
 ---
 
 ## Connected Clients
@@ -622,6 +668,19 @@ The MCP clients and aegis CLI sign-ins acting as you ([Connected clients](/docs/
 | `POST` | `/v1/mcp-connections/cli-sessions` | | Called by `aegis auth login` with the token it has just signed in with: record that session with `{"note"}`. The same session again keeps its connection and takes the new note. |
 
 A `note` is 1 to 128 characters once trimmed, and is stored trimmed. A blank one is refused `400` "A connection's note says what it is for: give it 1 to 128 characters, not only spaces." A `workspace` or `profile` for a CLI connection is refused `400` "A CLI sign-in has no workspace or profile to choose: each command names where it acts." `cli-sessions` answers `403` `not_a_cli_session` to a token that is not the aegis CLI's or that names no session. Another person's connection answers `404`.
+
+### `POST /v1/mcp-connections/resolve`
+
+The connection an MCP client's token acts as. The caller sends that token as its bearer, and no body; the Zaru MCP server asks this for each of its callers.
+
+**Response `200`:** `{"connection_id", "user_id", "client_id", "client_name", "workspace", "profile"}`.
+
+| HTTP | `error` | Cause |
+| ---- | ------- | ----- |
+| `401` | `connection_revoked`, `connection_session_not_held` | The connection was revoked, or its sign-in has ended. The client signs in again. |
+| `403` | `not_a_connection_token` | The bearer is not an MCP client's token. |
+| `403` | `connection_workspace_not_chosen` | The person has not chosen the connection's workspace yet. The body also names `connection_id` and `client_name`. |
+| `403` | `connection_workspace_not_member` | The person has left the connection's team workspace. |
 
 ---
 
@@ -638,6 +697,9 @@ The vault is where AEGIS keeps credentials: the connections you store for your a
 | `POST` | `/v1/credentials/mcp-servers` | You, or an administrator of the team or tenant | Register a remote HTTP MCP server. See [Your own MCP server](/docs/zaru/mcp-servers). |
 | `POST` | `/v1/credentials/mailboxes` | You | Connect a mailbox. |
 | `POST` | `/v1/credentials/calendars` | You | Connect a calendar account. |
+| `POST` | `/v1/credentials/apps` | You, signed in to Zaru Web | Store an App's key for yourself, with `{"label", "app_id", "installation_id", "private_key"}`. `201` with `{"id", "credential"}`. |
+| `POST` | `/v1/credentials/{id}/app` | Owner, signed in to Zaru Web | Replace the key of that connection, with `{"app_id", "installation_id", "private_key"}`. `{"credential"}`. |
+| `GET` | `/v1/credentials/{id}/tools` | Owner, team | The tools a [remote MCP server](/docs/zaru/mcp-servers) of yours lists now, `{"tools", "count"}`. |
 | `GET` | `/v1/credentials/oauth/providers` | You | The OAuth providers you can connect. |
 | `POST` | `/v1/credentials/oauth/initiate` | You | Start an OAuth connection. |
 | `GET` | `/v1/credentials/oauth/callback` | You | Where the provider returns after you approve. |
@@ -664,6 +726,19 @@ Your session's token must also carry the scope the route asks for. Without it th
 Every connection has a label saying what it is for: 1 to 128 characters once surrounding spaces are trimmed, stored trimmed. A label that is blank or only spaces, when storing a key or renaming a connection, is refused `400` `{"error": "label_refused", "message": "A credential's label says what it is for: give it 1 to 128 characters, not only spaces."}` with nothing stored. A mailbox connected with no label is labelled with its address.
 
 A connection that does not exist, or one you may not reach, answers `404` `{"error": "Credential binding not found"}`, the same for both, so an id cannot be probed. An operator is refused the list and the writes with `403` `{"error": "Consumer or tenant user identity required"}`.
+
+An App's key is taken in the vault's own form on Zaru Web only: any other client's token is refused `403` `web_only`. An id that is not a number, or a key that is not one, is refused `400` `invalid_app_connection`, and no answer repeats the key.
+
+### Workspace secrets
+
+The secrets a workflow step names as `((secret.PATH#FIELD))`, in the workspace the request acts in. The [sealed vault routes](/docs/reference/configuration-api#the-workspaces-vault) reach the same store one field at a time, with an approval card.
+
+| Method | Path | Who | Description |
+| ------ | ---- | --- | ----------- |
+| `GET` | `/v1/workspace-secrets/{path}` | You; in a team, any member | The names of the fields stored at the path, `{"path", "fields"}`, never a value. `404` when there is none. |
+| `PUT` | `/v1/workspace-secrets/{path}` | You; in a team, its owner or an admin | Store `{"fields": {"<name>": "<value>"}}` at the path, in place of what was there. `204`. |
+
+A path is segments of letters, digits, `-`, `_` or `.`, with no `..`, and a field name is letters, digits, `-` or `_`; anything else is refused `400`. Another member of the team is refused `403` `workspace_secret_role`: they ask for the secret with [`aegis.secret.write`](/docs/reference/builtin-tools#secret-tools) and its approval card. Each write is in the audit record, refused ones included.
 
 ### Reading a value
 
@@ -990,6 +1065,28 @@ See [Tool Routing](/docs/architecture/tool-routing) for the three routing paths 
 
 ---
 
+### `GET /v1/seal/tools`
+
+The tools of a security context. Name the context in the header `X-Zaru-Security-Context` or as `?security_context=`; without one, every tool of the node is listed.
+
+With your own bearer, an `aegis_` key or a sign-in token, the list is what you can call: the context's tools without those of connections you do not have, and with the tools of your remote servers. For an `aegis_` key, the connections are those of the key's profile, or of the one the header `X-Zaru-Profile` names.
+
+**Response `200`:** `{"protocol": "seal/v1", "attestation_endpoint", "invoke_endpoint", "security_context", "tools"}`.
+
+A credential that cannot be authenticated answers `401`, a context it may not use `403`, and an `X-Zaru-Profile` that is not one profile id `400`.
+
+### `POST /v1/seal/context-tools`
+
+The tools of the remote servers chosen for a conversation. The body is a SEAL envelope, as [`POST /v1/seal/invoke`](#post-v1sealinvoke) takes it, whose payload is `tools/list` with the chosen connections in `params._meta.contexts`.
+
+**Response `200`:** `{"protocol": "seal/v1", "tools", "unlisted", "stale"}`. `unlisted` names each chosen server whose tools could not be listed, `{"server", "binding_id", "code", "message"}`, with `retry_after_seconds` when the server asked for a wait. `stale` names each server answered from its last good listing, with `listed_at` and `age_seconds` as well. A refusal has the shape the invoke route answers.
+
+### `GET /v1/seal/jwks`
+
+The public keys this deployment signs SEAL security tokens with, as a JSON Web Key Set. Needs no sign-in. A service that verifies such tokens reads its keys here; the answer may be kept for five minutes.
+
+---
+
 ## Dispatch Gateway
 
 ### `POST /v1/dispatch-gateway`
@@ -1130,7 +1227,8 @@ Register, read, rotate and remove the webhook sources of the active workspace. T
 | `POST /v1/webhook-sources`                        | Register a source, or update one of the same name (its secret is kept). `200`            |
 | `GET /v1/webhook-sources`                         | List the workspace's sources                                                             |
 | `GET /v1/webhook-sources/{name}`                  | Read one source                                                                          |
-| `POST /v1/webhook-sources/{name}/rotate-secret`   | Issue a new secret; the old one stops verifying at once                                  |
+| `POST /v1/webhook-sources/{name}/rotate-secret`   | Issue a new secret. The old one goes on verifying for a day, or for the hours the body names |
+| `DELETE /v1/webhook-sources/{name}/old-secrets`   | End the old secrets now; the current one stays. `204`                                    |
 | `DELETE /v1/webhook-sources/{name}`               | Remove the source and its secret. `204`                                                  |
 
 **Request body** of `POST /v1/webhook-sources`:
@@ -1163,9 +1261,11 @@ A source is answered as:
 }
 ```
 
-Registering a new source adds `secret` (64 hex characters, the HMAC key as text) and `secret_note` to that answer; updating an existing source keeps its secret and does not show it. `rotate-secret` answers `{"name", "secret", "secret_note"}`. The secret is shown only then; `GET` never returns it.
+Registering a new source adds `secret` (64 hex characters, the HMAC key as text) and `secret_note` to that answer; updating an existing source keeps its secret and does not show it. The secret is shown only then; `GET` never returns it.
 
-**Errors** (`{"error": "webhook_source", "message": "..."}`): `400` for an invalid source, `404` for an unknown name, `503` when the store cannot be reached. Without the orchestrator's database every route answers `503` `{"error": "unavailable"}`.
+`rotate-secret` takes an optional body, `{"old_secret_hours": 24}`: how long the old secret goes on verifying, so the sender can be changed without losing a delivery. It is 24 unless named, at most 168, and `0` ends it at once. The answer is `{"name", "secret", "version", "old_secret_works_until", "secret_note"}`, and `old_secret_works_until` is `null` when the old one has ended. Only the source's owner, or a team's owner or an admin, may rotate, end the old secrets or delete the source.
+
+**Errors** (`{"error": "webhook_source", "message": "..."}`): `400` for an invalid source, `403` for a change that is not yours to make, `404` for an unknown name, `409` for a source somebody changed meanwhile, `503` when the store cannot be reached. Without the orchestrator's database every route answers `503` `{"error": "unavailable"}`.
 
 ---
 
