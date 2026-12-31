@@ -2084,9 +2084,9 @@ Each list takes `?limit=`, at most 500, and answers `{"items"}`.
 | ----- | ------ |
 | `GET /v1/dashboard/summary` | `generated_at`, `uptime_seconds`, `cluster`, and the counts `swarm_count`, `stimulus_count`, `security_incident_count`, `storage_violation_count`, `recent_execution_count` and `recent_workflow_execution_count`. |
 | `GET /v1/stimuli` | The stimuli the node has taken: `stimulus_id`, `source`, `status`, `workflow_id`, `confidence`, `routing_mode`, `rejection_reason`, `classification_error`, `received_at` and `last_event_at`. |
-| `GET /v1/stimuli/{stimulus_id}` | One of them, `{"stimulus"}`, or `{"error": "stimulus not found"}`. |
+| `GET /v1/stimuli/{stimulus_id}` | One of them, `{"stimulus"}`, or `404` `{"error": "stimulus not found"}`. |
 | `GET /v1/security/incidents` | `category`, `severity`, `agent_id`, `execution_id`, `session_id`, `tool_name`, `details` and `occurred_at`. |
-| `GET /v1/storage/violations` | File access that was refused: `category`, `execution_id`, `volume_id`, `path`, `operation`, `details` and `occurred_at`. `limit` is 100 unless given. |
+| `GET /v1/storage/violations` | File access that was refused: `category`, `execution_id`, `volume_id`, `path`, `operation`, `details` and `occurred_at`. `limit` is 100 unless given. `500` when the record cannot be read. |
 
 ---
 
@@ -2112,7 +2112,7 @@ The [swarms](/docs/concepts/swarms) of the workspace the request acts in; an ope
 | Route | Scope | Answer |
 | ----- | ----- | ------ |
 | `GET /v1/swarms?limit=` | `swarm:list` | `{"items"}`: each its `swarm_id`, `parent_execution_id`, `tenant_id`, `member_ids`, `member_count`, `status`, `created_at`, `dissolved_at`, `lock_count` and `recent_message_count`. |
-| `GET /v1/swarms/{swarm_id}` | `swarm:read` | `{"swarm", "locks", "recent_messages"}`, or `{"error": "swarm not found"}`. A lock holds `resource_id`, `held_by`, `acquired_at` and `expires_at`; a message `from`, `to`, `payload_bytes` and `sent_at`, not its content. |
+| `GET /v1/swarms/{swarm_id}` | `swarm:read` | `{"swarm", "locks", "recent_messages"}`, or `404` `{"error": "swarm not found"}`. A lock holds `resource_id`, `held_by`, `acquired_at` and `expires_at`; a message `from`, `to`, `payload_bytes` and `sent_at`, not its content. |
 
 ---
 
