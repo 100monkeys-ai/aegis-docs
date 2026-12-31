@@ -1595,7 +1595,7 @@ Returns details of a specific workflow execution.
 
 ### `aegis.workflow.status`
 
-Returns current status of a workflow execution.
+Returns a workflow execution as it stands: what `aegis.workflow.executions.get` returns, and the run's `steps`.
 
 **Access:** User
 
@@ -1610,14 +1610,43 @@ Returns current status of a workflow execution.
 
 ```json
 {
-  "execution_id": "e1f2a3b4-...",
-  "workflow_id": "w1b2c3d4-...",
-  "status": "running",
-  "current_state": "processing",
-  "started_at": "2026-04-05T12:00:00Z",
-  "last_transition_at": "2026-04-05T12:01:00Z"
+  "tool": "aegis.workflow.status",
+  "execution": {
+    "execution_id": "e1f2a3b4-...",
+    "workflow_id": "w1b2c3d4-...",
+    "status": "failed",
+    "current_state": "TEST",
+    "running_states": [],
+    "input": {},
+    "blackboard": {},
+    "state_outputs": {},
+    "started_at": "2026-04-05T12:00:00Z",
+    "last_transition_at": "2026-04-05T12:02:10Z",
+    "steps": [
+      {
+        "name": "BUILD",
+        "status": "succeeded",
+        "started_at": "2026-04-05T12:00:01Z",
+        "ended_at": "2026-04-05T12:01:00Z",
+        "exit_code": 0
+      },
+      {
+        "name": "TEST",
+        "status": "failed",
+        "started_at": "2026-04-05T12:01:00Z",
+        "ended_at": "2026-04-05T12:02:10Z",
+        "exit_code": 101,
+        "last_lines": {
+          "stdout": "test totals::rounds ... FAILED",
+          "stderr": "error: test failed"
+        }
+      }
+    ]
+  }
 }
 ```
+
+The fields of a step, and what is masked in its `last_lines`, are in [Management Tools](/docs/reference/management-tools#aegisworkflowstatus).
 
 ### `aegis.workflow.search`
 

@@ -621,7 +621,7 @@ Performs semantic search over registered workflows, returning results ranked by 
 
 ### `aegis.workflow.status`
 
-Returns the current status of a workflow execution — a lightweight status snapshot. Prefer `aegis.workflow.executions.get` when you need the full execution context including blackboard and state outputs.
+Returns a workflow execution as it stands: what `aegis.workflow.executions.get` returns, and the run's `steps`.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -632,14 +632,57 @@ Returns the current status of a workflow execution — a lightweight status snap
 
 ```json
 {
-  "execution_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8",
-  "workflow_id": "my-workflow",
-  "status": "running",
-  "current_state": "ANALYZE",
-  "started_at": "2026-03-14T10:00:00Z",
-  "last_transition_at": "2026-03-14T10:00:05Z"
+  "tool": "aegis.workflow.status",
+  "execution": {
+    "execution_id": "e1f2a3b4-...",
+    "workflow_id": "w1b2c3d4-...",
+    "status": "failed",
+    "current_state": "TEST",
+    "running_states": [],
+    "input": {},
+    "blackboard": {},
+    "state_outputs": {},
+    "started_at": "2026-04-05T12:00:00Z",
+    "last_transition_at": "2026-04-05T12:02:10Z",
+    "steps": [
+      {
+        "name": "BUILD",
+        "status": "succeeded",
+        "started_at": "2026-04-05T12:00:01Z",
+        "ended_at": "2026-04-05T12:01:00Z",
+        "exit_code": 0
+      },
+      {
+        "name": "TEST",
+        "status": "failed",
+        "started_at": "2026-04-05T12:01:00Z",
+        "ended_at": "2026-04-05T12:02:10Z",
+        "exit_code": 101,
+        "last_lines": {
+          "stdout": "test totals::rounds ... FAILED",
+          "stderr": "error: test failed"
+        }
+      }
+    ]
+  }
 }
 ```
+
+`steps` has one entry for each time the run entered a state, in the order entered. A state entered twice is two steps.
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The state's name. |
+| `status` | `running`, `succeeded`, `failed`, `cancelled` or `unfinished`. `unfinished` means that the run ended while the state was open, and nothing says that this state is to blame. |
+| `started_at`, `ended_at` | When the state was entered and left. A state that was never left, as when it ran out of time, has no `ended_at`. |
+| `exit_code` | The exit code, for a state that has one. |
+| `containers` | For a `ParallelContainerRun`: each container's `name`, `status`, `exit_code`, `duration_ms` and, for a failed one, `last_lines`. |
+| `last_lines` | For a failed state: the end of its `stdout` and `stderr`, at most 40 lines and 4 KiB of each. A state that ran out of time has none. |
+| `error` | For a failed state: the error it left, if any. |
+
+A run whose events cannot be read has no `steps`.
+
+**What is masked.** Every value a step was given through `((secret.PATH#FIELD))` is replaced by the secret's name in all of the step's output, unless the value is shorter than 4 characters. In `last_lines` and `error`, the user name and password in a URL are replaced too. A secret that the step got another way, or printed in another form such as base64, is not masked. Treat a run's output as something only the people who run the workflow should read.
 
 **Related CLI command:**
 
