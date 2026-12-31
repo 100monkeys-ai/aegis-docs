@@ -275,6 +275,27 @@ test("the browser check runs browser-check.yml's steps in its order, and keeps t
   });
 });
 
+// The orchestrator is pushed from a cut, the cut comes from a green candidate,
+// and the candidate runs the ci: a ci that failed until that push would never
+// let it happen. A deploy waits for the push, so no page goes live before the
+// routes it names.
+test("the browser check passes a route that waits for the orchestrator's push, and no deploy does", () => {
+  const lenient = 'npm run rest-routes:check -- --core-push-may-follow';
+  assert.ok(command(states('aegis-docs-ci.yaml').BROWSER_CHECK).includes(lenient));
+  const steps = (file, job) => githubWorkflows()[file].jobs[job].steps;
+  assert.ok(steps('browser-check.yml', 'browser-check').some((step) => step.run === lenient));
+
+  const strict = command(states('aegis-docs-deploy.yaml').BROWSER_CHECK);
+  assert.match(strict, /npm run rest-routes:check \|\| failed=1/);
+  assert.ok(!strict.includes('--core-push-may-follow'));
+  const deploy = steps('deploy.yml', 'deploy');
+  const check = deploy.findIndex((step) => step.run === 'npm run rest-routes:check');
+  assert.ok(check >= 0, 'deploy.yml checks the routes');
+  assert.equal(deploy[check].if, "steps.gate.outputs.deploy == 'true'");
+  assert.ok(check > deploy.findIndex((step) => step.uses?.startsWith('actions/setup-node@')));
+  assert.ok(check < deploy.findIndex((step) => step.id === 'deploy'), 'before it deploys');
+});
+
 test('aegis-docs-deploy.yaml is the envelope Carbon Forge reads, around an inline Workflow', () => {
   envelope('aegis-docs-deploy.yaml', 'aegis-docs-deploy', 'aegis-docs-deploy');
 });

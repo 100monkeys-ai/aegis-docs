@@ -13,7 +13,14 @@
 // Prints each difference and exits 1 on any, and when a source cannot be read
 // (a check that read nothing cannot fail).
 //
-// Usage: node scripts/rest-routes-check.mjs   (npm run rest-routes:check)
+// With --core-push-may-follow, a route the pages name and the orchestrator does
+// not have yet is told as waiting for core's push, and does not fail the check.
+// The browser check passes it, because the orchestrator is pushed only after
+// this repository's checks have passed. No deploy passes it, so no page goes
+// live before the routes it names.
+//
+// Usage: node scripts/rest-routes-check.mjs [--core-push-may-follow]
+//        (npm run rest-routes:check [-- --core-push-may-follow])
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +36,9 @@ export const PAGES = [
   'content/docs/reference/edge-rest-api.mdx',
   'content/docs/reference/configuration-api.mdx',
 ];
+
+/** The argument that lets the orchestrator's push follow this check. */
+export const MAY_FOLLOW = '--core-push-may-follow';
 
 /** The routes only the platform's own services call. */
 export const INTERNAL = [
@@ -182,32 +192,46 @@ export function pageRoutes(page) {
 /** `route` with every parameter written alike: `{id}`, `{*path}` and `:id` are one. */
 const shape = (route) => route.replace(/\/(?:\{[^}]*\}|:\w+)/g, '/{}');
 
-/** Every difference between the orchestrator's routes and those of `pages`, each `{ file, text }`. */
+/**
+ * Every difference between the orchestrator's routes and those of `pages`, each
+ * `{ file, text }`: `unrouted` names the routes that the orchestrator does not
+ * have, and `wrong` says every other difference.
+ */
 export function differences(core, pages, internal = INTERNAL) {
   const read = pages.map(({ file, text }) => ({ file, ...pageRoutes(text) }));
   const routed = new Set(core.map(shape));
   const inside = new Set(internal.map(shape));
   const described = new Set(read.flatMap((page) => page.described.map(shape)));
   const named = new Set(read.flatMap((page) => page.named.map(({ route }) => shape(route))));
-  const found = [];
+  const wrong = [];
+  const unrouted = [];
   for (const route of internal) {
-    if (!routed.has(shape(route))) found.push(`${route} is listed as internal, and it is not routed`);
-    else if (described.has(shape(route))) found.push(`${route} is internal, and an API page describes it`);
-    else if (!named.has(shape(route))) found.push(`${route} is internal, and no API page names it as internal`);
+    if (!routed.has(shape(route))) unrouted.push(`${route}, listed as internal,`);
+    if (described.has(shape(route))) wrong.push(`${route} is internal, and an API page describes it`);
+    else if (!named.has(shape(route))) wrong.push(`${route} is internal, and no API page names it as internal`);
   }
   for (const route of core) {
     if (!inside.has(shape(route)) && !described.has(shape(route))) {
-      found.push(`${route} is routed, and no API page describes it`);
+      wrong.push(`${route} is routed, and no API page describes it`);
     }
   }
   for (const page of read) {
     for (const { route, line } of page.named) {
       if (!routed.has(shape(route)) && !inside.has(shape(route))) {
-        found.push(`${page.file}:${line}: ${route} is not routed`);
+        unrouted.push(`${page.file}:${line}: ${route}`);
       }
     }
   }
-  return found;
+  return { wrong, unrouted };
+}
+
+/** What the check prints of `differences`, and whether it fails. */
+export function report({ wrong, unrouted }, mayFollow) {
+  const state = mayFollow ? "waits for core's push" : 'is not routed';
+  return {
+    lines: [...wrong, ...unrouted.map((route) => `${route} ${state}`)],
+    failed: wrong.length > 0 || (unrouted.length > 0 && !mayFollow),
+  };
 }
 
 async function source(file) {
@@ -220,6 +244,9 @@ async function source(file) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
+    const given = process.argv.slice(2);
+    const unknown = given.filter((argument) => argument !== MAY_FOLLOW);
+    if (unknown.length > 0) throw new Error(`unknown argument ${unknown.join(' ')}`);
     const router = await source(ROUTER);
     const files = [...handlerModules(router).map((name) => [name, `${HANDLERS}/${name}.rs`]), ['edge', EDGE]];
     const sources = new Map(await Promise.all(files.map(async ([name, file]) => [name, await source(file)])));
@@ -227,9 +254,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (core.length === 0) throw new Error("the orchestrator's source declares no route");
     const pages = PAGES.map((file) => ({ file, text: readFileSync(path.join(root, file), 'utf8') }));
     const found = differences(core, pages);
-    for (const line of found) console.log(line);
-    if (found.length > 0) process.exit(1);
-    console.log(`the API pages match the orchestrator's ${core.length} routes`);
+    const { lines, failed } = report(found, given.includes(MAY_FOLLOW));
+    for (const line of lines) console.log(line);
+    if (failed) process.exit(1);
+    console.log(
+      found.unrouted.length > 0
+        ? `the API pages describe the orchestrator's ${core.length} routes, and name the routes above before core's push`
+        : `the API pages match the orchestrator's ${core.length} routes`,
+    );
   } catch (e) {
     console.log(`REST routes check: ${e.message}`);
     process.exit(1);

@@ -5,16 +5,20 @@
 // Usage: node --test scripts/rest-routes-check.test.mjs   (npm run scripts:test)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   INTERNAL,
+  MAY_FOLLOW,
   PAGES,
   coreRoutes,
   differences,
   handlerModules,
   pageRoutes,
+  report,
   routesOf,
 } from './rest-routes-check.mjs';
 
@@ -174,32 +178,92 @@ test("a page describes the routes of its headings, its tables' first cells and a
 
 test('a route is the same whatever its parameters are called', () => {
   const page = { file: 'a.mdx', text: '### `GET /v1/agents/:agent`\n' };
-  assert.deepEqual(differences(['GET /v1/agents/{id}'], [page], []), []);
+  assert.deepEqual(differences(['GET /v1/agents/{id}'], [page], []), { wrong: [], unrouted: [] });
 });
 
 test('a route no page describes, and one the orchestrator does not have, are each told', () => {
   const page = { file: 'a.mdx', text: '### `GET /v1/gone`\n\nSee `POST /v1/new`.\n' };
-  assert.deepEqual(differences(['POST /v1/new'], [page], []), [
-    'POST /v1/new is routed, and no API page describes it',
-    'a.mdx:1: GET /v1/gone is not routed',
-  ]);
+  assert.deepEqual(differences(['POST /v1/new'], [page], []), {
+    wrong: ['POST /v1/new is routed, and no API page describes it'],
+    unrouted: ['a.mdx:1: GET /v1/gone'],
+  });
 });
 
 test('an internal route is named on a page and not described', () => {
   const internal = ['POST /v1/internal/x'];
   const named = { file: 'a.mdx', text: 'Internal: `POST /v1/internal/x`.\n' };
-  assert.deepEqual(differences(internal, [named], internal), []);
+  assert.deepEqual(differences(internal, [named], internal), { wrong: [], unrouted: [] });
   const silent = { file: 'a.mdx', text: 'Nothing.\n' };
-  assert.deepEqual(differences(internal, [silent], internal), [
-    'POST /v1/internal/x is internal, and no API page names it as internal',
-  ]);
+  assert.deepEqual(differences(internal, [silent], internal), {
+    wrong: ['POST /v1/internal/x is internal, and no API page names it as internal'],
+    unrouted: [],
+  });
   const described = { file: 'a.mdx', text: '### `POST /v1/internal/x`\n' };
-  assert.deepEqual(differences(internal, [described], internal), [
-    'POST /v1/internal/x is internal, and an API page describes it',
-  ]);
-  assert.deepEqual(differences([], [silent], internal), [
-    'POST /v1/internal/x is listed as internal, and it is not routed',
-  ]);
+  assert.deepEqual(differences(internal, [described], internal), {
+    wrong: ['POST /v1/internal/x is internal, and an API page describes it'],
+    unrouted: [],
+  });
+  assert.deepEqual(differences([], [named], internal), {
+    wrong: [],
+    unrouted: ['POST /v1/internal/x, listed as internal,'],
+  });
+});
+
+// The pages are written with the change that adds a route, and the
+// orchestrator's main branch gets that change with its push: until then the
+// route is named and not routed.
+test("a route the orchestrator's main does not have yet is told, and fails unless its push may follow", () => {
+  const found = { wrong: [], unrouted: ['a.mdx:1: GET /v1/new'] };
+  assert.deepEqual(report(found, false), { lines: ['a.mdx:1: GET /v1/new is not routed'], failed: true });
+  assert.deepEqual(report(found, true), {
+    lines: ["a.mdx:1: GET /v1/new waits for core's push"],
+    failed: false,
+  });
+});
+
+test('a route no page describes fails whether or not a push may follow', () => {
+  const found = { wrong: ['POST /v1/new is routed, and no API page describes it'], unrouted: [] };
+  for (const mayFollow of [false, true]) {
+    assert.deepEqual(report(found, mayFollow), { lines: found.wrong, failed: true });
+  }
+  assert.deepEqual(report({ wrong: [], unrouted: [] }, false), { lines: [], failed: false });
+});
+
+test('the check itself: a push that may follow passes, and an unread source or an unknown argument never does', () => {
+  const checkout = mkdtempSync(path.join(tmpdir(), 'rest-routes-'));
+  const put = (file, text) => {
+    mkdirSync(path.dirname(path.join(checkout, file)), { recursive: true });
+    writeFileSync(path.join(checkout, file), text);
+  };
+  const check = (...args) => {
+    const run = spawnSync(process.execPath, [path.join(root, 'scripts/rest-routes-check.mjs'), ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, AEGIS_ORCHESTRATOR_DIR: checkout },
+    });
+    return { status: run.status, text: run.stdout };
+  };
+  try {
+    put('cli/src/daemon/router.rs', 'fn create_router() { Router::new().route("/v1/agents", get(list)) }\n');
+    const unread = check(MAY_FOLLOW);
+    assert.equal(unread.status, 1);
+    assert.match(unread.text, /edge\.rs/);
+
+    put('orchestrator/core/src/api/rest/edge.rs', 'pub fn router() -> Router { Router::new() }\n');
+    const strict = check();
+    assert.equal(strict.status, 1);
+    assert.match(strict.text, /is not routed/);
+    const waiting = check(MAY_FOLLOW);
+    assert.equal(waiting.status, 0, waiting.text);
+    assert.match(waiting.text, /waits for core's push/);
+    assert.equal(check('--may-folow').status, 1);
+
+    put('cli/src/daemon/router.rs', 'fn create_router() { Router::new().route("/v1/not-on-a-page", get(list)) }\n');
+    const undescribed = check(MAY_FOLLOW);
+    assert.equal(undescribed.status, 1);
+    assert.match(undescribed.text, /GET \/v1\/not-on-a-page is routed, and no API page describes it/);
+  } finally {
+    rmSync(checkout, { recursive: true, force: true });
+  }
 });
 
 test('the pages are there, describe routes and name every internal one', () => {
