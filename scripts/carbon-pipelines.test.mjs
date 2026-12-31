@@ -311,6 +311,15 @@ test('the deploy ships the out/ its own browser check passed, and nothing it bui
   assert.equal(all.DEPLOY.env?.WRANGLER, 'wrangler@4.176.0');
 });
 
+// What ships is installed from the registry in the run that ships it, so no
+// state of the deploy keeps or restores a file between runs.
+test('the deploy installs from nothing: no state of it has a cache', () => {
+  const cached = Object.entries(states('aegis-docs-deploy.yaml'))
+    .filter(([, state]) => 'cache' in state)
+    .map(([name]) => name);
+  assert.deepEqual(cached, []);
+});
+
 test('the deploy runs in production and reads the live site back', () => {
   const deploy = states('aegis-docs-deploy.yaml').DEPLOY;
   assert.equal(deploy.environment, 'production');
