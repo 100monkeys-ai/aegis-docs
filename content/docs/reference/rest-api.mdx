@@ -355,12 +355,15 @@ console.log("Output:", run.final_output);
 
 ## Volumes
 
-Your volumes and your storage quota; the `GET` routes need the scope `volume:read`, the `DELETE` route `volume:write`. A volume's used bytes are summed from the sizes of the files storage lists under it, read again at each request, so a file written a moment ago is counted.
+Your volumes and your storage quota; the `GET` routes need the scope `volume:read`, the others `volume:write`. A volume's used bytes are summed from the sizes of the files storage lists under it, read again at each request, so a file written a moment ago is counted.
 
 | Route | What it answers |
 |---|---|
 | `GET /v1/volumes` | Your volumes, each `{"id", "name", "status", "size_limit_bytes", "used_bytes", "usage_incomplete", "created_at"}`. |
 | `GET /v1/volumes/quota` | `{"volume_count", "total_bytes_used", "usage_incomplete", "max_volumes", "total_storage_bytes", "max_file_size_bytes"}`. |
+| `POST /v1/volumes` | Makes a volume from `{"label": "<name>", "size_limit_bytes": <n>}`. `201` with `{"id", "name", "status", "size_limit_bytes", "created_at"}`; `409` when you have a volume of that name, `422` when it is over your plan's quota. |
+| `GET /v1/volumes/{id}` | One volume, with the fields `POST` answers. `404` `{"error": "volume not found"}` for one that is not yours. |
+| `PATCH /v1/volumes/{id}` | Renames the volume to `{"label": "<name>"}`. `200` with `{"success": true}`. |
 | `DELETE /v1/volumes/{id}` | Deletes the volume and its files. `200` with `{"success": true}` once the files are removed; `202` while they are not. |
 
 **When a deletion takes longer.** When storage does not remove the files at once, the delete answers `202` with `{"success": true, "status": "deleting", "message": "The volume is being deleted."}`, and so does each further delete of that volume. It is no longer listed and no longer counts towards your quota, and the orchestrator removes the files without another request. Once they are removed, a delete answers `404`.
@@ -375,13 +378,20 @@ The files of one of your volumes, as the dashboard's file browser reads and chan
 
 | Route | What it does |
 |---|---|
-| `GET /v1/volumes/{id}/files?path=` | Lists a folder. |
+| `GET /v1/volumes/{id}/files?path=` | Lists a folder: each entry's `name`, `is_dir`, `size_bytes` and `modified_at`. |
 | `GET /v1/volumes/{id}/files/stat?path=` | Describes one file or folder. |
 | `GET /v1/volumes/{id}/files/download?path=` | Answers a file's bytes. |
-| `POST /v1/volumes/{id}/files/upload?path=` | Writes a file from the request body. |
+| `GET /v1/volumes/{id}/files/zip?path=` | Answers a folder as one ZIP (`application/zip`), made while it is sent, so the answer carries no length. |
+| `POST /v1/volumes/{id}/files/upload?path=` | Writes a file from the request body, raw or as `multipart/form-data`. |
+| `POST /v1/volumes/{id}/files/upload/pieces` | Writes a large file in pieces, as below. |
+| `DELETE /v1/volumes/{id}/files/upload/pieces?path=&upload_id=` | Gives up an upload in pieces and removes what was sent. `{"success": true}`. |
 | `POST /v1/volumes/{id}/files/mkdir?path=` | Creates a folder. |
-| `POST /v1/volumes/{id}/files/move` | Moves a file or folder, body `{"from": "<path>", "to": "<path>"}`. |
+| `POST /v1/volumes/{id}/files/move` | Moves a file or folder, body `{"from": "<path>", "to": "<path>", "replace": false}`. When something is at `to` already, it is replaced only with `replace: true`, and otherwise refused `409` `{"error": "already exists: <path>"}`. |
 | `DELETE /v1/volumes/{id}/files?path=` | Deletes a file or folder. |
+
+**An upload in pieces.** Send the file's bytes in order, each piece as the raw body of `POST /v1/volumes/{id}/files/upload/pieces?path=&upload_id=&offset=&total=`, at most 64 MiB in one piece. `upload_id` is an id you choose for the upload, `offset` the number of bytes sent before this piece, and `total` the file's size. Each answer is `{"received", "complete"}`; the file is at `path` once `complete` is `true`. A piece that does not start where the last one ended is refused `409` with `received`, the offset to go on from, so an upload that broke off is taken up again there.
+
+**A folder as a ZIP.** Two such downloads run at once for one person; a third is refused `429`. The node's own limit is refused `503`. A folder of more than 50,000 files and folders is refused `422`.
 
 **Errors.** Every error body is `{"error": "<sentence>"}`, and a sentence names only the path you sent, never where the volume is stored. A path is read for what it is before anything is fetched, so a file is never listed as a folder and a folder is never answered as a file's content.
 
@@ -391,7 +401,9 @@ The files of one of your volumes, as the dashboard's file browser reads and chan
 | `422` | `{"error": "not a directory: <path>"}` | A file was given where a folder is needed, for example a listing of a file. |
 | `422` | `{"error": "is a directory: <path>"}` | A folder was given where a file is needed, for example a download of a folder. |
 | `422` | `{"error": "invalid path: …"}` or `{"error": "file size exceeds limit"}` | The path is not valid in a volume, or the file is over your size limit. |
-| `403` | `{"error": "unauthorized"}` | The volume belongs to another tenant, or storage refused the access. |
+| `404` | `{"error": "volume not found"}` | You have no such volume; another person's volume answers the same. |
+| `403` | `{"error": "unauthorized"}` | Storage refused the access. |
+| `413` | `{"error": "upload exceeds tier cap of <n> bytes: …"}` | The file is larger than your plan allows. |
 | `503` | `{"error": "The volume's usage could not be read; try again."}` | A write held to your quota was refused because the volume's usage could not be read ([Volumes](#volumes)). |
 | `500` | `{"error": "[AEGIS] the file operation failed; the server logged the cause."}` | Storage failed; the cause is written only to the orchestrator's log, with the route and the volume's id. |
 
@@ -1244,8 +1256,89 @@ Your git repository bindings: a repository cloned into a workspace volume and mo
 | `PATCH` | `/v1/storage/git/{id}` | `volume:write` | Set the binding's `note`, or clear it with a blank note or `null`. Nothing else about a binding changes after it is made. |
 | `DELETE` | `/v1/storage/git/{id}` | `volume:write` | Delete the binding and its volume. |
 | `POST` | `/v1/storage/git/{id}/refresh` | `volume:write` | Fetch the remote again. |
+| `GET` | `/v1/storage/git/{id}/diff?staged=` | `volume:read` | `{"diff": "<text>"}`: the changes not staged yet, or with `staged=true` those that are. |
+| `POST` | `/v1/storage/git/{id}/commit` | `volume:write` | Commit every change with `{"message": "<text>"}`, in your name. `{"commit_sha": "<sha>"}`. |
+| `POST` | `/v1/storage/git/{id}/push` | `volume:write` | Push the commits. The body `{"remote", "ref"}` is optional; without it, the current branch goes to `origin`. `204`. |
+
+The body of `POST /v1/storage/git`:
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `repo_url` | ✓ | The repository's address. |
+| `label` | ✓ | The directory it mounts at. |
+| `credential_binding_id` | No | The connection the repository is read with. |
+| `git_ref` | No | `{"type": "branch", "value": "main"}`; `type` is `branch`, `tag` or `commit`. |
+| `sparse_paths` | No | Only these paths are checked out. |
+| `shallow` | No | Default `true`: without the history. |
+| `auto_refresh` | No | Default `false`. `true` fetches again when the provider's webhook reports a push. |
+| `ssh_host_keys` | No | The host keys accepted for an SSH address. |
+| `note` | No | What the repository is for. |
+
+It answers `201` with the binding: `id`, `tenant_id`, `credential_binding_id`, `repo_url`, `git_ref`, `sparse_paths`, `volume_id`, `label`, `mountable`, `note`, `status`, `clone_strategy`, `last_cloned_at`, `last_commit_sha`, `auto_refresh`, `webhook_secret_set`, `created_at` and `updated_at`. A refresh and a deletion answer `{"success": true}`; a deletion whose files are not removed yet answers `202`, as [a volume's](#volumes) does.
+
+A commit with nothing to commit, or while a run holds the repository, is refused `409`. So is a push when the remote is ahead. A push that git could not finish answers `502`.
 
 A binding's `label` is the directory it mounts at, so it is letters, digits, `.`, `_` and `-` only, and is neither `.` nor `..`. Any other label is refused `422` and no binding is made: what the repository is for goes in its `note`, up to 200 characters, stored trimmed. A binding is answered with its `note` and `mountable`. `mountable` is `false` only for a binding made before labels were checked, whose label no run can mount; it is kept as it is, and Zaru shows "This label can't be mounted; create a new binding". Another person's binding answers `404`.
+
+### `POST /v1/webhooks/git`
+
+A git provider reports a push here, and the bindings with `auto_refresh` fetch it. The provider sends no bearer token: the header `X-Aegis-Webhook-Secret` names the binding's secret, and the provider's own header proves the sender, `X-Hub-Signature-256` for GitHub, `X-Gitlab-Token` for GitLab and `X-Hub-Signature` for Bitbucket. The body is at most 1 MiB. The answer is `202` `{"received": true}`, or `401` when the proof does not hold.
+
+### Repositories of people who left a team
+
+A repository that a member bound in a team's workspace stays there when they leave. The team's owner and admins see such repositories and remove them; they read nothing of the files, the note or the credential.
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `GET` | `/v1/storage/git-left-behind` | `volume:read` | An array of `{"id", "label", "address", "added_by", "added_at", "state"}`. |
+| `DELETE` | `/v1/storage/git-left-behind/{id}` | `volume:write` | Remove the repository and its cloned files. `200` `{"success": true}`, or `202` with `status` `deleting` while the files are being removed. |
+
+Anyone else is refused `403` "Only an owner or admin of a team can see or remove these repositories." An id that is no such repository answers `404`, and one still in use `409`.
+
+---
+
+## Canvas Sessions
+
+A canvas session joins a conversation to a workspace volume that a person and an agent edit together. The routes serve your own sessions in the workspace the request acts in.
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `POST` | `/v1/canvas/sessions` | `canvas:write` | Start a session. `201` with the session. |
+| `GET` | `/v1/canvas/sessions?archived=` | `canvas:read` | Your sessions, an array; `archived=true` includes the archived ones. |
+| `GET` | `/v1/canvas/sessions/{id}` | `canvas:read` | One session. |
+| `PATCH` | `/v1/canvas/sessions/{id}` | `canvas:write` | Set its `name`, its `archived`, or both. The answer is the session. |
+| `DELETE` | `/v1/canvas/sessions/{id}` | `canvas:write` | End it. `{"success": true}`. |
+| `GET` | `/v1/canvas/sessions/{id}/events` | `canvas:read` | What happens in it, as Server-Sent Events. |
+
+The body of `POST` holds `workspace_mode` and, optionally, `conversation_id`, `git_binding_id` and `name`. `workspace_mode` is one of:
+
+- `"Ephemeral"`: a volume that is deleted with the session.
+- `{"Persistent": {"volume_label": "<name>"}}`: a volume of yours that stays.
+- `{"GitLinked": {"binding_id": "<id>"}}`: the working tree of one of your [git repositories](#git-repositories).
+
+A session is answered as `id`, `tenant_id`, `conversation_id`, `workspace_volume_id`, `git_binding_id`, `workspace_mode`, `status` (`Initializing`, `Ready`, `Idle` or `Terminated`), `name`, `archived`, `created_at` and `last_active_at`.
+
+The stream's events are named `canvas_session_created`, `canvas_files_written_by_agent`, `canvas_git_commit_made`, `canvas_git_pushed`, `canvas_session_terminated` and `canvas_workspace_volume_orphaned`. It ends with the session, and after two minutes without an event; connect again to go on.
+
+Errors are `{"error": "<sentence>"}`: `403` for a workspace mode your plan does not have, `404` for a session that is not yours, `409` for a repository that is not cloned yet, and `503` on a node without canvas sessions.
+
+---
+
+## Scripts
+
+Your saved scripts in the workspace the request acts in.
+
+| Method | Path | Scope | Description |
+| ------ | ---- | ----- | ----------- |
+| `POST` | `/v1/scripts` | `script:write` | Save a script. `201` with the script. |
+| `GET` | `/v1/scripts?tag=&q=` | `script:read` | Your scripts, an array, all of them or those with a tag or a word. |
+| `GET` | `/v1/scripts/{id}` | `script:read` | One script, with `versions`, each `{"version", "updated_at", "updated_by"}`. |
+| `PUT` | `/v1/scripts/{id}` | `script:write` | Replace the script with the body, which makes its next version. |
+| `DELETE` | `/v1/scripts/{id}` | `script:write` | Delete it. `204`. |
+
+The body is `{"name", "description", "code", "tags", "visibility"}`, of which `name` and `code` are required. `visibility` can only be `private`. A name is at most 128 bytes, a description 2 KiB, the code 256 KiB, and a script has at most 16 tags of 32 bytes each.
+
+A script is answered as `id`, `tenant_id`, `created_by`, `name`, `description`, `code`, `tags`, `visibility`, `version`, `created_at` and `updated_at`. Errors are `{"error": "<sentence>"}`: `400` for a body over those limits, `404` for a script that is not yours, `409` for a name you use already, and `422` when your plan holds no further script.
 
 ---
 
