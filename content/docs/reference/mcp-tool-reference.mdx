@@ -3114,6 +3114,39 @@ Invoke any registered tool against an `EdgeTarget` in the caller's tenant under 
 
 The REST route `POST /v1/edge/fleet/invoke` takes a SEAL envelope calling this tool and answers as this tool does. A bearer token alone is refused `401` `seal_envelope_required`.
 
+### `aegis.edge.facts`
+
+Read named groups of facts on the hosts an `EdgeTarget` resolves to in the caller's tenant. It changes nothing on a host and waits for no approval. It sends no command and no path: a group is a fixed read, and none reads a log, a file's content, a command line or a process's environment.
+
+**Inputs:**
+
+| Field    | Type     | Description                                                                              |
+| -------- | -------- | ---------------------------------------------------------------------------------------- |
+| `target` | object   | The hosts, as an `EdgeTarget`: a node, a group, a selector or `"All"`.                   |
+| `groups` | string[] | What to read, 1 to 20 names from the table below.                                        |
+| `units`  | string[] | With the group `units` only: up to 20 systemd units to report whatever their state is.   |
+
+Any other field is refused.
+
+| Group          | What it reads                                                                                             |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| `memory`       | Memory and swap                                                                                           |
+| `load`         | Load                                                                                                      |
+| `disks`        | Disks, with their inodes                                                                                  |
+| `uptime`       | How long the host has been up                                                                             |
+| `containers`   | Containers: pod, image, digest, state, health and start                                                   |
+| `units`        | The systemd units that failed, and those named in `units`                                                 |
+| `ports`        | Listening ports                                                                                           |
+| `sysctls`      | A fixed list of kernel settings, and in each running pod the first port a program may use without root    |
+| `certificates` | When certificates expire                                                                                  |
+| `clock`        | The clock                                                                                                 |
+| `daemon`       | The edge daemon's version                                                                                 |
+| `packages`     | When packages last changed                                                                                |
+
+**Output:** `{ hosts: [{ node_id, name?, ok, facts?, error? }], failed_hosts }`. `facts` holds the basics of the host and, under `groups`, one answer for each group. A group that cannot be read answers its own `error`, and the others still answer. A host that does not answer is listed with its `error` and does not stop the others.
+
+Each host has 60 seconds to answer. One read runs at a time in a workspace; a second one is refused until the first has ended.
+
 ### `aegis.edge.fleet.list`
 
 Resolve an `EdgeTarget` to a node list without dispatching.
