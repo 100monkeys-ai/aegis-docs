@@ -126,10 +126,10 @@ Register a new API spec.
 | Field | Required | Description |
 |---|---|---|
 | `name` | yes | Human-readable spec name, unique within the caller's namespace (see [Names](#names)). |
-| `base_url` | yes | Origin where the upstream API lives. Templates resolve operation URLs against this. |
+| `base_url` | yes | Origin where the upstream API lives. An `https` address. Templates resolve operation URLs against this. |
 | `source_url` | optional | Canonical pointer to the spec. Used for deduplication: registering the same `source_url` twice returns the existing spec id. |
 | `inline_json` | optional | The full OpenAPI document inline. Use this if the spec is local. |
-| `source_fetch_url` | optional | URL the gateway fetches the spec from at registration time. Mutually exclusive with `inline_json` — exactly one must be provided. |
+| `source_fetch_url` | optional | `https` URL the gateway fetches the spec from at registration time. Mutually exclusive with `inline_json` — exactly one must be provided. |
 | `credential_path` | yes | How the gateway resolves credentials when calling this API. See [Credential Resolution](/docs/gateway/credential-resolution). |
 
 **Response (200):**
@@ -140,7 +140,7 @@ Register a new API spec.
 
 If a spec with the same `source_url` already exists, the response includes `"deduplicated": true`.
 
-**Errors:** `400` (neither `inline_json` nor `source_fetch_url` provided, or spec parsing failed), `401`, `409` (a spec of this name is already registered in the caller's namespace).
+**Errors:** `400` (neither `inline_json` nor `source_fetch_url` provided, an address that is not `https`, or spec parsing failed), `401`, `409` (a spec of this name is already registered in the caller's namespace, or the spec already registered with this `source_url` has an address that is not `https`).
 
 ```bash
 curl -X POST http://gateway:8089/v1/specs \

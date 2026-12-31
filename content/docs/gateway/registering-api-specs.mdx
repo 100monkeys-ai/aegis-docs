@@ -22,13 +22,15 @@ When you POST to `/v1/specs`, the gateway accepts the following request body:
 | Field | Type | Required | Purpose |
 |---|---|---|---|
 | `name` | string | yes | Human-readable label. Must be non-empty. |
-| `base_url` | string | yes | Absolute URL prefix prepended to every operation `path`. Trailing slashes are trimmed. |
+| `base_url` | string | yes | Absolute `https` URL prefix prepended to every operation `path`. Trailing slashes are trimmed. |
 | `inline_json` | object | one of | The full OpenAPI document inlined in the request body. |
-| `source_fetch_url` | string | one of | A URL the gateway will `GET` to retrieve the OpenAPI document. |
+| `source_fetch_url` | string | one of | An `https` URL the gateway will `GET` to retrieve the OpenAPI document. |
 | `source_url` | string | no | A stable identifier for the upstream document. If a spec with the same `source_url` already exists, registration is **deduplicated** and returns the existing spec's ID. |
 | `credential_path` | object | yes | One of the five [credential resolution strategies](/docs/gateway/credential-resolution). Tells the gateway how to obtain credentials at invocation time. |
 
 Exactly one of `inline_json` or `source_fetch_url` must be supplied. If both are missing the gateway returns `400 Validation`.
+
+The gateway calls an API, and fetches its document, over `https` only. A spec stored with any other address is not called: the refusal names the spec. To use it again, delete it, register it with its `https` address, and point its workflows at the new ID with `PUT /v1/workflows/{id}`.
 
 After registration the gateway parses the OpenAPI document, indexes every `operationId` together with its method and path, and stores the parsed `operations` map on the spec. Operations without an `operationId` are dropped — give every operation an explicit `operationId` in the source document.
 
@@ -217,7 +219,7 @@ These events are visible through the gateway's [Observability](/docs/gateway/obs
 
 | Status | Cause |
 |---|---|
-| `400 Validation` | Neither `inline_json` nor `source_fetch_url` provided; `name` empty; `base_url` empty; OpenAPI document had no operations with `operationId`. |
+| `400 Validation` | Neither `inline_json` nor `source_fetch_url` provided; `name` empty; `base_url` empty; `base_url` or `source_fetch_url` not an `https` address; OpenAPI document had no operations with `operationId`. |
 | `400 Http` | The gateway tried to fetch `source_fetch_url` and the upstream returned an error or non-JSON body. |
 | `401 Unauthorized` | Missing or invalid operator JWT. |
 | `404 NotFound` | `GET` or `DELETE` against an ID that no longer exists. |
