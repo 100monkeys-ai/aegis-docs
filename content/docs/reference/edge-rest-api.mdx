@@ -399,21 +399,36 @@ with status `401`. The read routes on this page (`GET`) and `POST /v1/edge/fleet
 
 ## Authentication and authorization
 
-| Operation               | Required scope            |
-| ----------------------- | ------------------------- |
-| Issue enrollment tokens | `aegis.edge.enroll`       |
-| List/get hosts          | `aegis.edge.hosts.read`   |
-| Update/revoke hosts     | `aegis.edge.hosts.write`  |
-| Manage groups           | `aegis.edge.groups.write` |
-| Fleet preview           | `aegis.edge.fleet.read`   |
-| Fleet invoke / cancel   | `aegis.edge.fleet.manage` |
-| Fleet run history       | `aegis.edge.fleet.read`   |
+No Keycloak role or scope opens these routes. What decides is the credential, the workspace the call acts in and, in a team's workspace, the caller's role in the team:
 
-These scopes are mapped from Keycloak roles by the API gateway and enforced at the handler boundary. A user with insufficient scope receives `403 Forbidden`.
+| Operation | Credential | Who may, in a team's workspace |
+| --- | --- | --- |
+| List and get hosts, groups, spokes and rings; list a ring's moves | Bearer token | Any member |
+| Fleet preview | Bearer token | Any member |
+| Fleet invoke and cancel | SEAL envelope | Any member |
+| Issue an enrollment token | SEAL envelope of a person's own sign-in to Zaru | The team's owner or an admin |
+| Update or revoke a host | SEAL envelope | The team's owner or an admin |
+| Create, update or delete a group | SEAL envelope | The team's owner or an admin |
+| Register, bootstrap or remove a spoke | SEAL envelope | The team's owner or an admin |
+| Declare or remove a ring | SEAL envelope | The team's owner or an admin |
+| Release daemons | SEAL envelope | The team's owner or an admin |
+
+In a personal workspace, all of these are its own person's. The two `GET /v1/edge/daemon-releases/self` routes need no credential.
+
+A SEAL envelope's call also passes the policy of the profile its session is tied to, and an approval where the tool or the profile asks for one; see [Sealed calls](#sealed-calls). For calls that a workflow or a CI run makes, see [Tool approvals](/docs/concepts/tool-approvals).
+
+When the caller's role in the team is not enough, the tool refuses. The answer is `200` with an `error`, not a `403`:
+
+```json
+{
+  "tool": "aegis.edge.host.revoke",
+  "error": "In a team's workspace only the team's owner or an admin can change its edge hosts, groups, spokes, rings or daemons."
+}
+```
 
 ### Tenant resolution
 
-Every endpoint is filtered through `effective_tenant`. Service accounts using `X-Tenant-Id` resolve to the delegated tenant; users resolve via JWT claims; team-tenant access is granted by the team-membership claim. Cross-tenant access is impossible at the router boundary.
+Every endpoint is filtered through `effective_tenant`. Service accounts using `X-Tenant-Id` resolve to the delegated tenant; users resolve via JWT claims; team-tenant access needs an active membership of the team. A caller reaches only that tenant's hosts, groups, spokes and rings. The one exception is a platform operator, whose `GET` of hosts and groups answers every tenant's.
 
 ---
 
@@ -423,4 +438,4 @@ Every endpoint is filtered through `effective_tenant`. Service accounts using `X
 - [Relay gRPC API](/docs/reference/relay-grpc-api) — the daemon-facing gRPC surface.
 - [Edge Operational Patterns](/docs/deployment/edge-operational-patterns) — operating against this API in practice.
 - [REST API](/docs/reference/rest-api) — broader REST surface.
-- [IAM](/docs/deployment/iam) — Keycloak roles and clients required for these endpoints.
+- [IAM](/docs/deployment/iam) — how callers sign in, and the Relay Coordinator's Keycloak client.

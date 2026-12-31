@@ -263,7 +263,7 @@ OpenBao can be configured to use Keycloak as its human operator authentication b
 
 ## Edge Mode Identity
 
-Edge daemons and the Relay Coordinator add a small set of Keycloak entities and roles. These are seeded by the standard bootstrap scripts (`bootstrap-keycloak.sh`, `bootstrap-relay-coordinator.sh`) and surface in the standard role-based authorization flow above.
+The Relay Coordinator adds one Keycloak client, which the standard bootstrap scripts (`bootstrap-keycloak.sh`, `bootstrap-relay-coordinator.sh`) create. Edge daemons have no Keycloak identity: each authenticates with its own key and `NodeSecurityToken`.
 
 ### Service accounts
 
@@ -271,17 +271,9 @@ Edge daemons and the Relay Coordinator add a small set of Keycloak entities and 
 | ------------------- | -------------------------------------------------------------------------------------------------------- | -------------- |
 | `relay-coordinator` | The Relay Coordinator service-account client; obtains tokens for edge enrollment and routing operations. | `aegis-system` |
 
-### Roles
+### Who may manage edge hosts
 
-| Role                      | Granted to                                         | Required for                                                                                                     |
-| ------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `aegis.edge.enroll`       | Users / SAs that may issue enrollment tokens       | `POST /v1/edge/enrollment-tokens`                                                                               |
-| `aegis.edge.heartbeat`    | Edge daemons (via their `NodeSecurityToken`)       | Heartbeat / capability-update RPCs                                                                               |
-| `aegis.edge.hosts.read`   | Operators reading host lists                       | `GET /v1/edge/hosts*`                                                                                           |
-| `aegis.edge.hosts.write`  | Operators editing tags / revoking hosts            | `PATCH`/`DELETE` on `/v1/edge/hosts*`                                                                           |
-| `aegis.edge.groups.write` | Operators managing groups                          | `POST`/`PATCH`/`DELETE` on `/v1/edge/groups*`                                                                   |
-| `aegis.edge.fleet.read`   | Operators previewing targets / reading run history | `POST /v1/edge/fleet/preview`, `GET /v1/edge/fleet/runs`                                                       |
-| `aegis.edge.fleet.manage` | Operators dispatching and cancelling fleet runs    | `POST /v1/edge/fleet/invoke`, `POST /v1/edge/fleet/:id/cancel`, the `aegis.edge.fleet.*` system-tier MCP tools |
+No Keycloak role grants access to the `/v1/edge/*` routes or the edge tools, so there is none to assign. A person manages the hosts of their personal workspace. In a team's workspace, the team's owner and admins enroll and change hosts, groups, spokes, rings and daemons, and every member can list them and run fleet calls. See [Edge REST API](/docs/reference/edge-rest-api#authentication-and-authorization).
 
 ### Tenant resolution
 
