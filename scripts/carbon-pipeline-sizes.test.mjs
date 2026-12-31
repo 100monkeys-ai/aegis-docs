@@ -16,8 +16,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MOST_MEMORY_MIB = 4096;
 const MOST_CPU_MILLICORES = 2000;
 
-const states = () =>
-  parse(readFileSync(path.join(root, '.carbon/pipelines/aegis-docs-ci.yaml'), 'utf8')).spec.spec.states;
+const workflow = () =>
+  parse(readFileSync(path.join(root, '.carbon/pipelines/aegis-docs-ci.yaml'), 'utf8')).spec.spec;
+const states = () => workflow().states;
 
 const mebibytes = (memory) => {
   const found = /^(\d+)(Mi|Gi)$/.exec(memory ?? '');
@@ -57,6 +58,28 @@ test('the ci steps never ask for more at one time than a small server holds besi
     const cpu = set.reduce((sum, name) => sum + (all[name].resources?.cpu ?? Infinity), 0);
     assert.ok(memory <= MOST_MEMORY_MIB, `${set.join(', ')} ask for ${memory} MiB together`);
     assert.ok(cpu <= MOST_CPU_MILLICORES, `${set.join(', ')} ask for ${cpu} millicores together`);
+  }
+});
+
+// The hours a step waits for room count against the run, and a run that names
+// no limit has six (AEGIS ADR-015, Update of 2026-12-23; zaru ITEM-1939).
+test('the ci run may wait for room for hours', () => {
+  assert.equal(workflow().timeout, '12h');
+});
+
+// The first lines of every step: the most memory it used, printed at its end;
+// the tree, or it fails, since an empty one could pass and say nothing; and the
+// number of files it sees (zaru ITEM-1341).
+test('every ci step begins by saying what it saw', () => {
+  const first = [
+    'trap \'echo "memory-peak $(cat /sys/fs/cgroup/memory.peak || echo unknown)"\' EXIT',
+    '[ -n "$(ls -A /workspace)" ] || { echo "the tree is not mounted"; exit 1; }',
+    'echo "tree-files $(find /workspace ! -type d | wc -l)"',
+  ].join('\n');
+  for (const [name, state] of Object.entries(states())) {
+    if (state.kind !== 'ContainerRun') continue;
+    const script = state.command.join('\n').replace(/^set -e?u\n/, '');
+    assert.ok(script.startsWith(`${first}\n`), `${name} does not`);
   }
 });
 

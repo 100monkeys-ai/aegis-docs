@@ -64,6 +64,9 @@ spec:
     labels:
       pipeline: ci
   spec:
+    # The time a step waits for room counts against the run, and a run that names
+    # no limit ends after 6 hours (AEGIS ADR-015, Update of 2026-12-23).
+    timeout: 12h
     initial_state: START
     storage:
       shared_volumes:
@@ -99,6 +102,9 @@ spec:
         command:
           - |
             set -u
+            trap 'echo "memory-peak $(cat /sys/fs/cgroup/memory.peak || echo unknown)"' EXIT
+            [ -n "$(ls -A /workspace)" ] || { echo "the tree is not mounted"; exit 1; }
+            echo "tree-files $(find /workspace ! -type d | wc -l)"
             cp -a /workspace/. /src/ && cd /src
             test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)" || exit 1
             nproc; free -m || true
@@ -170,6 +176,9 @@ spec:
         command:
           - |
             set -eu
+            trap 'echo "memory-peak $(cat /sys/fs/cgroup/memory.peak || echo unknown)"' EXIT
+            [ -n "$(ls -A /workspace)" ] || { echo "the tree is not mounted"; exit 1; }
+            echo "tree-files $(find /workspace ! -type d | wc -l)"
             cp -a /workspace/. /src/ && cd /src
             test "$(node -p 'process.versions.node.split(".")[0]')" = "$(cat .nvmrc)"
             npm audit --audit-level=moderate
