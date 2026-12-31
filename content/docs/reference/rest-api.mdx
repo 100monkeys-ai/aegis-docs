@@ -108,7 +108,66 @@ List the deployed agents visible to the caller's resolved tenant context. Requir
 ]
 ```
 
-The answer is an array. An agent whose manifest declares an input schema also carries it as `input_schema`.
+The answer is an array. An agent whose manifest declares an input schema also carries it as `input_schema`. An operator's request without `scope=global` lists every tenant's agents.
+
+---
+
+### `POST /v1/agents`
+
+Deploy an agent. Requires the scope `agent:deploy`. The body is an [agent manifest](/docs/reference/agent-manifest) as JSON, and the request acts in the workspace `X-Tenant-Id` names, as above.
+
+| Query parameter | Default | Description |
+| --------------- | ------- | ----------- |
+| `force` | `false` | `true` overwrites the agent of the same name and version, which keeps its id. Without it, a version that is deployed already is refused. |
+| `scope` | `tenant` | `global` deploys a platform-wide agent. Only an operator with the role `aegis:operator` or `aegis:admin` may. |
+
+**Response `200`:** `{"agent_id": "<id>"}`.
+
+**Errors**, each `{"error": "<sentence>"}`:
+
+| HTTP | Cause |
+| ---- | ----- |
+| `400` | The manifest names a security context that does not exist, a profile that is not yours, or an image model as the agent's model; or it has a field the manifest does not know under `spec.security`, or `spec.schedule`. |
+| `403` | The manifest names a security context you may not use, or `scope=global` was asked for by someone who is not such an operator. |
+| `422` | The manifest is not valid, or your plan holds no further agent. |
+| `500` | The version is deployed already and `force` was not given, which the sentence says; or the agent could not be stored. |
+
+### `GET /v1/agents/{id}`
+
+One agent, by its id. Requires the scope `agent:read`. It answers the fields of the list without `execution_count`, and with `manifest`, the manifest as JSON, and `manifest_yaml`, the same as YAML. An agent that does not exist, or that you may not see, answers `404` `{"error": "Agent not found"}`.
+
+### `PATCH /v1/agents/{id}`
+
+Replace an agent's manifest. Requires the scope `agent:deploy`. The body is the whole manifest as JSON, held to the same checks as a deployment. The answer is `200` `{"success": true}`. Only an operator may change a global agent; for anyone else it answers `404`, as an agent that does not exist does.
+
+### `GET /v1/agents/{id}/versions`
+
+The agent's versions, an array of `{"id", "version", "created_at", "manifest_yaml"}`. Requires the scope `agent:read`.
+
+### `POST /v1/agents/{id}/status`
+
+Archive a version of an agent, or bring it back. Requires the scope `agent:deploy`. `{id}` is the agent's id or its name.
+
+```json
+{ "status": "archived", "version": "1.0.0" }
+```
+
+`status` is `active` or `archived`. `version` is needed only when a name has several versions. The answer is `{"id", "name", "version", "status"}`. No route deletes an agent: an archived one is left out of the list and starts no new run.
+
+| HTTP | Cause |
+| ---- | ----- |
+| `400` | `status` is neither word. |
+| `403` | The agent is a built-in of the platform. |
+| `404` | Your workspace has no such agent. |
+| `409` | The name has several versions and `version` names none. |
+
+### `POST /v1/agents/{id}/scope`
+
+For operators with the role `aegis:operator` or `aegis:admin`: make an agent global, or give a global one back to its tenant. Requires the scope `agent:deploy`. The body is `{"target_scope": "global"}` or `{"target_scope": "tenant"}`, and the answer `{"success": true, "new_scope": "global"}`. It answers `403` to anyone else, `404` for an unknown agent, and `409` when the target scope has an agent of that name already.
+
+### `GET /v1/agents/{id}/events`
+
+The events of an agent's executions, as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Requires the scope `agent:logs`. Each `data:` line is one event with the fields [`GET /v1/executions/{id}/events`](#get-v1executionsidevents) lists. The route answers the history and ends; with `?follow=true` it goes on with every new event.
 
 ---
 
@@ -160,7 +219,7 @@ A start the agent refuses, or an input it cannot take, answers `422` with `{"err
 
 ### `GET /v1/executions`
 
-The caller's agent executions, newest first. Requires the scope `execution:list`. `limit` is the most executions answered (default 20, at most the node's `max_execution_list_limit`, 1000 when unset) and `offset` the number skipped from the newest (default 0), as `GET /v1/workflows/executions` pages workflow runs; `agent_id` keeps one agent's executions, and `workflow_name` those of the workflow of that name across its versions (a name the tenant does not have answers `{"error": "Workflow '<name>' not found"}`). The answer is an array of `{ id, agent_id, status, started_at, ended_at, tenant_id }` with no total, so a page shorter than `limit` is the last. An operator's request with neither filter lists every tenant's executions.
+The caller's agent executions, newest first. Requires the scope `execution:list`. `limit` is the most executions answered (default 20, at most the node's `max_execution_list_limit`, 1000 when unset) and `offset` the number skipped from the newest (default 0), as `GET /v1/workflows/executions` pages workflow runs; `agent_id` keeps one agent's executions, and `workflow_name` those of the workflow of that name across its versions (a name the tenant does not have answers `{"error": "Workflow '<name>' not found"}`). The answer is an array of `{ id, agent_id, status, started_at, ended_at, tenant_id, started_by }`; `started_by` is the subject of the person who started it. While more executions follow, the response header `X-Next-Offset` carries the next page's `offset`; the last page has no such header. An operator's request with neither filter lists every tenant's executions. In a team's workspace the list holds the executions of every member.
 
 ### `GET /v1/executions/{id}`
 
@@ -204,11 +263,25 @@ When no agent execution has the id, a workflow run of the same tenant answers wi
 | ----- | ----------------------------------- | ------------------------------------------------------ |
 | `404` | `{"error": "Execution not found"}` | No agent execution and no workflow run of that id in the caller's tenant |
 
+### `POST /v1/executions/{id}/cancel`
+
+Stop a running agent execution. Requires the scope `execution:cancel`, and takes no body. The answer is `200` `{"success": true}`. When the execution works for an open goal, the goal is closed as cancelled too.
+
+In a team's workspace, the person who started the execution and the team's owner and admins may stop it. Another member is refused `403` `{"error": "Only the person who started this run, or an owner or admin of the team, can stop it."}`. An execution that is not in the workspace the request acts in answers `404` `{"error": "Execution not found"}`.
+
+### `DELETE /v1/executions/{id}`
+
+Delete an execution's record. Requires the scope `execution:remove`. The answer is `200` `{"success": true}`. In a team's workspace only the person who started the execution may delete it; another member is refused `403` `{"error": "Only the person who started this run can delete it."}`. An unknown execution answers `404`, as above.
+
 ### `GET /v1/executions/{id}/files/{path}`
 
 The bytes of one file of a completed execution's workspace volume, with its `Content-Type` and `Content-Length`. Requires the scope `execution:read`. A leading `/workspace/` of the path is stripped. This is the route an `aegis.execution.file` answer's `download_url` names.
 
 With `?volume_id=<id>` the file is read from that volume of the caller's tenant instead, and the execution id in the path is not read: the volume and path an `aegis.image.generate` answer names, for example `/v1/executions/<volume_id>/files/generated/<batch>/1.jpg?volume_id=<volume_id>`. A volume that does not exist, another tenant's volume and a missing file answer alike, `404` with `{"error": "not found: no file <path> in volume <id>"}`, so the answer never tells that another tenant's volume exists. An invalid path answers `422`.
+
+A `Range` header that asks for one range of bytes is answered `206` with that part and its `Content-Range`, and one the file does not have `416`. In a team's workspace a run's files are read by the person who started it and by the team's owner and admins; for another member the run is not found.
+
+With `?place=true` the route answers where the execution's file can be fetched from, not the file: `{"place": "kept", "folder": "<folder>"}` in your own files, `{"place": "temporary", "until": "<time>", "no_room": false}` in the run's volume until that time, or `{"place": "gone"}`. `no_room` is `true` when your storage does not hold the file.
 
 ---
 
@@ -1178,7 +1251,100 @@ A binding's `label` is the directory it mounts at, so it is letters, digits, `.`
 
 ## Workflow Definitions and Executions
 
-Workflow definition and execution management endpoints are available under `/v1/workflows`. The key response fields related to output schemas are documented below.
+The routes act in the workspace the request names with `X-Tenant-Id`, or in your own.
+
+### `GET /v1/workflows`
+
+The workflows of the workspace. Requires the scope `workflow:list`.
+
+| Query parameter | Default | Description |
+| --------------- | ------- | ----------- |
+| `status` | `active` | `active`, `archived` or `all`. Any other value answers `400`. |
+| `visible` | `false` | `true` also lists the platform's global workflows. |
+| `scope` | none | `global` lists only the platform's global workflows. |
+| `include_ephemeral` | `false` | `true` also lists the versions registered from [inline specs](#an-inline-spec), each with `ephemeral: true`. |
+
+The answer is an array of `{"id", "name", "version", "description", "scope", "status", "labels", "created_at", "updated_at", "tenant_id", "input_schema", "execution_count"}`. An operator's request without `scope=global` lists every tenant's workflows.
+
+### `POST /v1/workflows`
+
+Register a workflow. Requires the scope `workflow:deploy`. The body is the [workflow manifest](/docs/reference/workflow-manifest) as YAML text, not JSON. `POST /v1/workflows/temporal/register` is the same route under another path.
+
+| Query parameter | Default | Description |
+| --------------- | ------- | ----------- |
+| `force` | `false` | `true` overwrites the workflow of the same name and version. |
+| `scope` | `tenant` | `global` registers a platform-wide workflow. Only an operator with the role `aegis:operator` or `aegis:admin` may. |
+| `acknowledged_warnings` | none | The warnings you have read, by the `tool` of each, separated by commas. |
+
+**Response `200`:**
+
+```json
+{
+  "workflow_id": "wf-uuid",
+  "name": "deploy-site",
+  "version": "1.2.0",
+  "status": "registered",
+  "registered_at": "2026-12-13T10:00:00Z",
+  "warnings": []
+}
+```
+
+`warnings` are sentences about a workflow that is registered all the same.
+
+| HTTP | Body | Cause |
+| ---- | ---- | ----- |
+| `400` | `{"error": "Failed to register workflow: <reason>"}` | The manifest is not valid, or the version exists and `force` was not given. |
+| `403` | `{"error": "unattended_needs_authority", "message"}` | The manifest declares `approval: unattended`, and you are not the workspace's own person, or an owner or admin of its team. |
+| `403` | `{"error": "<sentence>"}` | `scope=global` was asked for by someone who is not such an operator. |
+| `409` | `{"error": "standing_allow_warning", "message", "warnings": [{"tool", "sentence"}]}` | The version runs a tool that carries a warning. Read each sentence, then send the request again with its `tool` in `acknowledged_warnings`. |
+| `503` | `{"error": "workflow_engine_unavailable", "message"}` | The workflow engine cannot be reached; the workflow is not at fault. |
+
+### `GET /v1/workflows/{name}/versions`
+
+Every version of a workflow, active and archived, newest first. Requires the scope `workflow:list`. The answer is an array of `{"id", "name", "version", "description", "scope", "status", "created_at", "tenant_id"}`. `?include_ephemeral=true` adds the versions registered from inline specs.
+
+### `POST /v1/workflows/{name}/status`
+
+Archive a version of a workflow, or bring it back. Requires the scope `workflow:deploy`. `{name}` is the workflow's name or its id. The body, the answer and the refusals are those of [`POST /v1/agents/{id}/status`](#post-v1agentsidstatus). No route deletes a workflow.
+
+### `POST /v1/workflows/{name}/scope`
+
+For operators with the role `aegis:operator` or `aegis:admin`: make a workflow global, or give a global one back to its tenant. Requires the scope `workflow:deploy`. `{name}` is the workflow's name or its id. The body is `{"target_scope": "global"}` or `{"target_scope": "tenant"}`, and the answer `{"workflow_id", "previous_scope", "new_scope"}`. It answers `403` to anyone else, `404` for an unknown workflow, and `409` with `existing_id` when the target scope has that name and version already.
+
+### `POST /v1/workflows/temporal/execute`
+
+Start a run of a workflow. Requires the scope `workflow:run`. The run acts as you, in the workspace of the request; a `tenant_id` or `security_context_name` in the body is not read.
+
+```json
+{
+  "workflow_id": "deploy-site",
+  "version": "1.2.0",
+  "input": { "target": "production" },
+  "intent": "Release the docs site."
+}
+```
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `workflow_id` | ✓ | The workflow's name or id. |
+| `input` | ✓ | The run's input, checked against the workflow's `input_schema`. |
+| `version` | No | One version. Without it, the active one runs. |
+| `blackboard` | No | Values the run's blackboard starts with. |
+| `intent` | No | Natural-language steering for the run. |
+
+**Response `200`:** `{"execution_id", "workflow_id", "workflow", "temporal_run_id", "status", "started_at"}`. `workflow` is the version started, `<name>@<version>`. `status` is `running`, or `pending` for a run that is accepted and starts by itself once its runner is free or its repository is cloned.
+
+An input the workflow does not take answers `422`, an archived version `409` with `error` and `active_version`, a start over a [rate limit](#rate-limits) `429` with the headers and body an agent's start has, and any other start that is refused `400`; each carries `error`.
+
+### `POST /v1/workflows/{name}/run`
+
+The same start, with the workflow's name in the path: the body is `{"input", "blackboard", "intent"}`, of which only `input` is required, and `?version=` names a version. The answers are the same.
+
+### `GET /v1/workflows/executions`
+
+The runs of the workspace's workflows, newest first. Requires the scope `workflow:list`. `limit` is the most runs answered (default 20, at most the node's `max_execution_list_limit`), `offset` the number skipped, `workflow_id` keeps one workflow's runs, and `active=true` only the pending and running ones. While more follow, the response header `X-Next-Offset` carries the next page's `offset`.
+
+The answer is an array of `{"execution_id", "workflow_id", "workflow_name", "status", "current_state", "running_states", "edge_id", "started_at", "last_transition_at", "origin", "tenant_id"}`. `edge_id` is the edge host the run was placed on, or `null`, and `origin` says where the run came from. An operator's request without `workflow_id` lists every tenant's runs.
 
 ### Workflow Definition Response Fields
 
@@ -1191,7 +1357,7 @@ Workflow definition and execution management endpoints are available under `/v1/
 
 ### Workflow Execution Response Fields
 
-`GET /v1/workflows/executions/{id}` answers `execution_id`, `workflow_id`, `workflow_name`, `status`, `current_state`, `running_states`, `started_at`, `last_transition_at`, `blackboard`, `state_outputs`, `temporal_workflow_id` and `temporal_run_id`. It does not carry the run's output. Once the run has ended, read that from [`GET /v1/executions/{id}`](#get-v1executionsid), which takes a workflow run's id too:
+`GET /v1/workflows/executions/{id}` requires the scope `workflow:read`. It answers `execution_id`, `workflow_id`, `workflow_name`, `status`, `current_state`, `running_states`, `waiting_for_room`, `waiting_for_runner`, `edge_id`, `hosted_instead`, `started_at`, `last_transition_at`, `blackboard`, `state_outputs`, `temporal_workflow_id` and `temporal_run_id`. `waiting_for_room` lists the states that wait for room on a server, and `waiting_for_runner` says since when and for which runner the whole run waits, or is `null`. `hosted_instead` says since when and why a run meant for a runner is on the hosted servers, or is `null`. A caller without the scope `workflow:logs` gets the answer without `blackboard` and `state_outputs`, and with `left_out`, `{"fields": [...], "needs": "workflow:logs"}`. It does not carry the run's output. Once the run has ended, read that from [`GET /v1/executions/{id}`](#get-v1executionsid), which takes a workflow run's id too:
 
 | Field          | Type   | Description                                                                                                                                                              |
 | -------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1295,6 +1461,55 @@ A page of a workflow run's events, in sequence order. Scope `workflow:read`; the
 `count` is the page's length, `total` the run's number of events, and `has_more` whether events follow the page; `limit` and `offset` are the values applied.
 
 A run's repository rows are among its events: the `repository_prepared` row of each repository the run prepared, also when an agent state prepared it, with `event_type` `repository_prepared`, the orchestrator's line as `message`, for example "Prepared repository aegis-examples at /workspace/aegis-examples: branch aegis/6ba7b810 created from &lt;sha&gt;; removed 1 paths (test/)", and the stored row as `details`.
+
+### `GET /v1/workflows/executions/{id}/logs/stream`
+
+The run's events as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events), as they happen. Requires the scope `workflow:logs`. Each `data:` line is one event as JSON, with `execution_id`, `workflow_id`, `workflow_name`, `event_type`, `message`, `state_name`, `iteration_number`, `timestamp`, `details`, `temporal_workflow_id` and `temporal_run_id`; a field that does not apply is left out. For a run that is not in your workspace the stream carries one line, `{"error": "workflow execution not found"}`, and ends.
+
+### `POST /v1/workflows/executions/{id}/cancel`
+
+Stop a run. Requires the scope `workflow:cancel`, and takes no body. It answers `202` `{"status": "cancel_requested", "execution_id"}` when the run was told to stop, and `200` `{"status": "cancelled", "execution_id"}` when it has ended. A run that is not in the workspace answers `404`, and `503` comes from a node with no workflow engine. When the run works for an open goal, the goal is closed as cancelled too.
+
+### `DELETE /v1/workflows/executions/{id}`
+
+Delete a run and its history. Requires the scope `workflow:cancel`. The answer is `200` `{"status": "removed", "execution_id"}`; the refusals are those of the cancel.
+
+### `GET /v1/workflows/executions/{id}/steps`
+
+The run's steps in the order the workflow reaches them, and what became of each. Requires the scope `workflow:read`. An unknown run answers `404`.
+
+The answer holds `execution_id`, `workflow_name`, `status`, `error`, `created_at`, `started_at`, `ended_at`, `origin` and `steps`. A step holds:
+
+| Field | Description |
+| ----- | ----------- |
+| `name`, `kind` | The state's name in the workflow, and its kind. |
+| `needs`, `transitions` | The states it waits for, and those it leads to. |
+| `state` | `not_reached`, `waiting`, `running`, `waiting_for_person`, `passed`, `failed`, `cancelled` or `skipped`. |
+| `doing`, `since` | For a container step that runs, what it does now, and since when. |
+| `visits` | One entry for each time the run entered the state: `visit`, `state`, `entered_at`, `ended_at`, `error`, `child_execution_id` and `attempts`. |
+
+An attempt is one try of a container step. It holds `log`, the id its output is read with, and `step`, `attempt`, `phase`, `server`, `container`, `image`, `cpu_millis`, `memory`, `accepted_at`, `started_at`, `ended_at`, `exit_code`, `error` and `output`, `{"bytes", "left_out", "ended"}`. What AEGIS does not know is `null`. A caller without the scope `workflow:logs` gets the answer without the fields that can hold what a step printed, and with `left_out` naming them.
+
+### `GET /v1/workflows/executions/{id}/steps/logs/{log}`
+
+What one attempt of a step printed, also while it runs. Requires the scope `workflow:logs`.
+
+| Query parameter | Default | Description |
+| --------------- | ------- | ----------- |
+| `from` | `0` | The position to read from: the `next` of the answer before. |
+| `tail_bytes` | none | Without `from`: only the last so many bytes. |
+| `max_bytes` | 256 KiB | The most output in one answer, at most 1 MiB. |
+| `wait_seconds` | `0` | How long the answer is held while there is nothing new, at most 20. |
+
+The answer is `{"log", "from", "pieces", "next", "left_out", "ended", "expired", "attempt"}`. Each piece is `{"at", "stream", "time", "text"}`. `ended` is `true` once nothing more will come, and `left_out`, `{"at", "bytes"}`, names output that was not kept.
+
+### `GET /v1/workflows/executions/{id}/artifacts`
+
+The files the run's steps kept as artifacts: `{"artifacts": [{"execution_id", "state_name", "step_name", "name", "size_bytes", "created_at", "expires_at"}]}`. Requires the scope `workflow:read`. A node that keeps no artifacts answers `503`.
+
+### `GET /v1/workflows/executions/{id}/artifacts/{name}`
+
+One artifact, as a tar of its paths (`application/x-tar`). Requires the scope `workflow:read`. An unknown name answers `404` `{"error": "artifact not found"}`.
 
 ---
 
