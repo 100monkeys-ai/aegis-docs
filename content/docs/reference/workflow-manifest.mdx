@@ -560,12 +560,14 @@ A run is proposed when its input carries `carbon_pipeline.proposed: true`: a cha
 
 ### How a run ends
 
-A run ends when it enters a terminal state, one whose `transitions` list is empty, and runs it. The terminal state's `outcome` decides how the run ends:
+A run ends when it enters a terminal state, one whose `transitions` list is empty, and runs it. If that state's own step fails, the run ends failed. Otherwise the terminal state's `outcome` decides how the run ends:
 
 - `completed`, the default: the run ends completed, and its `output_template` gives its `final_output`.
 - `failed`: the run ends failed, with an error naming the state, and it has no `final_output`. A caller waiting on the run, a parent's `Subworkflow` step and the run's record all read it as failed.
 
-A run also ends completed when the state it just ran has transitions but none of them matches. So a check that must fail the run routes its failure to a terminal state that says `outcome: failed`:
+A run also ends when the state it just ran has transitions but none of them matches: failed if the step failed, completed if it did not. So a failed step fails the run unless a transition takes its failure, and a check needs no transition of its own to fail the run.
+
+A transition that takes a failure handles it. The run goes on, and ends completed unless the terminal state it reaches says `outcome: failed`. Say so on every state a failure ends in, or the run reads as a success:
 
 ```yaml
 CHECK:
@@ -1753,6 +1755,7 @@ spec:
       action: update_blackboard
       args:
         REASON: "Max iterations ({{workflow.context.max_iterations}}) reached"
+      outcome: failed
       transitions: []
 ```
 
@@ -2158,6 +2161,7 @@ spec:
       action: update_blackboard
       args:
         outcome: "failed"
+      outcome: failed
       transitions: []
 ```
 
