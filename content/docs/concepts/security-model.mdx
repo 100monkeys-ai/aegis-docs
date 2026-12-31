@@ -134,41 +134,28 @@ A call sent over SEAL is signed with its session's own Ed25519 key, and only the
 security_contexts:
   - name: default
     capabilities:
-      - tool: "fs.*"
+      - tool_pattern: "fs.*"
         path_allowlist:
           - /workspace
-        rate_limit:
-          calls_per_minute: 100
-      - tool: "cmd.run"
-        rate_limit:
-          calls_per_minute: 30
-      - tool: "web.search"
-        rate_limit:
-          calls_per_minute: 10
+      - tool_pattern: "cmd.run"
+        command_allowlist: [python, pytest]
+      - tool_pattern: "web.search"
 
   - name: restricted
     capabilities:
-      - tool: "fs.read"
+      - tool_pattern: "fs.read"
         path_allowlist:
           - /workspace
-        rate_limit:
-          calls_per_minute: 50
 
   - name: privileged
     capabilities:
-      - tool: "fs.*"
+      - tool_pattern: "fs.*"
         path_allowlist:
           - /workspace
           - /shared
-      - tool: "cmd.run"
-        rate_limit:
-          calls_per_minute: 100
-      - tool: "web.*"
-        rate_limit:
-          calls_per_minute: 50
-      - tool: "github.*"
-        rate_limit:
-          calls_per_minute: 20
+      - tool_pattern: "cmd.run"
+      - tool_pattern: "web.*"
+      - tool_pattern: "github.*"
 ```
 
 An agent's manifest references a context by name:

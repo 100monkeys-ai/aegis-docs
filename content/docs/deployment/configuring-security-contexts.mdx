@@ -169,7 +169,7 @@ Each entry in `capabilities` is one permission grant:
 | `tool_pattern` | string | Tool name to match. Supports exact match (`"fs.read"`), prefix wildcard (`"fs.*"`), or any tool (`"*"`). |
 | `path_allowlist` | array of paths | For `fs.*` tools: the `path` argument must be under one of these prefixes. Omit to allow any path. |
 | `command_allowlist` | array of strings | For `cmd.run`: the base command (e.g., `python`, `git`) must be in this list. Omit to allow any command. |
-| `subcommand_allowlist` | array of strings | For `cmd.run`: the first positional argument must be in this list (e.g., `["install", "run"]` for `npm`). |
+| `subcommand_allowlist` | map of command to array of strings | For `cmd.run`: the allowed first arguments of each command (e.g., `{ npm: [install, run] }`). A command the map does not name is refused; an empty list allows any argument. Omit to allow any argument. |
 | `domain_allowlist` | array of strings | For `web.*` tools: the target URL's domain suffix must match one of these entries. Omit to allow any domain. |
 | `rate_limit` | object | `{ calls: N, per_seconds: N }`. Not enforced. |
 | `max_response_size` | integer | Maximum response body size in bytes. `null` means unlimited. |
@@ -220,11 +220,14 @@ capabilities:
     command_allowlist:
       - "npm"
     subcommand_allowlist:
-      - "install"
-      - "run"
-      - "test"
-      - "build"
+      npm: [install, run, test, build]
 ```
+
+`subcommand_allowlist` is written by command. A context with a plain list there, or with a key a security context does not have, cannot be read, and nothing runs under it:
+
+- **In a node's own `aegis-config.yaml`,** the node does not start and names the context.
+- **In a configuration layer stored in the database,** the node starts and refuses every call under that context with `CONTEXT_CLOSED`. The refusal and the log name the layer and what could not be read.
+- **On an edge daemon,** the daemon keeps running, refuses every call under that context, and names the context and the reason in the machine's `closed-security-contexts` label.
 
 An agent attempting `npm publish` would receive a `SubcommandNotAllowed` violation.
 
