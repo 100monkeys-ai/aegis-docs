@@ -206,9 +206,8 @@ For all StandardRuntime agents, the orchestrator:
 
 1. Resolves `language`+`version` → Docker image via the registry
 2. Creates the container with the main process `/bin/sh -c "trap 'exit 0' TERM; tail -f /dev/null & wait"`, which only keeps the container alive and exits as soon as the container is told to stop
-3. Checks whether `/usr/local/bin/aegis-bootstrap` already exists inside the container
-4. If absent, uploads the orchestrator's `assets/bootstrap.py` to `/usr/local/bin/aegis-bootstrap`
-5. Executes `python /usr/local/bin/aegis-bootstrap <prompt>`
+3. Uploads its own `assets/bootstrap.py` to `/usr/local/bin/aegis-bootstrap`, replacing any file the image has there. An agent that names `spec.advanced.bootstrap_path` keeps the script of its image instead
+4. Executes `python /usr/local/bin/aegis-bootstrap`, with the prompt on its standard input
 
 The bootstrap script connects to `AEGIS_ORCHESTRATOR_URL` → `/v1/dispatch-gateway` and runs the 100monkeys iteration loop (generate → execute → validate → refine).
 
