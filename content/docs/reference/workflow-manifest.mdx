@@ -1025,7 +1025,7 @@ A run's call of a [gated tool](/docs/concepts/tool-approvals) is decided by the 
 
 - **An `Action` state** whose action touches the world (`repository_land`, `tree_land`, `archive_push`, `host_state_apply`, `provider_state_apply`, `edge_fleet_invoke`, `edge_daemon_release`, `tool_call`) may declare `approval`. Without one, it asks.
 - **`spec.approvals`** decides the calls an `Agent` state's agent makes. Each rule has a `tool_pattern` and an `approval`. A pattern is a tool's exact name, `<prefix>.*` for every tool under a prefix, or `*` for every tool. The first matching rule decides, and a tool no rule names asks.
-- **`unattended`**: the call runs at once. Its request is recorded `auto_allowed`, with `admitted_by: {workflow_id, version}` naming the registered version that allowed it.
+- **`unattended`**: the call runs at once. In a team's workspace, a step that acts as root with something each run fills in still asks in some runs: see [Which runs ask before a root step](/docs/concepts/tool-approvals#which-runs-ask-before-a-root-step). Its request is recorded `auto_allowed`, with `admitted_by: {workflow_id, version}` naming the registered version that allowed it.
 - **`ask`**: the call waits for the run's person, and the run waits with it.
 
 ```yaml
@@ -1066,6 +1066,8 @@ An agent does not consent for a person. When an agent's [`aegis.workflow.create`
 When a version runs `aegis.host_state.apply`, `aegis.provider_state.apply` or `aegis.edge.fleet.invoke` unattended, each tool's warning is shown at registration, once, and never per run:
 
 > Registering deploy-web 1.2.0 lets every run of it call aegis.provider_state.apply without asking anyone, including scheduled and CI-started runs. It changes real infrastructure. We strongly advise declaring ask.
+
+When each run fills in part of a step that acts as root, the warning also says which part, and which runs ask. An `edge_daemon_release` step has such a warning only then.
 
 `aegis workflow deploy` shows each warning and asks you to confirm. `--acknowledge-warnings` acknowledges them all without a prompt, and with no terminal and no flag the deploy is refused with the warnings. Over REST, name the tools in the query, comma-separated:
 
