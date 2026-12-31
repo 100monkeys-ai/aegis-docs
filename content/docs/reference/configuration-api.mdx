@@ -9,7 +9,7 @@ These routes register and read configuration, and they plan or apply a host stat
 
 The read routes and the host-state secret routes take a user bearer token in `Authorization: Bearer <token>`, and the caller's tenant the same way as the [Edge REST API](/docs/reference/edge-rest-api). Every action route takes a SEAL envelope instead; see [Sealed calls](#sealed-calls). In Zaru, the tenant is the workspace you have open. Responses are JSON unless a route answers with an empty body.
 
-A refusal of a read route or of a host-state secret route has this body:
+A refusal of a read route, of a host-state secret route or of an action route's tool has this body:
 
 ```json
 { "status": 400, "code": "bad_request", "message": "…" }
@@ -17,23 +17,27 @@ A refusal of a read route or of a host-state secret route has this body:
 
 | HTTP | `code` | When |
 | --- | --- | --- |
-| 400 | `bad_request` | The path or the secret body is not valid. |
+| 400 | `bad_request` | The path, the secret body, the manifest or the registration is not valid, or a plan or an apply cannot run as asked: no connected edge matches the target, or a secret the host state names cannot be read. |
 | 401 | `seal_envelope_required` | An action route was called without a SEAL envelope, a bearer token alone included. This refusal's body is `{ "error": "seal_envelope_required", "message": "…" }`. |
 | 401 | `authentication_required` | A host-state secret was written by a caller who is not a signed-in person. |
-| 403 | `forbidden` | In a team's workspace, someone other than its owner or an admin wrote a host-state secret. |
+| 403 | `forbidden` | In a team's workspace, someone other than its owner or an admin made a change, a host-state secret included. Also an action whose tool you chose to always deny. |
 | 404 | `not_found` | No active state of that name, no secret at that path, or no provider of that name. |
-| 500 | `internal` | The store could not answer. Host state and provider state both need the orchestrator's database. |
+| 409 | `conflict` | The change does not fit what is stored now, such as a registration under a platform provider's name, or an apply whose state changed after it was approved. |
+| 500 | `internal` | The store could not answer, or the tool failed for a reason that is not the caller's. Host state and provider state both need the orchestrator's database. |
+| 503 | `unavailable` | The orchestrator could not check or do it just now, such as when the caller's role in the team could not be read. Nothing was changed. |
 | 503 | `membership_unavailable` | The caller's role in the team could not be read, so the secret was not written. |
 
 ## Sealed calls
 
 Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as its body, and nothing else, as the [Edge REST API's sealed calls](/docs/reference/edge-rest-api#sealed-calls) do: the call runs through the tool's attestation, profile policy and approval, and answers `200` with the tool's result or `202` while it waits on a card.
 
-When the tool itself refuses, such as for a manifest that is not valid, a name it does not find, or a plan with no connected edge, the answer is still `200`, with this body. Check for `error`:
+When the tool itself refuses, the answer has the status and the `code` of the table above, and the tool's sentence as its `message`. An update of a host state that does not exist:
 
 ```json
-{ "tool": "aegis.host_state.update", "error": "…" }
+{ "status": 404, "code": "not_found", "message": "no host state named web" }
 ```
+
+Over `POST /v1/seal/invoke` the same refusal is the tool's result, `{ "tool": "…", "error": "…" }` with status `200`.
 
 An envelope that calls another tool, or whose argument does not match the path, is refused `400` with `route_mismatch`; one that cannot be read, `400` with `malformed_envelope`.
 

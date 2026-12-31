@@ -24,7 +24,7 @@ For broader API context, see [REST API reference](/docs/reference/rest-api).
 
 ### `POST /v1/edge/enrollment-tokens`
 
-Issue a new enrollment token for the caller's tenant, when you add a host in Zaru. The envelope's session must be a person's own sign-in to Zaru; for any other session, one signed in with the `aegis` CLI included, no token is issued, and the answer's `error` says where to add the host. In a team's workspace only the team's owner or an admin can.
+Issue a new enrollment token for the caller's tenant, when you add a host in Zaru. The envelope's session must be a person's own sign-in to Zaru; for any other session, one signed in with the `aegis` CLI included, no token is issued: the answer is `403`, and its `message` says where to add the host. In a team's workspace only the team's owner or an admin can.
 
 **Tool arguments:**
 
@@ -342,7 +342,7 @@ The spoke's hub installs a daemon there and enrolls it in your tenant. Takes a S
 
 - `release.url` must be `https`, and `release.sha256` must be 64 hex digits.
 - With `ssh_hub: true`, the new daemon comes up as a hub.
-- A spoke that already names a `daemon` is refused when the call runs, before an enrollment token is issued. The result is the tool's refusal, `{"tool": "aegis.edge.spoke.bootstrap", "error": "spoke <name> already runs the enrolled edge daemon <node id>, so it is not bootstrapped again; replace its daemon with aegis.edge.daemon.release"}`; use `POST /v1/edge/daemon-releases` to replace that daemon.
+- A spoke that already names a `daemon` is refused with `409` when the call runs, before an enrollment token is issued. The `message` is `spoke <name> already runs the enrolled edge daemon <node id>, so it is not bootstrapped again; replace its daemon with aegis.edge.daemon.release`; use `POST /v1/edge/daemon-releases` to replace that daemon.
 - The answer is the host's result: `node_id`, `ok`, and a `report` with `install` and `ssh_session`.
 
 ### `POST /v1/edge/daemon-releases`
@@ -417,7 +417,7 @@ Each action route below takes a [SEAL envelope](/docs/gateway/seal-protocol) as 
 
 The host-state, provider-state and provider-registration routes take envelopes the same way; see [Configuration API](/docs/reference/configuration-api#sealed-calls).
 
-A sealed call answers `200` with the tool's result, or `202` with `status: "approval_pending"` and the card's id when it waits on an approval. A refusal by the attestation, the profile or the approval has the shape of `POST /v1/seal/invoke`'s. When the tool itself refuses, such as for a host it does not find or a body that is not valid, the answer is still `200`, with `{ "tool": "…", "error": "…" }`: check for `error`. An envelope that calls another tool, or whose argument does not match the path, is refused with `400 route_mismatch` before anything runs. A sealed fleet invoke answers with the tool's JSON result, not a stream.
+A sealed call answers `200` with the tool's result, or `202` with `status: "approval_pending"` and the card's id when it waits on an approval. A refusal by the attestation, the profile or the approval has the shape of `POST /v1/seal/invoke`'s. When the tool itself refuses, the answer is `{ "status", "code", "message" }` with the status of the cause: `400` `bad_request` for a body that is not valid, `403` `forbidden` for a change the caller may not make, `404` `not_found` for a host, group, spoke or ring that is not in your tenant, `409` `conflict` for a name that is taken or a change that does not fit what is stored, `503` `unavailable` when the caller's role in the team cannot be read, and `500` `internal` when the server failed. An envelope that calls another tool, or whose argument does not match the path, is refused with `400 route_mismatch` before anything runs. A sealed fleet invoke answers with the tool's JSON result, not a stream.
 
 On these routes the envelope is the credential: a request whose body is an envelope needs no `Authorization` header, because the envelope's attestation identifies the caller. A request without an envelope, a bearer token alone included, is refused before anything runs:
 
@@ -449,12 +449,13 @@ In a personal workspace, all of these are its own person's. The two `GET /v1/edg
 
 A SEAL envelope's call also passes the policy of the profile its session is tied to, and an approval where the tool or the profile asks for one; see [Sealed calls](#sealed-calls). For calls that a workflow or a CI run makes, see [Tool approvals](/docs/concepts/tool-approvals).
 
-When the caller's role in the team is not enough, the tool refuses. The answer is `200` with an `error`, not a `403`:
+When the caller's role in the team is not enough, the tool refuses with `403`:
 
 ```json
 {
-  "tool": "aegis.edge.host.revoke",
-  "error": "In a team's workspace only the team's owner or an admin can change its edge hosts, groups, spokes, rings or daemons."
+  "status": 403,
+  "code": "forbidden",
+  "message": "In a team's workspace only the team's owner or an admin can change its edge hosts, groups, spokes, rings or daemons."
 }
 ```
 
