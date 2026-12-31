@@ -822,7 +822,7 @@ A state that sets no `timeout` may run for 3,600 seconds, or for its step's own 
 
 - `Agent`: the agent's time limit plus 60 seconds, once for each of the state's `max_iterations`.
 - `ParallelAgents`: the longest of its agents' time limits, plus 60 seconds.
-- `ContainerRun`: `resources.timeout` once for each of `retry.max_attempts`, plus 60 seconds. `ParallelContainerRun`: the longest of its steps' `resources.timeout`, plus 60 seconds.
+- `ContainerRun`: `resources.timeout` once for each of `retry.max_attempts`, plus 60 seconds. `ParallelContainerRun`: the longest of its steps' `resources.timeout`, plus 60 seconds. With `max_parallel`, there and in a `matrix`, the bound covers the steps one round after another.
 - `Action`: the action's own limit, with the wait for your answer when the action asks for your approval.
 - `Subworkflow`: 3,600 seconds; set `timeout` for a longer child workflow.
 - `Human`: its `timeout` is the wait for an answer, 3,600 seconds when omitted, and ends with its `default_response` when it has one. See [`kind: Human`](#kind-human).
@@ -1191,6 +1191,7 @@ Executes a single command in an isolated container without an LLM or iteration l
 | `retry.backoff` | string | | `"0s"` | Initial delay between retries. Subsequent retries double the backoff (exponential). |
 | `cache` | object | | | The step's dependency cache. See [A step's dependency cache](#a-steps-dependency-cache-cache). |
 | `artifacts` | object | | | Files the step keeps after the run. See [A step's run artifacts](#a-steps-run-artifacts-artifacts). |
+| `matrix` | object | | | Runs the step once for each combination of values. See [One step for many values](#one-step-for-many-values-matrix). |
 
 After the container exits, the Blackboard is updated under the state name:
 
@@ -1233,6 +1234,48 @@ EXECUTE_TESTS:
     - condition: exit_code_non_zero
       target: CODE
 ```
+
+#### One step for many values: `matrix`
+
+A `ContainerRun` with a `matrix` runs once for each combination of its axes' values, for example a test on several versions of a language. Each combination is a cell:
+
+```yaml example=excerpt reason="one state of a workflow manifest"
+TEST:
+  kind: ContainerRun
+  name: test
+  image: "node:{{matrix.node}}"
+  command: ["npm", "test"]
+  env:
+    DATABASE: "{{matrix.db}}"
+  matrix:
+    axes:
+      node: ["22", "24"]
+      db: [postgres, sqlite]
+    exclude:
+      - { node: "22", db: sqlite }
+    max_parallel: 2
+  transitions: []
+```
+
+This runs three cells: `test-22-postgres`, `test-24-postgres` and `test-24-sqlite`.
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `matrix.axes` | `map[string]list` | ✓ | | Each axis with its values: strings, numbers or booleans. An axis is named by letters, digits and `_`, and does not begin with a digit. |
+| `matrix.exclude` | `object[]` | | | Values of some or all axes. Every cell that has all values of an entry is left out. |
+| `matrix.include` | `object[]` | | | More cells, each with a value for some or all axes. |
+| `matrix.fail_fast` | boolean | | `true` | Whether the first cell that fails cancels the others. With `false`, every cell runs. Either way the state fails when a cell failed. |
+| `matrix.max_parallel` | integer | | all | How many cells run at once, started in their order. At least 1. |
+
+- **Where a value may stand.** Write `{{matrix.AXIS}}`, with no space, in the step's `image`, `command`, `env` and `workdir`, in its cache's `key` and `restore_keys`, and in its artifacts' `name`. Anywhere else, or inside a helper or a block, it is refused. Every cell needs its own artifacts' `name`.
+- **Values are text.** They are filled in as they are written; with `shell: true` they are not quoted for the shell. YAML reads an unquoted `1.10` as the number 1.1, so write a version in quotes.
+- **A cell's name** is the step's `name` and the cell's values, joined by `-`. Each value is in lower case, and every character other than a letter from a to z, a digit or `_` becomes `_`. Two cells may not have the same name.
+- **Output.** The state's Blackboard entry is that of a [`ParallelContainerRun`](#kind-parallelcontainerrun), one key for each cell: `{{TEST.output.test-24-sqlite.exit_code}}`.
+- **A cancelled cell** counts as failed, and its `stderr` names the cell that failed first.
+- **Size.** A matrix has at most 256 cells. The state takes room on a server for as many cells as run at once, so `max_parallel` also makes a large matrix fit on a smaller server.
+- **Not beside `matrix`:** `retry`, `image_pull_policy`, `output_handler` and a model image.
+
+The matrix is checked when the workflow is registered. One with no cell, an entry that names no axis, or a cell without a value its texts need is refused with the reason.
 
 #### What a step may reach
 
@@ -1361,13 +1404,14 @@ A run started by [`aegis.workflow.run`](/docs/reference/mcp-tool-reference#aegis
 
 ### `kind: ParallelContainerRun`
 
-Runs multiple container commands concurrently within a single workflow state. All steps start simultaneously; the state waits until they all finish before evaluating transitions. Use it for parallel test suites, multi-language builds, or concurrent quality gates.
+Runs multiple container commands concurrently within a single workflow state. All steps start simultaneously, or `max_parallel` of them at a time; the state waits until they all finish before evaluating transitions. Use it for parallel test suites, multi-language builds, or concurrent quality gates.
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `steps` | `object[]` | ✓ | | List of container steps to run in parallel. Each step has the same fields as `kind: ContainerRun` (except `retry`), plus a required `name`. |
 | `steps[].name` | string | ✓ | | Unique label for this step. Used as the Blackboard output key. |
 | `completion` | string | | `all_succeed` | `all_succeed` \| `any_succeed` \| `best_effort`. See below. |
+| `max_parallel` | integer | | all | How many steps run at once, started in their order. At least 1. |
 
 #### `completion` Strategies
 
