@@ -184,8 +184,8 @@ Arguments: `store`, and optionally `path`. The answer lists the entries one leve
 Arguments: `store`, `path`, `field`, `value`. Sets one field and keeps the secret's other fields.
 
 - **The value.** At most 64 KiB. It is taken out of the call as soon as the call arrives, before anything records it.
-- **Approval.** Every write waits on your approval card, so the route answers `202` with `{ "status": "approval_pending", "approval_id": "…" }`. The card shows the path, the field, the value's length in bytes and its SHA-256 fingerprint, never the value.
-- **The result.** Once you approve, the card's record holds `{ "written": true, "store", "path", "field", "length", "sha256" }`. Read it with `GET /v1/tool-approvals/{id}`; don't send the write a second time.
+- **Approval.** Every write waits on your approval card, so the route answers `202` with `{ "status": "approval_pending", "approval_id": "…" }`. The card shows the path, the field and the value's length in bytes (`fewer than 16 bytes` for a shorter value), never the value. For a value sent encrypted it also shows the SHA-256 of the `ciphertext` you sent (`sealed_sha256`).
+- **The result.** Once you approve, the card's record holds `{ "written": true, "store", "path", "field" }`. Read it with `GET /v1/tool-approvals/{id}`; don't send the write a second time.
 
 "Always allow" is refused for this tool.
 
