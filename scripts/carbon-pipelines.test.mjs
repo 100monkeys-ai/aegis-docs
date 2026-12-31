@@ -63,6 +63,7 @@ const CHECKS = [
   'npm run facing-text:check',
   'npm run identifier:check',
   'npm run action-table:check',
+  'npm run rest-routes:check',
   'npm ci',
   'npm run scripts:test',
   'npm run build',
