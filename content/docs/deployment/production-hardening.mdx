@@ -59,9 +59,53 @@ Rotate credentials regularly:
 |--------|----------------|---------------------|
 | PostgreSQL passwords | Update `.env`, restart pod-database and dependents | 90 days |
 | OpenBao AppRole secret_id | Re-run `make bootstrap-secrets` | 90 days |
-| SEAL signing keys | Regenerate with `make generate-keys`, restart pod-core | Annually |
+| SEAL signing key | Hand over to a new key: [Renew the SEAL signing key](#renew-the-seal-signing-key) | Annually |
 | GHCR token | Regenerate GitHub PAT, update `.env` | Annually |
 | LLM API keys | Rotate via provider dashboard, update `.env` or OpenBao | Per provider policy |
+
+### Renew the SEAL signing key
+
+The orchestrator signs every SEAL token with the key in `AEGIS_SEAL_PRIVATE_KEY`, and every edge daemon runs only commands sealed with a key it already holds. So the key is not replaced in one go: for a while the orchestrator publishes two keys, and the edges learn the new one from a statement the old one has signed. `make generate-keys` does not renew the key. It makes one only where there is none.
+
+| Step | `AEGIS_SEAL_PRIVATE_KEY` | Beside it | Signs tokens and commands |
+|------|--------------------------|-----------|---------------------------|
+| 1. Announce | old key | `AEGIS_SEAL_NEXT_PRIVATE_KEY`: new key | old key |
+| 2. Switch | new key | `AEGIS_SEAL_PREVIOUS_PRIVATE_KEY`: old key | new key |
+| 3. End | new key | nothing | new key |
+
+Set only one of the two extra variables at a time: with both, the orchestrator does not start. If you run several orchestrators, take each step on all of them before the next step on any.
+
+The stack that `aegis init` writes passes both variables to the orchestrator. In the reference deployment, add them to the environment in `podman/pods/core/pod-core.yaml`, beside `AEGIS_SEAL_PRIVATE_KEY`.
+
+**1. Announce the new key.** Make it, and add it to `.env` on one line, with its line breaks written as `\n`:
+
+```bash
+(umask 077 && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out seal-next.pem)
+printf 'AEGIS_SEAL_NEXT_PRIVATE_KEY="%s"\n' "$(awk 'NF {printf "%s\\n", $0}' seal-next.pem)" >> .env
+make redeploy POD=core
+```
+
+The orchestrator now publishes two keys:
+
+```bash
+curl -s https://aegis.example.com/v1/seal/jwks | jq -r '.keys[].kid'
+```
+
+Wait an hour. A running edge daemon takes the new key when it renews its token, every 20 minutes, and logs `the controller changed its command keys, stated by a key this edge holds`.
+
+**2. Switch.** In `.env`, rename `AEGIS_SEAL_PRIVATE_KEY` to `AEGIS_SEAL_PREVIOUS_PRIVATE_KEY` and `AEGIS_SEAL_NEXT_PRIVATE_KEY` to `AEGIS_SEAL_PRIVATE_KEY`, then restart the orchestrator. Tokens signed with the old key are still accepted.
+
+An edge that was offline during the first step refuses commands until its next token renewal, and takes the new key then. `aegis edge token refresh` on that host renews at once.
+
+**3. End.** Wait until the last token of the old key has expired (`spec.seal.token_ttl_seconds`, one hour by default) and every edge has been online since the first step. Then remove `AEGIS_SEAL_PREVIOUS_PRIVATE_KEY` from `.env`, restart the orchestrator, and delete `seal-next.pem`.
+
+<Callout type="warn">
+The third step cannot be undone. An edge that never took the new key runs no command afterwards, until it is enrolled again.
+</Callout>
+
+**When the key has leaked,** do not hand over: whoever holds the old key can sign a statement too. Put the new key in `AEGIS_SEAL_PRIVATE_KEY` alone, restart the orchestrator, and enroll every edge again. Every token signed with the old key is refused from then on.
+
+To keep the key where no node can read it, see [The signing key in OpenBao](/docs/deployment/configuration#the-signing-key-in-openbao).
 
 ### Backups of `.env`
 

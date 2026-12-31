@@ -158,7 +158,7 @@ curl -s https://aegis.example.com/v1/seal/jwks
 }
 ```
 
-It publishes one key: the RSA key the orchestrator signs with, from its `AEGIS_SEAL_PRIVATE_KEY`. The `kid` is that key's RFC 7638 thumbprint, so the same key always has the same `kid`.
+It publishes the RSA key the orchestrator signs with, and a second one while that key is being changed. The `kid` is a key's RFC 7638 thumbprint, so the same key always has the same `kid`. The answer also carries `aegis_key_statement`, which edge daemons read and a gateway ignores.
 
 **2. Find the issuer and audience the orchestrator signs.** The issuer is the orchestrator's `spec.workload_identity.api_origin`, here `https://aegis.example.com`. When that is unset, it is `aegis-orchestrator`. The audience is `spec.seal.audiences`, `aegis-agents` by default. See [`spec.seal`](/docs/deployment/configuration#specseal).
 
@@ -195,7 +195,7 @@ The header's `kid` must be a `kid` in the JWKS, `iss` must equal `SEAL_GATEWAY_S
 | `SEAL security token refused: its kid is not published` | The token was signed with a key this JWKS does not publish: another orchestrator's, or this one's before its key changed |
 | `SEAL security token refused: the JWKS could not be read` | `SEAL_GATEWAY_SEAL_JWT_JWKS_URI` is wrong, or the gateway cannot reach it |
 
-**When the orchestrator's key changes.** The JWKS publishes the new key under a new `kid` as soon as the orchestrator restarts with it. A gateway holding the old JWKS fetches it again the first time it meets the new `kid`, so no gateway restart is needed. Tokens issued with the old key are refused from then on. Callers open a new SEAL session and get a token signed with the new key.
+**When the orchestrator's key changes.** The JWKS publishes the new key under a new `kid` as soon as the orchestrator restarts with it. A gateway holding the old JWKS fetches it again the first time it meets the new `kid`, so no gateway restart is needed. While the orchestrator [hands over between two keys](/docs/deployment/production-hardening#renew-the-seal-signing-key), it publishes both, and tokens of either are accepted. Once it publishes the new key alone, tokens issued with the old one are refused. Callers then open a new SEAL session and get a token signed with the new key.
 
 ### Generating an Ed25519 keypair
 
