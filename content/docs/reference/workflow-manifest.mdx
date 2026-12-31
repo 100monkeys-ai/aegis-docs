@@ -405,6 +405,7 @@ In this example, when the workflow completes, the engine renders each template v
 |---|---|---|---|
 | `initial_state` | string | ✓ | Name of the first state to enter. Must exist in `spec.states`. |
 | `max_total_transitions` | integer | | Maximum total state transitions before the workflow terminates. Default: `50`. Ceiling: `100`. |
+| `timeout` | string | | The longest a run of this workflow may take, such as `90m` or `80h`. Default: `6h`. See [A run's timeout](#a-runs-timeout). |
 | `context` | `map[string, any]` | | Global constants accessible via `{{workflow.context.KEY}}`. |
 | `storage` | object | | Workflow-level shared volume configuration. |
 | `default_schedule` | object | | A recommended timing for a [schedule](/docs/workflows/schedules) of this workflow: `cron` (five fields, required), `timezone` (default `UTC`) and `jitter_seconds` (default `0`, at most `3600`). It starts nothing by itself. A manifest that carries `spec.schedule` is refused at registration. |
@@ -826,6 +827,22 @@ A state that sets no `timeout` may run for 3,600 seconds, or for its step's own 
 - `Human`: its `timeout` is the wait for an answer, 3,600 seconds when omitted, and ends with its `default_response` when it has one. See [`kind: Human`](#kind-human).
 
 Inside a `timeout` you set, the step's own limit still applies, and whichever comes first ends the step. A container never outlives its state: when its `resources.timeout` is unset or longer than the state's bound, the container is stopped at that bound.
+
+### A run's timeout
+
+A run as a whole is bounded too. The workflow's `spec.timeout` is the longest a run may take, and a workflow that sets none has six hours. There is no ceiling, and a value under one second is refused at registration: "spec.timeout must be at least 1s".
+
+```yaml
+spec:
+  initial_state: PLAN
+  timeout: 80h        # a run may wait up to three days for its approval
+```
+
+- **When it starts.** With the run's first state. The time a run waits for its own [`concurrency`](#one-run-at-a-time-concurrency) group does not count; the time its states run, wait for an answer or wait for an approval does.
+- **When it elapses.** Every state still running is cancelled with what it started, and the run fails with "Run timed out after N s". No transition takes it, `on_failure` included. If a state had already failed the run, that reason comes first.
+- **Waits longer than six hours.** The default is not stretched by a state's own `timeout`. A workflow with a `Human` state, an approval or a step that may take longer than six hours needs a `spec.timeout` that covers the whole run.
+- **Deploy environments.** A review of a deploy environment may wait 72 hours, so a workflow whose states name one needs a `spec.timeout` longer than 72 hours for each different environment they name: `80h` suits one, `150h` suits two. A shorter one, or none, is refused at registration. A run that reaches an environment with less time left than its review or wait timer may take is refused that environment at once, and the state's `on_failure` transition takes it.
+- **Child workflows.** A `Subworkflow`'s run has its own workflow's bound. A `blocking` child also ends when its parent does; a `fire_and_forget` child does not.
 
 ### `kind: Agent`
 
