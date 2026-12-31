@@ -2684,7 +2684,10 @@ Soft-delete a git repo binding and cascade-delete the associated volume.
 | ------------ | -------- | -------- | ------- | ----------------------------- |
 | `binding_id` | `string` | Yes      | —       | UUID of the git repo binding. |
 
-**Output:** Confirmation of deletion.
+**Output:** `{"success": true}` once the cloned files are removed. While storage has not removed them yet,
+`{"success": true, "status": "deleting", "message": "The cloned files are being deleted, with any work in them that was not pushed."}`;
+the orchestrator finishes the deletion without another call. While a clone or a refresh of the repository
+runs, or something still uses its volume, the call is refused and nothing is changed.
 
 ### `aegis.git.commit`
 
@@ -2901,7 +2904,9 @@ Delete a persistent user volume and all of its contents.
 | ----------- | -------- | -------- | ------- | ----------------------------- |
 | `volume_id` | `string` | Yes      | —       | UUID of the volume to delete. |
 
-**Output:** Confirmation of deletion.
+**Output:** `{"success": true}` once the files are removed. While storage has not removed them yet,
+`{"success": true, "status": "deleting", "message": "The volume is being deleted."}`; the orchestrator
+finishes the deletion without another call.
 
 ### `aegis.volume.quota`
 

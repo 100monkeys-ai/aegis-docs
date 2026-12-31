@@ -140,7 +140,7 @@ When a volume is owned by an execution, only that execution can perform write op
 
 The TTL clock starts at **volume creation**, not at execution start. If provisioning pauses between volume creation and container startup, those seconds count against the TTL.
 
-The background garbage collector runs every `gc_interval_minutes` (default: 60 minutes, configurable in the node configuration under `spec.storage.seaweedfs.gc_interval_minutes`).
+The background garbage collector runs every 5 minutes. The interval is fixed: the node configuration accepts `spec.storage.seaweedfs.gc_interval_minutes`, and it has no effect.
 
 | Scenario | What happens |
 |---|---|
@@ -159,6 +159,8 @@ Volume lifecycle is managed by orchestrator APIs and execution/workflow manifest
 There are no dedicated `aegis volume ...` CLI commands.
 
 Volumes used by an active execution cannot be deleted. The delete command returns an error if the volume is currently mounted.
+
+When storage does not remove a volume's files at once, the delete is still accepted: it answers `202` with `"status": "deleting"`, and so does each further delete of that volume. The volume is gone from your list and your quota, and the garbage collector removes its files on a later pass. You do not have to ask again.
 
 ---
 

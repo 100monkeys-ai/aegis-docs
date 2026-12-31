@@ -350,7 +350,7 @@ Creating ──► Available ──► Attached ──► Detached
     │                                        │
     └──────────────────────────────────► Deleting ──► Deleted
 
-Any non-terminal state ──► Failed
+Any state before Deleting ──► Failed
 ```
 
 | State | Meaning |
@@ -359,13 +359,13 @@ Any non-terminal state ──► Failed
 | `Available` | SeaweedFS directory ready; no container has mounted it yet |
 | `Attached` | NFS export active; container is mounted and I/O is live |
 | `Detached` | Container stopped; NFS export removed; volume data intact in SeaweedFS |
-| `Deleting` | Delete request accepted; SeaweedFS directory removal in progress |
+| `Deleting` | Delete request accepted; SeaweedFS directory not removed yet. The volume is not listed and does not count towards the quota |
 | `Deleted` | SeaweedFS directory confirmed removed; record retained briefly for audit trail |
-| `Failed` | A state transition failed (e.g., SeaweedFS unreachable during creation or deletion) |
+| `Failed` | An operation on the volume failed. A deletion that fails does not lead here: the volume stays `Deleting` |
 
 `Available → Attached` occurs when the container starts and the NFS mount is confirmed active. `Attached → Detached` occurs when the container stops or is killed. Ephemeral volumes with no active execution proceed immediately from `Detached` to `Deleting`. Persistent volumes remain in `Detached` until explicitly deleted via the CLI or API.
 
-`Failed` volumes are surfaced through volume management APIs and can be retried by reissuing the delete request through the orchestrator API.
+When SeaweedFS does not remove the directory, the volume stays in `Deleting`, and the orchestrator tries again every 5 minutes until SeaweedFS confirms. A volume never leaves `Deleting` except to `Deleted`. Until then a delete request for it answers `202` with `"status": "deleting"`; nobody has to send it again.
 
 ---
 

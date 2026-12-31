@@ -282,12 +282,15 @@ console.log("Output:", run.final_output);
 
 ## Volumes
 
-Your volumes and your storage quota; both routes need the scope `volume:read`. A volume's used bytes are summed from the sizes of the files storage lists under it, read again at each request, so a file written a moment ago is counted.
+Your volumes and your storage quota; the `GET` routes need the scope `volume:read`, the `DELETE` route `volume:write`. A volume's used bytes are summed from the sizes of the files storage lists under it, read again at each request, so a file written a moment ago is counted.
 
 | Route | What it answers |
 |---|---|
 | `GET /v1/volumes` | Your volumes, each `{"id", "name", "status", "size_limit_bytes", "used_bytes", "usage_incomplete", "created_at"}`. |
 | `GET /v1/volumes/quota` | `{"volume_count", "total_bytes_used", "usage_incomplete", "max_volumes", "total_storage_bytes", "max_file_size_bytes"}`. |
+| `DELETE /v1/volumes/{id}` | Deletes the volume and its files. `200` with `{"success": true}` once the files are removed; `202` while they are not. |
+
+**When a deletion takes longer.** When storage does not remove the files at once, the delete answers `202` with `{"success": true, "status": "deleting", "message": "The volume is being deleted."}`, and so does each further delete of that volume. It is no longer listed and no longer counts towards your quota, and the orchestrator removes the files without another request. Once they are removed, a delete answers `404`.
 
 **When usage cannot be read.** When storage cannot be listed for a volume, or the volume holds more than 100,000 entries or folders nested deeper than 64, its usage is reported as unread, never as a smaller number: on `GET /v1/volumes` that volume has `used_bytes: null` and `usage_incomplete: true`, and `GET /v1/volumes/quota` answers `total_bytes_used` for the volumes it could read with `usage_incomplete: true`. A new volume reads `0`.
 
