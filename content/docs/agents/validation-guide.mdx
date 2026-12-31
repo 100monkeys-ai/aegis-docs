@@ -280,7 +280,12 @@ Judges should declare `spec.input_schema` with the property names they expect to
 | `deployment_result` | Deployment outcome, when relevant (optional). |
 | `tool_call_history` | Tool calls made during execution (optional). |
 | `worker_mounts` | Inherited filesystem mount paths available to the judge (optional). |
+| `exit_code` | The exit code of the worker's iteration, an integer (optional). |
+| `stderr` | What the worker's iteration wrote to stderr (optional). |
+| `policy_violations` | The names of the tools that platform policy refused to the worker during the iteration, an array of strings (optional). |
 | `validation_context` | Automatically set to the judge agent's name by the orchestrator. |
+
+A judge that a `semantic` or `multi_judge` validator runs is given `exit_code` and `stderr` only when its `spec.input_schema` names them. The same holds for `policy_violations` under `multi_judge`; a `semantic` judge always receives that list. `stderr` is sent whole and counts towards the size of the judge's input.
 
 If a judge does not declare `spec.input_schema`, the orchestrator falls back to passing the raw content as a string with the `criteria` field as the intent. Declaring the schema explicitly gives the judge structured access to all evaluation data and enables precise prompt construction.
 
