@@ -66,6 +66,18 @@ A templated credential is for a server that wants the secret in a header or a qu
 { "token": "the value the server gave you" }
 ```
 
+### How large it can be
+
+- A template places at most 16 headers and query parameters together.
+- The name of a header or a query parameter is at most 256 bytes.
+- Each value is at most 16 KiB (16,384 bytes), counted after its placeholders are filled. For a single token, the word `Bearer` and the space in front of it count too.
+- The address you give is at most 2,048 bytes.
+- The address and all names and values together are at most 32 KiB (32,768 bytes). In a query parameter, a character that an address has to escape counts as it is escaped: a slash, for example, takes three bytes.
+
+A server, a template or a new credential over one of these sizes is not saved, and the refusal says what to shorten. A server that is already saved and is over one of them stays in your Vault but is not called, and the refusal names the server. To use it again, change its template or replace its credential on the server's page.
+
+### How it is sent
+
 On a call, the orchestrator fills the template and hands the gateway the resulting headers for that call only. The gateway does not read the secret store, does not read the template, and does not keep the URL or the headers after the call returns.
 
 ## What a call does
