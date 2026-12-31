@@ -120,6 +120,15 @@ test('aegis-docs-ci.yaml is the envelope Carbon Forge reads, around an inline Wo
   envelope('aegis-docs-ci.yaml', 'aegis-docs-ci', 'aegis-docs-ci');
 });
 
+// One candidate starts the ci of every tree, and a concurrency group's name
+// counts for all of them together: a name that another tree's pipeline also used
+// would let one run cancel the other (zaru ITEM-1341).
+test("the ci's concurrency group begins with the pipeline's own name", () => {
+  const { name, concurrency } = pipeline('aegis-docs-ci.yaml');
+  assert.equal(name, 'aegis-docs-ci');
+  assert.ok(concurrency.group.startsWith(`${name}-`), 'the group begins with the name');
+});
+
 // A landing and the cut itself start none (zaru ITEM-1341).
 test("a cut's candidate starts a ci run, unfiltered, and a lane only when asked", () => {
   const on = pipeline('aegis-docs-ci.yaml').on;
