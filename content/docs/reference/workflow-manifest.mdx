@@ -321,7 +321,20 @@ States that dispatch agents to process the attachments forward `{{input.attachme
 
 ### `metadata.output_schema`
 
-An optional JSON Schema object declaring the shape of the workflow's structured output. When present, the engine validates `final_output` against this schema at workflow completion. The schema must have `type: object` and supports the same draft-07 subset as `input_schema`.
+An optional JSON Schema object declaring the shape of the workflow's structured output. When the workflow also declares an [`output_template`](#metadataoutput_template), the engine checks the rendered output against this schema at workflow completion. **An output that does not fit fails the run**: its status is `failed`, it has no `final_output`, and its error names the place that does not fit. Without an `output_template`, nothing is checked.
+
+These keywords are checked, at every level of the schema:
+
+| Keyword | What is checked |
+|---|---|
+| `type` | One of `string`, `number`, `integer`, `boolean`, `object` or `array`. A list of types is not checked. |
+| `properties` | Each declared property that the output has. |
+| `required` | Each name listed is in the output. |
+| `items` | Each entry of an array, against one schema for all of them. |
+| `enum` | The value is one of those listed. An `enum` that lists an object or an array is not checked. |
+| `additionalProperties: false` | The output has no property that `properties` does not declare. |
+
+**Any other keyword is not checked**, such as `pattern`, `minimum`, `maxLength`, `format`, `oneOf` or `$ref`: an output that breaks it still completes the run. An output too large to be checked fails the run.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -369,7 +382,9 @@ An optional object where each leaf value is a Handlebars expression evaluated ag
 | `object` | Parsed with `JSON.parse`. |
 | `array` | Parsed with `JSON.parse`. |
 
-If coercion or schema validation fails, the workflow fails with a descriptive error identifying the field and the value that could not be coerced or validated.
+Text values inside a list of the template are converted as the schema's `items` declares.
+
+If a value cannot be converted, or the result does not fit `output_schema`, the run fails. A number fails when its text does not start with one, which is also so when the template names a key that the Blackboard does not have. The error names the output or the place in it, and not the value, which may hold a secret.
 
 **Example (paired with the `output_schema` above):**
 
@@ -397,7 +412,7 @@ metadata:
 
 In this example, when the workflow completes, the engine renders each template value against the final Blackboard, coerces `record_count` to an integer and `success` to a boolean, validates the result against `output_schema`, and stores it as `final_output` on the `WorkflowExecution`.
 
-> **`output_template` and `output_schema` are independently optional.** `output_template` can be used without `output_schema` (no type coercion or validation -- all values remain strings). `output_schema` can be used without `output_template`. When both are present, the template is rendered first, then coerced and validated against the schema.
+> **`output_template` and `output_schema` are independently optional.** `output_template` can be used without `output_schema` (no type coercion or validation -- all values remain strings). `output_schema` can be declared without `output_template`, and then describes the output without being checked. When both are present, the template is rendered first, then coerced and validated against the schema.
 
 ### `spec`
 

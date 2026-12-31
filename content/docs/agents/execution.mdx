@@ -252,7 +252,7 @@ When a workflow declares `output_schema` and `output_template` in its metadata, 
 2. **Blackboard populated** -- by the time the workflow reaches a terminal state, the Blackboard contains all state outputs.
 3. **Output template evaluated** -- the engine renders each `output_template` value as a Handlebars expression against the final Blackboard. Each leaf value is rendered independently.
 4. **Type coercion** -- rendered string values are coerced to the types declared in `output_schema` (e.g. `parseInt` for integers, `parseFloat` for numbers, `=== "true"` for booleans, `JSON.parse` for objects and arrays).
-5. **Validation** -- the coerced output is validated against `output_schema`. If coercion or validation fails, the workflow fails with a descriptive error identifying the field and the value that could not be coerced or validated.
+5. **Validation** -- the coerced output is checked against `output_schema`. If coercion or the check fails, the run fails with an error that names the output or the place in it, and not the value. See [which keywords are checked](/docs/reference/workflow-manifest#metadataoutput_schema).
 6. **Storage** -- the validated output is stored as `WorkflowExecution.final_output` in PostgreSQL and returned as `last_output` in `aegis.workflow.wait` tool responses.
 
 Workflows without `output_template` complete as before -- the Blackboard is captured but no structured `final_output` is produced.
