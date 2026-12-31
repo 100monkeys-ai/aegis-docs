@@ -1715,6 +1715,55 @@ Create a Stripe Customer Portal session for managing payment methods, viewing in
 
 ---
 
+### `POST /v1/billing/preview-tier-change`
+
+What a change of plan would cost and when it would take effect. Nothing is changed.
+
+**Request body:**
+
+```json
+{ "target_tier": "business", "billing_interval": "month", "seats": 7 }
+```
+
+| Field | Type | Description |
+| ----- | ---- | ----------- |
+| `target_tier` | string | `free`, `pro`, `business` or `enterprise` |
+| `billing_interval` | string | `month` or `year` |
+| `seats` | integer | All seats of the plan, the included ones among them (default 0) |
+
+**Response `200`:**
+
+| Field | Type | Description |
+| ----- | ---- | ----------- |
+| `action` | string | `upgrade_immediate`, `downgrade_at_period_end`, `cancel_at_period_end` or `no_change` |
+| `target_tier`, `seats` | string, integer | The plan asked for |
+| `proration_amount_cents` | integer | What is charged at once |
+| `next_renewal_amount_cents` | integer | What the next full renewal costs |
+| `effective_at` | string or null | When a change that is not immediate takes effect |
+| `charged_now_cents` | integer | With an immediate change that Stripe has priced: the whole charge now. Otherwise left out |
+
+A higher plan, more or fewer seats and another interval take effect at once. A lower plan waits for the end of the period, and `free` cancels the subscription then. Asking for the plan you have withdraws a cancellation or a lower plan that waits.
+
+### `POST /v1/billing/change-tier`
+
+Make that change, with the same body. The answer is `{"action", "target_tier", "seats", "proration_invoice_id", "proration_amount_cents", "effective_at"}`.
+
+### `POST /v1/billing/seats`
+
+Set the seats beyond the included ones, with `{"extra_seats": 2, "seat_price_id": "price_seat_xxx"}`. `0` removes them all. The price must be the seat price of the plan and interval you have, from `GET /v1/billing/prices`. The change is billed at once. The answer is `{"success": true, "extra_seats": 2}`.
+
+**Errors** of the three, each `{"error": "<sentence>"}`:
+
+| HTTP | Cause |
+| ---- | ----- |
+| `400` | There is no such plan or interval, or the seat price is not that of your plan |
+| `402` | The payment was refused: "Your payment was refused, so your subscription stays as it was." The sentence says so when the change was made and only its invoice is unpaid |
+| `404` | You have no subscription; start one with [`POST /v1/billing/checkout`](#post-v1billingcheckout) |
+| `502` | Stripe could not be read, or did not make the change |
+| `503` | The orchestrator has no billing store |
+
+---
+
 ### `GET /v1/billing/subscription`
 
 Get the current user's subscription details.
@@ -1777,6 +1826,65 @@ List invoices for the current user.
 | `created`  | integer           | When the invoice was created, in Unix seconds                     |
 | `hosted_invoice_url` | string or null | The invoice's page at Stripe                                |
 | `invoice_pdf` | string or null | URL to download the invoice PDF                                  |
+
+---
+
+## Teams
+
+Teams, their members and their invitations. A route that says so acts in the team named by `X-Tenant-Id: t-{uuid}` ([Team Workspaces](#team-workspaces)); without the header it answers `400` `team_context_required`.
+
+| Method | Path | Acts in the named team | Description |
+| ------ | ---- | ---------------------- | ----------- |
+| `GET` | `/v1/colony/access` | If one is named | The workspace the request acts in, `{"tenant_id"}`. It answers what any request with that header would: `403` for a team you are not an active member of, `402` for a suspended one. |
+| `GET` | `/v1/colony/teams` | No | The teams you are an active member of, `{"teams", "count"}`. |
+| `POST` | `/v1/colony/teams` | No | Make a team from `{"display_name", "tier"}`, where `tier` is `business` or `enterprise`. You become its owner. `201` with `{"team": {"id", "slug", "display_name", "tier", "tenant_id"}}`. |
+| `DELETE` | `/v1/colony/teams/{team_id}` | No | Delete the team. Its owner only; anyone else `403` `owner_only`. `204`. |
+| `GET` | `/v1/colony/members` | Yes | The team's members, `{"members", "count"}`. |
+| `DELETE` | `/v1/colony/members/{user_id}` | Yes | Remove a member. The owner or an admin. `204`. |
+| `PUT` | `/v1/colony/roles` | Yes | Change a member's role with `{"user_id", "role"}`. The owner or an admin. `{"status": "updated"}`. |
+| `GET` | `/v1/colony/invitations` | Yes | The invitations not answered yet, `{"invitations", "count"}`. |
+| `POST` | `/v1/colony/invitations` | Yes | Invite a person with `{"invitee_email"}`. The owner or an admin. The invitation goes out by mail and holds for seven days. `201` with `{"invitation"}`. |
+| `POST` | `/v1/colony/invitations/{invitation_id}/resend` | No | Mail an open invitation again. The owner or an admin of its team. `{"invitation"}`. |
+| `DELETE` | `/v1/colony/invitations/{invitation_id}` | No | Withdraw an open invitation. The owner or an admin of its team. `204`. |
+| `POST` | `/v1/colony/invitations/{token}/accept` | No | Accept the invitation whose mail held `token`, signed in with the invited address, verified. `{"team_id", "user_id", "role", "status"}`. |
+| `GET` | `/v1/colony/saml` | Yes | An Enterprise team's SAML identity provider, `{"entity_id", "sso_url", "certificate"}`, or `{"saml": null}`. The owner only. |
+| `PUT` | `/v1/colony/saml` | Yes | Set it, with those three fields. The owner only. `{"status": "configured"}`. |
+| `GET` | `/v1/colony/subscription` | If one is named | The plan and the seats of the workspace, as below. |
+
+**A team** in the list holds `id`, `slug`, `display_name`, `tier`, `tenant_id`, your `role` (`owner`, `admin` or `member`) and `status` in it, `member_count` and `suspension`, which is `null` or `{"reason", "since"}`.
+
+**A member** holds `user_id`, `email`, `name`, `role`, `status` and `joined_at`, in milliseconds since 1970. The owner and the admins are also shown the people who have left, each with that status.
+
+**An invitation** holds `id`, `team_id`, `invitee_email` and `expires_at`, and in the list also `status`, `created_at` and `invited_by`. The token is in the mail only.
+
+**The subscription** holds:
+
+| Field | Description |
+| ----- | ----------- |
+| `tier`, `is_team` | The plan the workspace is held to, and whether it is a team's |
+| `members_used`, `members_limit` | The active members, and the most the plan allows |
+| `seat_count`, `status`, `current_period_end` | The workspace's own subscription, each `null` without one |
+| `paid_tier`, `given_plan` | A team's plan by what is paid for it, and the plan the platform gave it, `{"tier", "until", "ends_soon"}`, or `null` |
+| `owner_payment_due` | `true` when the team has no plan because its owner's payment is due |
+| `plan_end` | `{"ended_on", "closes_on"}` of a team nothing pays for, which is suspended on `closes_on`; otherwise `null` |
+
+**Errors** are `{"error": "<code>", "message": "<sentence>"}`; some carry only the code:
+
+| HTTP | Code | Cause |
+| ---- | ---- | ----- |
+| `400` | `team_context_required` | No team is named in `X-Tenant-Id` |
+| `400` | `owner_role_immutable` | The owner cannot be removed or given another role |
+| `400` | `invalid_invitation` | The token is not that of an invitation for you |
+| `400` | `invalid_saml_config` | The identity provider's settings are not usable |
+| `402` | `personal_tier_too_low` | Your own plan is below the team's you asked for |
+| `403` | `forbidden`, `not_a_member`, `owner_only` | Your role in the team does not allow it |
+| `403` | `tier_not_permitted` | A team cannot have this plan |
+| `403` | `email_not_verified` | Your address is not verified |
+| `403` | `enterprise_only` | SAML is for Enterprise teams |
+| `409` | `seat_cap_reached`, `invitation_not_pending` | The plan allows no further member, or the invitation was answered or withdrawn |
+| `410` | `invitation_expired` | The invitation is older than seven days |
+| `502` | `invitation_not_sent` | The mail could not be handed over. The invitation stays open and can be sent again |
+| `503` | `teams_not_configured`, `invitations_not_configured` | The node serves no teams, or sends no mail |
 
 ---
 
