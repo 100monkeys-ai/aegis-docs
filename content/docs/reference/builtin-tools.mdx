@@ -640,14 +640,14 @@ Six tools issue enrollment tokens and manage your enrolled edges and edge groups
 
 | Tool | Arguments | Answer |
 | --- | --- | --- |
-| `aegis.edge.enrollment.issue` | `issued_to` | `token`, `expires_at`, `controller_endpoint`, `qr_payload`, `command_hint` |
+| `aegis.edge.enrollment.issue` | `issued_to` | To a person adding a host in Zaru: `token`, `expires_at`, `controller_endpoint`, `qr_payload`, `command_hint`. To any other caller: where a person adds a host |
 | `aegis.edge.host.update` | `node_id`; optional `name`, `tags` (replaces), `add_tags`, `remove_tags` | `{ "host": … }` |
 | `aegis.edge.host.revoke` | `node_id` | `{ "revoked": "<node id>" }`. The host itself is not touched |
 | `aegis.edge.group.create` | `name`, `selector`; optional `pinned_members` | `{ "group": … }`, with the caller as `created_by` |
 | `aegis.edge.group.update` | `group_id`; optional `name`, `selector`, `pinned_members` | `{ "group": … }` |
 | `aegis.edge.group.delete` | `group_id` | `{ "deleted": "<group id>" }` |
 
-- `aegis.edge.enrollment.issue` obtains its token on the orchestrator's SEAL attestation of the call, as a bootstrap does. The token admits one enrollment and expires within minutes. When your profile makes the call wait for approval, the approved call's answer, token included, is kept with your approval request until you read it.
+- A person adds an edge host in Zaru: **Vault → Edge Hosts**, then **Enroll host**. `aegis.edge.enrollment.issue` is the action behind that button. It issues a token when a person signed in to Zaru calls it through `POST /v1/edge/enrollment-tokens`; an agent, a workflow, an API key, a connected app or the `aegis` CLI that calls it is told where to add the host. The token admits one enrollment and expires within minutes.
 - None waits for approval by default; your profile's per-tool picker can make any of them wait.
 - A refusal is answered `{ "tool": "<name>", "error": "<sentence>" }`.
 

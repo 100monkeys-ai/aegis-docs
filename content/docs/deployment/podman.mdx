@@ -64,6 +64,7 @@ cd aegis-deploy
 
 # Copy and edit environment configuration
 cp .env.example .env
+chmod 600 .env   # it will hold passwords and keys
 # Edit .env with your values (GHCR credentials, passwords, LLM API keys)
 
 # Install system dependencies (Ubuntu)
@@ -96,7 +97,7 @@ make bootstrap-secrets
 | `make validate` | Health-check all running services |
 | `make registry-login` | Authenticate with GitHub Container Registry |
 | `make bootstrap-secrets` | Initialize OpenBao (AppRole auth, KV mount) |
-| `make generate-keys` | Generate Ed25519 SEAL signing keypair |
+| `make generate-keys` | Generate the RSA SEAL signing keypair and the Zaru session secret, each only where there is none yet |
 | `make redeploy POD=<name>` | Tear down and redeploy a single pod |
 | `make logs POD=<name>` | Stream logs for a specific pod |
 | `make operator-promote EMAIL=<email> [ROLE=admin]` | Give a registered Zaru user the `aegis:operator` role, or `aegis:admin` with `ROLE=admin`, in the `aegis-system` realm, creating and linking their record there on first promotion; idempotent |
@@ -107,7 +108,7 @@ make bootstrap-secrets
 
 ### Environment Configuration
 
-All configuration is driven by a `.env` file. Key variables:
+All configuration is driven by a `.env` file. It holds passwords, API keys and the SEAL signing key, so keep it readable by your user alone (`chmod 600 .env`). Key variables:
 
 | Variable | Required | Description |
 |----------|----------|-------------|

@@ -16,7 +16,7 @@ This page provides a checklist and guidance for hardening AEGIS platform deploym
 | Item | Action | Priority |
 |------|--------|----------|
 | Strong passwords | Replace all default passwords in `.env` (PostgreSQL, Grafana) | Critical |
-| SEAL keys | Generate unique Ed25519 keypair (`make generate-keys`) | Critical |
+| SEAL keys | Generate a unique RSA keypair (`make generate-keys`) | Critical |
 | TLS termination | Deploy Caddy edge proxy with valid certificates | Critical |
 | Image pinning | Set `AEGIS_IMAGE_TAG` to a pinned semver, not `latest` | High |
 | Registry auth | Configure GHCR credentials (`make registry-login`) | High |
@@ -70,6 +70,7 @@ The reference deployment copies `.env` to `.env.bak-<UTC stamp>` (mode 0600) bef
 ### Avoiding Plaintext Secrets
 
 - Never commit `.env` files to version control
+- Keep `.env` readable by the user that runs the stack and nobody else: `chmod 600 .env`. This also holds for the `.env` that `aegis init` writes, by default `~/.aegis/.env`
 - Use `env:VAR_NAME` or `secret:path` credential prefixes in `aegis-config.yaml`
 - Store sensitive values in OpenBao and reference them via the `secret:` prefix
 
