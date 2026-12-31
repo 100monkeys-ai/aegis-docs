@@ -2005,6 +2005,125 @@ On the session's routes an API key is refused `403` `forbidden`, a token that is
 
 ---
 
+## Platform Administration
+
+These routes reach every tenant, so they serve operators only. Every operator role (`aegis:admin`, `aegis:operator`, `aegis:readonly`) reads; a route that changes something names the roles that may. Anyone else is refused `403` with `operator_required`, and a request with no identity `401`. A node without a database answers `503`.
+
+### Nodes
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/admin/nodes?limit=&offset=` | An array of the registered nodes, the first registered first: `node_id`, `hostname`, `role`, `registry_status`, `software_version`, `metadata`, `config_version`, `registered_at` and `decommissioned_at`. `limit` is 200 unless given, at most 1,000. |
+| `GET /v1/admin/nodes/{node_id}` | One node, with its `config_assignments`. |
+| `DELETE /v1/admin/nodes/{node_id}` | Decommission the node, as the next route does. |
+| `POST /v1/cluster/nodes/{node_id}/decommission` | Take the node out of the cluster. The registry keeps it, and it joins again only after a recommission. `aegis:admin` and `aegis:operator`. `{"node_id", "hostname", "registry_status", "decommissioned_at"}`. |
+| `POST /v1/cluster/nodes/{node_id}/recommission` | Let it join again. The same roles and the same answer. |
+
+A node that is not registered answers `404`. `aegis:readonly` is shown `metadata` without what looks like a secret.
+
+### Tenants
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/admin/tenants?limit=&offset=` | An array of the tenants, by slug: `slug`, `display_name`, `status`, `kind`, `created_at` and `updated_at`. `limit` is 200 unless given, at most 1,000. |
+| `GET /v1/admin/tenants/{slug}` | One tenant, with the `tier` it is held to and that tier's `max_concurrent_executions`, `max_agents` and `max_storage_gb`. |
+| `GET /v1/admin/tenants/{slug}/plan` | The plan a team was given by hand, `{"tenant", "team", "team_status", "plan", "history"}`; `plan` is `null` when none holds now. |
+| `PUT /v1/admin/tenants/{slug}/plan` | Give a team a plan until a day, with `{"tier", "until", "reason"}`: `tier` is `business` or `enterprise`, `until` a date within twelve months. It replaces the one that holds. `aegis:admin` and `aegis:operator`. `{"plan", "replaced", "team_status"}`. |
+| `DELETE /v1/admin/tenants/{slug}/plan` | End it early, with `{"reason"}`. The same roles. `{"ended", "team_status"}`, or `404` `no_given_plan`. |
+| `GET /v1/admin/team-plans` | Every given plan that holds now, `{"plans"}`, the first to end first. |
+| `GET /v1/admin/team-plan-ends` | The teams nothing pays for, `{"ends"}`: each its `tenant_id`, `team`, `team_status`, and the days its plan `ended_on` and it `closes_on`. |
+| `GET /v1/admin/customer-payments` | Each customer's subscription as the orchestrator keeps it beside what Stripe says, `{"payments", "stripe_error", "cut_short", "test_mode"}`. Those that differ come first. |
+
+A payment holds `tenant_id`, `customer`, `kept`, `at_stripe`, `differs` and `refusal`. `differs` lists what is not the same, and is empty when all is. `refusal` is the last refused payment of an open invoice, or `null`. `stripe_error` says why nothing is compared when Stripe did not answer.
+
+### Configuration
+
+A node runs the global configuration, with the tenant's layer over it and its own layer over both.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/admin/config/layers?scope=&scope_key=&config_type=` | An array with the one layer named, or an empty one. |
+| `PUT /v1/admin/config/layers` | Store a layer whole, with `{"scope", "scope_key", "config_type", "payload"}`, and answer it. `aegis:admin` and `aegis:operator`; the global layer `aegis:admin` only. |
+| `GET /v1/admin/config/effective?node_id=&tenant_id=&config_type=` | What a node runs with the layers merged, `{"payload", "version"}`. |
+| `GET /v1/admin/security-contexts` | An array of the security contexts all tenants share, by name: `name`, `description`, `capabilities`, `deny_list` and `metadata`. |
+| `GET /v1/admin/security-contexts/{name}` | One of them. `404` for a name none has, `409` `context_closed` for one this node could not read. |
+
+`scope` is `global`, `tenant` or `node`. `scope_key` is the tenant's or the node's id, and is left out for `global`. `config_type` is `aegis_config`, which it is when left out, or `runtime_registry`. A layer holds `scope`, `scope_key`, `config_type`, `payload`, `version` and `updated_at`. A node's layer cannot set `security_contexts`: all nodes share one set. A field or a parameter the routes do not know is refused `400`.
+
+### `GET /v1/admin/audit-log`
+
+The audit log, newest first: an array of `{"id", "actor_id", "action", "target_resource", "before_state", "after_state", "created_at"}`.
+
+| Query parameter | Description |
+| --------------- | ----------- |
+| `actor`, `action`, `target` | Only entries that contain this text there. |
+| `from`, `to` | Only entries of this time: each a day in UTC, `to` through its end, or an RFC 3339 time. |
+| `limit` | 50 unless given, at most 1,000. |
+| `offset` | At most 100,000; use `from` and `to` to reach older entries. |
+
+The paths of platform secrets are shown to `aegis:admin` and `aegis:operator` only.
+
+### Network grants
+
+A grant lets one workflow, under one security context, open connections to any public host.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/admin/network/any-public-host-grants` | `{"grants"}`: each its `context_name`, `workflow_id`, `granted_at` and `granted_by`. |
+| `DELETE /v1/admin/network/any-public-host-grants/{context}/{workflow_id}` | Take one back. `aegis:admin` and `aegis:operator`. `{"status": "deleted", "grant", "deleted_by"}`, or `404`. |
+
+### What happens on the platform
+
+Each list takes `?limit=`, at most 500, and answers `{"items"}`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/dashboard/summary` | `generated_at`, `uptime_seconds`, `cluster`, and the counts `swarm_count`, `stimulus_count`, `security_incident_count`, `storage_violation_count`, `recent_execution_count` and `recent_workflow_execution_count`. |
+| `GET /v1/stimuli` | The stimuli the node has taken: `stimulus_id`, `source`, `status`, `workflow_id`, `confidence`, `routing_mode`, `rejection_reason`, `classification_error`, `received_at` and `last_event_at`. |
+| `GET /v1/stimuli/{stimulus_id}` | One of them, `{"stimulus"}`, or `{"error": "stimulus not found"}`. |
+| `GET /v1/security/incidents` | `category`, `severity`, `agent_id`, `execution_id`, `session_id`, `tool_name`, `details` and `occurred_at`. |
+| `GET /v1/storage/violations` | File access that was refused: `category`, `execution_id`, `volume_id`, `path`, `operation`, `details` and `occurred_at`. `limit` is 100 unless given. |
+
+---
+
+## Cluster
+
+The state of the cluster. The routes need the scope `node:read`, the list of nodes `node:list`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/cluster/status` | `source`, `controller_node_id`, `total_nodes`, `active_nodes`, `draining_nodes`, `unhealthy_nodes`, `cluster_health` and `nodes`. |
+| `GET /v1/cluster/nodes?limit=` | The nodes, `{"source", "items"}`: each its `node_id`, `role`, `status`, `grpc_address`, `gpu_count`, `vram_gb`, `cpu_cores`, `available_memory_gb`, `supported_runtimes`, `tags`, `last_heartbeat_at` and `registered_at`. |
+| `GET /v1/cluster/overview` | `generated_at`, the `members` with their leases and load, the `duties` and which member holds each, and `executions_24h`, the last day's executions by status. `503` on a node without a database. |
+| `GET /v1/cluster/metrics?series=&range_mins=` | One graph from the metrics source the node is configured with, `{"series", "data"}`. |
+
+`series` is `executions_active`, `executions_rate`, `workflows_active`, `forwarded_rate`, `relayed_events_rate`, `seal_sessions`, `lease_renewal_failures_rate`, or `targets_up` for what is reachable now; any other answers `400`. `range_mins` is 60 unless given, from 5 to 1,440. Without a metrics source the route answers `503`.
+
+---
+
+## Swarms
+
+The [swarms](/docs/concepts/swarms) of the workspace the request acts in; an operator's request reaches every tenant's.
+
+| Route | Scope | Answer |
+| ----- | ----- | ------ |
+| `GET /v1/swarms?limit=` | `swarm:list` | `{"items"}`: each its `swarm_id`, `parent_execution_id`, `tenant_id`, `member_ids`, `member_count`, `status`, `created_at`, `dissolved_at`, `lock_count` and `recent_message_count`. |
+| `GET /v1/swarms/{swarm_id}` | `swarm:read` | `{"swarm", "locks", "recent_messages"}`, or `{"error": "swarm not found"}`. A lock holds `resource_id`, `held_by`, `acquired_at` and `expires_at`; a message `from`, `to`, `payload_bytes` and `sent_at`, not its content. |
+
+---
+
+## Learned Patterns
+
+What your own workspace's runs have learned from their errors. A node that runs without the pattern store answers `503` `cortex_not_configured`.
+
+| Route | Answer |
+| ----- | ------ |
+| `GET /v1/cortex/patterns?q=&limit=` | `{"items"}`: each pattern's `id`, `error_signature_hash`, `error_type`, `error_message`, `solution_approach`, `solution_code`, `frequency`, `success_count`, `total_count`, `success_score`, `created_at` and `last_used_at`. `limit` is at most 100. |
+| `GET /v1/cortex/skills` | `{"items"}`: the patterns grouped by the type of error, each `name` with its `patternCount`, `usageCount`, `successRate` and `level`. |
+| `GET /v1/cortex/metrics` | `totalPatterns`, `totalSkills`, `avgSuccessRate`, `totalFrequency` and `mostUsedSkills`. |
+
+---
+
 ## Model Aliases
 
 ### `GET /v1/llm/aliases/{alias}`
