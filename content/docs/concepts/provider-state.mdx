@@ -58,7 +58,50 @@ A **platform** provider has no workspace. It is offered to every workspace, and 
 
 A **workspace** provider belongs to the workspace that registered it. It cannot take a platform provider's name. It cannot be removed while an active state names it. Archive those states first.
 
-For a `tools` kind, each object is read by its identity fields. An empty answer means the object is absent, and it is created from the declared fields. An object that exists is compared on the declared fields only. If any differ, the update tool is called, and a kind with no update tool fails that object. `state: absent` deletes the object with the delete tool, and a kind with no delete tool fails that object. A read tool that answers with an error fails the object. That answer is never taken to mean the object is absent.
+For a `tools` kind, each object is read by its identity fields. An empty answer means the object is absent, and it is created from the declared fields. An object that exists is compared on the declared fields only. If any differ, the update tool is called, and a kind with no update tool fails that object. `state: absent` deletes the object with the delete tool, and a kind with no delete tool fails that object. A read tool that answers with an error fails the object. That answer is taken to mean the object is absent only where the kind's `shape` names it.
+
+### A server whose tools serve every kind
+
+Some servers have one set of tools for every kind of object. A `tools` kind gives such a server a `shape`, which is data:
+
+| Field | Meaning |
+| --- | --- |
+| `args` | Fixed arguments of the read and delete tools, beside the identity fields |
+| `object` | The object as the server holds it: what is written, and what the read object is compared with. `{"$field": "data"}` stands for the resource's `data` field, and is left out where the resource declares none. It must place every identity field |
+| `object_argument` | The one argument of the create and update tools that takes `object`, as JSON text. Without it, the object's fields are the arguments |
+| `absent` | What the structured content of a failed read holds when the object is not there. Any other failure still fails the object |
+
+This example maps ConfigMaps for an AEGIS that runs on Kubernetes, through [kubernetes-mcp-server](https://github.com/containers/kubernetes-mcp-server) 0.2.0. The platform's own tests check the mapping against that server's documented tools; it has not been run against a live cluster.
+
+```json
+{
+  "name": "kubernetes",
+  "server": "kubernetes-3f2a91c0",
+  "kinds": [
+    { "kind": "config_map", "mode": "tools", "identity": ["name", "namespace"],
+      "read": "resources_get", "create": "resources_create_or_update",
+      "update": "resources_create_or_update", "delete": "resources_delete",
+      "shape": {
+        "args": { "apiVersion": "v1", "kind": "ConfigMap" },
+        "object": {
+          "apiVersion": "v1", "kind": "ConfigMap",
+          "metadata": { "name": { "$field": "name" }, "namespace": { "$field": "namespace" } },
+          "data": { "$field": "data" }
+        },
+        "object_argument": "resource",
+        "absent": { "code": 404 }
+      } }
+  ]
+}
+```
+
+A state then declares the object by its own fields:
+
+```yaml
+- { id: settings, kind: config_map, namespace: my-app, name: settings, data: { LOG_LEVEL: info } }
+```
+
+Your own server must be at a public `https` address on port 443, so give it a credential that reaches only the objects you declare.
 
 ## How a plan differs from an apply
 
