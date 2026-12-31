@@ -718,7 +718,7 @@ A `ContainerRun` or `ParallelContainerRun` state can declare services: container
 |---|---|---|---|
 | `name` | string | ✓ | The name the state's steps reach the service by. Lowercase letters, digits and `-`, starting with a letter; unique within the state. |
 | `image` | string | ✓ | The service's image. |
-| `env` | `map[string, string]` | | Environment variables, templates rendered against the blackboard when the state starts. |
+| `env` | `map[string, string]` | | Environment variables, templates rendered against the blackboard when the state starts. A value may name a secret of the workspace as `((secret.PATH#FIELD))`. |
 | `command` | `string[]` | | The command. Absent: the image's own. |
 | `ports` | `integer[]` | ✓ | The TCP ports the service listens on. |
 | `registry_credentials` | string | | A private registry's credentials, `secret:kv/<path>` in your tenant, as a `ContainerRun`'s. |
@@ -727,6 +727,7 @@ A `ContainerRun` or `ParallelContainerRun` state can declare services: container
 - **When they start.** The services start before any of the state's steps. The steps start once every declared port of every service accepts a connection, within the state's `timeout`.
 - **When they end.** The services are removed when the state ends, whether it succeeded or failed, and when the run is cancelled. Nothing a service writes outlives the state.
 - **When one does not start.** A service that exits, or does not open its ports in time, fails the state with "service &lt;name&gt; of state &lt;STATE&gt; did not start: &lt;reason&gt;". The reason says how it exited and its last output. Every other service of the state is removed.
+- **A service's secrets.** A service of a `ContainerRun` or `ParallelContainerRun` state is given a secret its `env` names under the same rules as [a step](#a-steps-secrets). All of them are read before any service starts; one that may not be read fails the state, and no service starts. In the reason above, a secret's value is replaced by the secret's name. A service on an edge host is given no secret.
 - **Reaching a service.** A step reaches a service only through the run's network layer, under a `peers` rule naming the service and a port it declares. A step without the rule cannot reach the service, even by its address.
 - **What registration refuses.** A `peers` rule naming a service the state does not declare, or a port the service does not declare; a service name used twice; a service with no image or no ports; `services` on any other kind of state; and a `spec.network` peer rule that names a service no state declares.
 
@@ -1274,7 +1275,7 @@ DEPLOY:
 ```
 
 - Only a run of a person's own workspace or of a team's workspace may name a secret; any other run is refused with "only a workspace's own run may name ((secret.…)) in a step's env".
-- Only a single `ContainerRun` state reads secrets. A `ParallelContainerRun` step that names one is refused with "a step's ((secret.…)) is read only in a single ContainerRun state".
+- Of a state's steps, only a single `ContainerRun`'s reads secrets. A `ParallelContainerRun` step that names one is refused with "a step's ((secret.…)) is read only in a single ContainerRun state".
 - A secret or field that is not there fails the step with "the step's secret PATH#FIELD could not be read from the workspace's secrets/", and a node with no secret store refuses with "this node has no secret store for a step's ((secret.…))".
 
 #### A model step
