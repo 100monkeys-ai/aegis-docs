@@ -263,31 +263,74 @@ spec:
 
 The judge runtime writes its final verdict as text output, and the orchestrator reads the first fenced code block of that output, or the whole output when it has none, as a JSON object (see [How a Judge's Verdict Is Read](/docs/agents/validation#how-a-judges-verdict-is-read)). The judge should emit a JSON object containing the verdict fields on its final turn; the runtime does not require a verdict file path. `worker_mounts` is still the source of truth for filesystem context available to the judge, but verdict transport is text-based.
 
-Judge input payloads expose mounted filesystem context through `worker_mounts` (array of inherited mount paths). Treat this as the source of truth for artifact discovery.
+A judge that a `semantic` or `multi_judge` validator runs is told the mounted filesystem context in `worker_mounts` (array of inherited mount paths). Treat this as the source of truth for artifact discovery.
 
 ### Judge Input Schema
 
-Judges should declare `spec.input_schema` with the property names they expect to receive. The orchestrator maps `ValidationRequest` fields to these property names at runtime, so the property names in the schema determine which evaluation data reaches the judge's prompt.
+Judges should declare `spec.input_schema` with the property names they expect to receive. Which fields a judge can receive depends on what starts it:
 
-**Canonical property names for judge agents:**
+- **`semantic`** and **`multi_judge`**: a validator in an agent's `spec.execution.validation`.
+- **Workflow state**: the `judges` of an Agent state, or the `judges_for_parallel` of a ParallelAgents state.
+- **`aegis.workflow.create`**: the tool's `judge_agents`, which judge the workflow manifest it was given.
 
-| Property | Purpose |
-|---|---|
-| `generated_manifest` or `output` | The content being evaluated — agent output, generated YAML, etc. |
-| `generated_workflow` | The workflow definition being evaluated (workflow judges). |
-| `user_objective` or `task` | The original objective or task that the worker was fulfilling. `aegis.workflow.create` hands its `task_context` here as the author's task; a caller that names no task hands the `criteria` text. |
-| `criteria` | The evaluation rubric text passed from the validator configuration. |
-| `deployment_result` | Deployment outcome, when relevant (optional). |
-| `tool_call_history` | Tool calls made during execution (optional). |
-| `worker_mounts` | Inherited filesystem mount paths available to the judge (optional). |
-| `exit_code` | The exit code of the worker's iteration, an integer (optional). |
-| `stderr` | What the worker's iteration wrote to stderr (optional). |
-| `policy_violations` | The names of the tools that platform policy refused to the worker during the iteration, an array of strings (optional). |
-| `validation_context` | Automatically set to the judge agent's name by the orchestrator. |
+In the table, **always** means that the judge is sent the field whether or not its schema names it, **if named** that it is sent the field only when `spec.input_schema` names it among its `properties`, and **no** that it is never sent the field.
+
+| Field | Contents | `semantic` | `multi_judge` | Workflow state | `aegis.workflow.create` |
+|---|---|---|---|---|---|
+| `output` | The content being evaluated. See [The Content and the Task](#the-content-and-the-task). | always | always | if named | if named |
+| `task` | What the author of the content was asked to do. | always | always | if named | if named |
+| `criteria` | The text the content is scored by. | always | always | if named | if named |
+| `validation_context` | `semantic_judge` or `multi_judge` for a validator's judge; the judge agent's own name for the other two. | always | always | if named | if named |
+| `worker_mounts` | The worker's mount paths, an array of strings. | always | always | no | no |
+| `tool_audit_history` | The tool calls made before the judge was started, in one of [two forms](#the-two-forms-of-the-tool-history). | always, a list | no | no | if named, an object |
+| `policy_violations` | The names of the tools that platform policy refused to the worker during the iteration, an array of strings. | always | if named | no | no |
+| `program_checks` | The program check of each `aegis.agent.create` and `aegis.agent.update` call of the iteration that answered one, an array of objects. | always | no | no | no |
+| `generation_evidence` | The JSON value found in the output: its first fenced code block, or the whole output. Left out when neither is JSON. | always, when found | no | no | no |
+| `exit_code` | The exit code of the worker's iteration, an integer. | if named | if named | no | no |
+| `stderr` | What the worker's iteration wrote to stderr. | if named | if named | no | no |
+| `generated_manifest`, `generated_workflow` | The same text as `output`. | no | no | if named | if named |
+| `user_objective` | The same text as `task`. | no | no | if named | if named |
+| `execution_id` | The id of the workflow execution. | no | no | if named | no |
+| `workflow_name`, `state_count`, `force`, `task_context`, `iteration_number` | The name and number of states of the manifest, the call's `force` and `task_context`, and the calling agent's iteration. | no | no | no | if named |
+
+No other field is sent. A judge that asks for one is not told that it is missing: the field is absent from its input. `output`, `task` and `criteria` are the names that work for every way of starting a judge.
 
 A judge that a `semantic` or `multi_judge` validator runs is given `exit_code` and `stderr` only when its `spec.input_schema` names them. The same holds for `policy_violations` under `multi_judge`; a `semantic` judge always receives that list. `stderr` is sent whole and counts towards the size of the judge's input.
 
-If a judge does not declare `spec.input_schema`, the orchestrator falls back to passing the raw content as a string with the `criteria` field as the intent. Declaring the schema explicitly gives the judge structured access to all evaluation data and enables precise prompt construction.
+If a judge does not declare `spec.input_schema`, a validator still sends it every field marked **always**. A workflow state and `aegis.workflow.create` instead pass it the raw content as a string, with the criteria as the intent. Declaring the schema gives the judge named fields every time.
+
+Put a field under `required` only when every way you start the judge sends it. For a workflow state and `aegis.workflow.create`, the input is checked against the judge's `input_schema` before the judge starts, and a judge whose `required` names a field that is not sent does not start. For a judge that a validator runs, the input is not checked against the schema, and the field is simply absent.
+
+#### The Content and the Task
+
+| Started by | `output` | `task` | `criteria` |
+|---|---|---|---|
+| `semantic` | The iteration's output; a JSON value when the whole output is JSON, otherwise text | The worker's own task text | The validator's `criteria` |
+| `multi_judge` | The iteration's output, always text | The worker's own task text | The validator's `criteria` |
+| `judges` of an Agent state | The output of the state's agent, as text | The state's rendered input | The same text as `task` |
+| `judges_for_parallel` | The outputs of all the state's agents in one text, each after its agent's name in square brackets | Empty | Empty |
+| `aegis.workflow.create` | The workflow manifest, as YAML text | A request to write a workflow manifest, with the call's `task_context` when it gave one | The platform's own criteria for workflow manifests |
+
+The judges of a ParallelAgents state are told neither a task nor criteria, so write what they score by into the judge's own `instruction`.
+
+#### The Two Forms of the Tool History
+
+In `tool_audit_history`, a `semantic` validator sends a list of the worker's tool calls in the iteration, in order. `arguments_json` and `result_json` are JSON as text, and `result_json` and `error` are left out when the call has none:
+
+```json
+[
+  {
+    "tool_name": "fs.read",
+    "arguments_json": "{\"path\":\"/workspace/report.md\"}",
+    "status": "succeeded",
+    "result_json": "{\"content\":\"...\"}"
+  }
+]
+```
+
+`aegis.workflow.create` sends an object. Its `tool_calls` lists the earlier tool calls of the agent that called the tool, in order, each with `tool_name`, `arguments_summary`, `status`, `result_summary` and `error`; the summaries shorten long values. The list is empty when there were no earlier calls.
+
+A judge that is started both ways should declare `tool_audit_history` without a `type`, or with `type: [array, object]`.
 
 `input_schema` must be declared under `spec:` in the judge manifest, not under `execution` or any nested block.
 
@@ -305,25 +348,24 @@ spec:
   input_schema:
     type: object
     required:
-      - generated_manifest
-      - user_objective
+      - output
+      - task
       - criteria
     properties:
-      generated_manifest:
-        type: string
+      output:                # no type: a semantic validator sends JSON output as a JSON value
         description: "The generated YAML manifest to evaluate."
-      user_objective:
+      task:
         type: string
-        description: "The original objective the manifest was created to fulfill."
+        description: "What the manifest's author was asked to do."
       criteria:
         type: string
         description: "Evaluation rubric."
-      deployment_result:
-        type: string
-        description: "Outcome of the deployment attempt, if available."
+      tool_audit_history:
+        type: [array, object]
+        description: "The author's tool calls, when they are sent."
       validation_context:
         type: string
-        description: "Automatically set to this judge agent's name."
+        description: "Which kind of validator started this judge, or this judge agent's name."
 
   runtime:
     language: python
