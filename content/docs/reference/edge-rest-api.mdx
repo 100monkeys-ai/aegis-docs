@@ -52,6 +52,38 @@ The token is valid for 15 minutes.
 
 `command_hint` is the command to run on the host, and `qr_payload` the same for a QR code. Both carry the token, so treat them as secrets.
 
+### `GET /v1/edge/enrollment-tokens`
+
+Who had the enrollment tokens of the caller's tenant issued, and by which door, newest first and at most 200. No token is in the answer.
+
+**Response:**
+
+```json
+[
+  {
+    "issued_by": "f1c2...",
+    "door": "own_sign_in",
+    "machine_name": "workstation-east",
+    "issued_at": "2026-04-28T14:32:11Z",
+    "expires_at": "2026-04-28T14:47:11Z",
+    "runs_builds": true,
+    "labels": ["linux"]
+  }
+]
+```
+
+| Field | Description |
+| ----- | ----------- |
+| `issued_by` | The subject of the person who asked, or `execution:<id>` for a run. |
+| `door` | How the request came: `own_sign_in`, `seal_session`, `workflow_run` or `bearer_token`. |
+| `reference` | The execution or the run behind the request. Left out when there is none. |
+| `machine_name` | The name asked for, which is the enrolled machine's display name. |
+| `issued_at`, `expires_at` | When the token was issued, and until when it could be used. |
+| `runs_builds` | `true` when the machine was chosen to run the workspace's builds; otherwise left out. |
+| `labels` | The labels chosen for the machine; left out when there are none. |
+
+A node with no database keeps no such record and answers `503` `unavailable`.
+
 ---
 
 ## Hosts

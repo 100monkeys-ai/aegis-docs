@@ -112,6 +112,20 @@ Registers the next version. Refused when `metadata.name` is not `{name}`.
 
 Archives the active version. The answer is `{ "archived": "<name>" }`. A later get answers `404`.
 
+### Stored versions
+
+Every registration is kept as a version of its name, also after the state is archived. Three reads show them:
+
+| Route | Answer |
+| --- | --- |
+| `GET /v1/host-states/{name}/versions` | `name` and `versions`, the newest first: each its `version`, `status`, `created_by`, `created_at` and `manifest_sha256`. |
+| `GET /v1/host-states/{name}/versions/{version}` | The same, with `version`: that one whole, its `manifest_yaml` included. |
+| `GET /v1/host-states/{name}/versions/{version}/changes-from/{against}` | The same, with `compared`: what changed from the version `against` to `version`. |
+
+`compared` is `{ "from", "to", "changed", "diff" }`. In `diff`, a line that both hold stands after two spaces, one only the earlier holds after `- `, and one only the later holds after `+ `. A version that is not a whole number of 1 or more is refused `400`, and one that was never stored `404`, with a message that names those that were.
+
+An earlier version is brought back by registering its text again, as a new version.
+
 ### `POST /v1/host-states/{name}/plan`
 
 ### `POST /v1/host-states/{name}/apply`
@@ -167,7 +181,7 @@ The secrets of the workspace you act in, in two stores:
 - `workspace`, stored at `secrets/<path>`. A workflow step names a field as `((secret.PATH#FIELD))`.
 - `host_state`, stored at `host-states/<path>`. A host state or a spoke names a field as `path#field`.
 
-These three routes are sealed calls of the [secret tools](/docs/reference/builtin-tools#secret-tools), and they share the tools' handling: the same approval card and the same audit. No route answers a value. `/v1/secrets` is a different store, the operator's platform store (see [REST API](/docs/reference/rest-api#platform-secret-paths)).
+The three routes that list, write and delete are sealed calls of the [secret tools](/docs/reference/builtin-tools#secret-tools), and they share the tools' handling: the same approval card and the same audit. No route answers a value. `/v1/secrets` is a different store, the operator's platform store (see [REST API](/docs/reference/rest-api#platform-secret-paths)).
 
 ### `POST /v1/vault/secrets/list`
 
@@ -188,6 +202,16 @@ Arguments: `store`, `path`, `field`, `value`. Sets one field and keeps the secre
 - **The result.** Once you approve, the card's record holds `{ "written": true, "store", "path", "field" }`. Read it with `GET /v1/tool-approvals/{id}`; don't send the write a second time.
 
 "Always allow" is refused for this tool.
+
+### `GET /v1/vault/secrets/key`
+
+The public key of the workspace that a browser encrypts a new value to before it sends the write. Unlike the three sealed routes it takes a bearer token.
+
+```json
+{ "key_id": "…", "public_key": "<an uncompressed P-256 point, in base64>" }
+```
+
+A node that keeps no workspace secrets, or cannot reach its vault, answers `503` `vault_unavailable`.
 
 ### `POST /v1/vault/secrets/delete`
 
@@ -228,6 +252,10 @@ Registers the next version. Refused when `metadata.name` is not `{name}`.
 ### `DELETE /v1/provider-states/{name}`
 
 Archives it. The answer is `{ "archived": "<name>" }`.
+
+### Stored versions of a provider state
+
+`GET /v1/provider-states/{name}/versions`, `GET /v1/provider-states/{name}/versions/{version}` and `GET /v1/provider-states/{name}/versions/{version}/changes-from/{against}` read and compare a provider state's versions, with the answers the [host state's](#stored-versions) have.
 
 ### `POST /v1/provider-states/{name}/plan`
 
