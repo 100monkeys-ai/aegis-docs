@@ -1311,6 +1311,23 @@ network:
 | `preset` | A package registry's hosts on 443: `npm`, `crates`, `pypi`, `go`, `rubygems`, `maven`, `ghcr`, `docker-hub`, `apt-debian` or `apk-alpine`, or a preset the node's operator adds. |
 | `any_public_host: true`, with `ports` | Any public host on those ports. The run's security context must allow it, for every workflow or for this one. |
 
+The built-in presets admit these hosts and no others, each on port 443 with TLS:
+
+| Preset | Hosts |
+|---|---|
+| `npm` | `registry.npmjs.org` |
+| `crates` | `index.crates.io`, `static.crates.io`, `crates.io` |
+| `pypi` | `pypi.org`, `files.pythonhosted.org` |
+| `go` | `proxy.golang.org`, `sum.golang.org` |
+| `rubygems` | `rubygems.org`, `index.rubygems.org` |
+| `maven` | `repo.maven.apache.org`, `repo1.maven.org` |
+| `ghcr` | `ghcr.io`, `pkg-containers.githubusercontent.com` |
+| `docker-hub` | `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
+| `apt-debian` | `deb.debian.org`, `security.debian.org` |
+| `apk-alpine` | `cdn.alpinelinux.org`, `dl-cdn.alpinelinux.org` |
+
+A preset the node's operator adds under one of these names replaces the built-in one. A preset admits no plain HTTP: where an image's package sources begin with `http://`, as `deb.debian.org` does in the Debian images, change them to `https://` before the first `apt-get update`.
+
 Name the hosts a step needs. A step whose rule its security context does not admit is refused before its container starts, and the run fails with a sentence that names the rule and the context.
 
 #### A step's secrets
