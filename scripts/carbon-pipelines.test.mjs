@@ -116,6 +116,20 @@ test('the pipelines are aegis-docs-ci.yaml and aegis-docs-deploy.yaml and nothin
   assert.deepEqual(readdirSync(path.join(root, '.carbon/pipelines')).sort(), PIPELINES);
 });
 
+// Under `set -e` a command in front of `&&` may fail without ending the
+// script: a step whose copy of the tree failed on one file went on in a folder
+// without its files, and failed later with a sentence about another thing.
+// So the copy stands on a line of its own.
+test('no step copies its tree in front of &&', () => {
+  for (const file of PIPELINES) {
+    const hidden = read(`.carbon/pipelines/${file}`)
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('cp ') && line.includes('&&'));
+    assert.deepEqual(hidden, [], file);
+  }
+});
+
 test('aegis-docs-ci.yaml is the envelope Carbon Forge reads, around an inline Workflow', () => {
   envelope('aegis-docs-ci.yaml', 'aegis-docs-ci', 'aegis-docs-ci');
 });
