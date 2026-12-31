@@ -1471,16 +1471,16 @@ Invokes another deployed workflow as a child execution. Use `Subworkflow` to com
 
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `workflow_id` | string | ✓ | | Deployed workflow name or UUID of the child workflow to invoke. |
+| `workflow_id` | string | ✓ | | Name or UUID of the deployed child workflow. A name is resolved when you register the parent, to the newest active version of that name: your own workflow first, then a global one. Register the parent again to move it to a newer version of the child. A Handlebars template must give a UUID. |
 | `mode` | string | | `blocking` | `blocking` \| `fire_and_forget`. Determines whether the parent waits for the child to complete. |
-| `result_key` | string | | | Blackboard key where the child's final Blackboard is stored (blocking mode only). If omitted in blocking mode, the child result is still available as `{{STATE.result}}`. |
+| `result_key` | string | in `blocking` mode | | Blackboard key where the child's result is stored. Required in `blocking` mode, refused in `fire_and_forget` mode. |
 | `input` | string | | | Handlebars template rendered and passed as the child workflow's start input (`--input`). |
 
 #### Execution Modes
 
 | Mode | Parent Behaviour | Blackboard Output |
 |---|---|---|
-| `blocking` | Waits for the child workflow to reach a terminal state. | `STATE.status`, `STATE.result` (child's final output), `STATE.child_execution_id`. If `result_key` is set, the child's full `final_blackboard` is also written to `blackboard.{result_key}`. |
+| `blocking` | Waits for the child workflow to end. | The child's result, under the state's name and under `result_key`: `status`, `final_output` (when the child has an `output_template`), `output` (its last state's output), `blackboard` (its final Blackboard) and, when it failed, `error`. Nothing of it is merged into the parent's own keys. |
 | `fire_and_forget` | Starts the child and immediately evaluates transitions. | `STATE.status` (`"success"` if child was started), `STATE.child_execution_id`. |
 
 **Blocking mode example:**
@@ -1498,7 +1498,7 @@ RUN_PIPELINE:
       target: PROCESS_RESULT
     - condition: on_failure
       target: HANDLE_ERROR
-      feedback: "Child workflow failed: {{RUN_PIPELINE.result}}"
+      feedback: "Child workflow failed: {{RUN_PIPELINE.error}}"
 ```
 
 **Fire-and-forget example:**
@@ -1521,27 +1521,40 @@ After the state completes, the Blackboard is updated under the state name:
 
 ```json
 {
-  "status": "success",
-  "result": "<child workflow's final output>",
-  "child_execution_id": "wfx-child-a1b2c3d4-..."
+  "status": "completed",
+  "final_output": "<what the child's output_template gives>",
+  "output": "<the output of the child's last state>",
+  "blackboard": { "...": "the child's final Blackboard" }
 }
 ```
+
+**Blocking mode, when the child could not run:**
+
+```json
+{
+  "status": "failed",
+  "error": "<why the child failed>"
+}
+```
+
+The state failed whenever its child did not complete: the child failed, was cancelled, ran out of time or could not run. Its `on_failure` transition takes that, and without one the parent run fails. `result_key` holds how this child ended, never the result of an earlier visit.
 
 **Fire-and-forget mode:**
 
 ```json
 {
   "status": "success",
-  "child_execution_id": "wfx-child-a1b2c3d4-..."
+  "child_execution_id": "a1b2c3d4-...",
+  "mode": "fire_and_forget"
 }
 ```
 
-Use `{{STATE.result}}` in downstream states to reference the child's output (blocking mode) and `{{STATE.child_execution_id}}` to reference the child execution.
+Use `{{STATE.final_output}}` in downstream states to reference the child's output (blocking mode) and `{{STATE.child_execution_id}}` to reference the child execution (fire-and-forget mode).
 
 #### Validation Rules
 
-- `workflow_id` must reference a deployed workflow. The engine validates this at state entry and fails with a descriptive error if the workflow is not found.
-- `result_key` is only meaningful in `blocking` mode; it is ignored in `fire_and_forget` mode.
+- `workflow_id` must name a deployed workflow you can see. The parent's registration is refused if there is none, so register the child first. A template is checked when the state runs.
+- `result_key` is required in `blocking` mode and refused in `fire_and_forget` mode.
 - Circular composition (workflow A calls B which calls A) is detected at runtime. The engine enforces a maximum child depth of 10 and fails with `SubworkflowDepthExceeded` if exceeded.
 - The child workflow's `timeout` is independent of the parent state's `timeout`. If the parent state times out before the child completes, the child is cancelled.
 
@@ -1630,8 +1643,8 @@ All `input`, `command`, `env`, `prompt`, `expression`, and `feedback` fields sup
 | `{{STATE.consensus.confidence}}` | States after STATE | Consensus confidence (ParallelAgents states). |
 | `{{STATE.agents.N.output}}` | States after STATE | Individual judge full output (ParallelAgents, 0-indexed). |
 | `{{STATE.agents.N.output.FIELD}}` | States after STATE | Field from a judge's JSON output (e.g. `{{AUDIT.agents.0.output.score}}`, `{{AUDIT.agents.1.output.reasoning}}`). |
-| `{{STATE.result}}` | States after STATE | Final output of a Subworkflow state (blocking mode). |
-| `{{STATE.child_execution_id}}` | States after STATE | Child workflow execution ID (Subworkflow states). |
+| `{{STATE.final_output}}` | States after STATE | Final output of a Subworkflow state's child (blocking mode). |
+| `{{STATE.child_execution_id}}` | States after STATE | Child workflow execution ID of a Subworkflow state (fire-and-forget mode). |
 | `{{blackboard.KEY}}` | All states | Any key set in `spec.context` or by a prior `update_blackboard` action. |
 | `{{state.feedback}}` | All states | `feedback` string from the incoming transition. |
 | `{{human.feedback}}` | After Human states | Additional feedback text from the `signal --feedback` argument. |

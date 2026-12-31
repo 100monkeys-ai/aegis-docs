@@ -506,7 +506,7 @@ spec:
           target: DEPLOY
         - condition: on_failure
           target: FIX_CODE
-          feedback: "Validation failed: {{VALIDATE.result}}"
+          feedback: "Validation failed: {{VALIDATE.error}}"
 
     FIX_CODE:
       kind: Agent
@@ -548,7 +548,7 @@ spec:
       transitions: []
 ```
 
-The `VALIDATE` state starts the `validation-pipeline` child workflow in blocking mode. The parent waits for the child to complete and then stores the child's final Blackboard under the `validation_result` key. If the child fails, the parent routes to `FIX_CODE` with the child's output as feedback.
+The `VALIDATE` state starts the `validation-pipeline` child workflow in blocking mode. The parent waits for the child to end and then stores the child's result under the `validation_result` key. If the child fails, for whatever reason, the parent routes to `FIX_CODE` with the child's error as feedback. Register `validation-pipeline` before `release-pipeline`: the name is resolved when the parent is registered.
 
 ### Fire-and-Forget for Background Tasks
 
