@@ -96,7 +96,10 @@ export function routesOf(source) {
   };
   const routes = [];
   for (const call of text.matchAll(/\.route\(/g)) {
-    const [first = '', second = ''] = callArguments(text, call.index + call[0].length - 1);
+    const given = callArguments(text, call.index + call[0].length - 1);
+    // axum's `route` takes a path and its methods; another type's takes others.
+    if (given.length !== 2) continue;
+    const [first, second] = given;
     const at = pathOf(first);
     const methods = [...outline(second).matchAll(/\b(get|post|put|patch|delete)\(\)/g)].map((m) => m[1]);
     if (methods.length === 0) throw new Error(`the route ${at} has no method that can be read`);

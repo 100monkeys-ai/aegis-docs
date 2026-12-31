@@ -95,6 +95,10 @@ test('a route in a comment or in a test is none', () => {
   assert.ok(!read.some((route) => /removed|only-in-a-test/.test(route)));
 });
 
+test('a `route` call of another type, which takes other arguments, declares none', () => {
+  assert.deepEqual(routesOf('match router.route(&tenant, &person, request).await {}'), []);
+});
+
 test('a route whose path or method cannot be read stops the check', () => {
   assert.throws(() => routesOf('Router::new().route(&path_of(state), get(read))'), /path/);
   assert.throws(() => routesOf('Router::new().route("/v1/a", handler)'), /method/);
