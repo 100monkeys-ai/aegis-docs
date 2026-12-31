@@ -234,7 +234,8 @@ export function report({ wrong, unrouted }, mayFollow) {
   };
 }
 
-async function source(file) {
+/** The orchestrator's `file`: its main branch's, or the checkout's. */
+export async function source(file) {
   const checkout = process.env.AEGIS_ORCHESTRATOR_DIR;
   if (checkout) return readFileSync(path.join(checkout, file), 'utf8');
   const answer = await fetch(`${SOURCE_URL}/${file}`);

@@ -52,6 +52,11 @@ jobs:
         id: install
         if: ${{ !cancelled() }}
         run: npm ci
+      # As with a route: a key that waits for the orchestrator's push is told
+      # here, and deploy.yml fails on it. It reads YAML with a package.
+      - name: Node configuration check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run node-config:check -- --core-push-may-follow
       # The script tests read the Carbon pipeline files with the yaml
       # package (scripts/carbon-pipelines.test.mjs), so they wait for the
       # install.

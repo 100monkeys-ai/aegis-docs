@@ -111,7 +111,6 @@ spec:
     bootstrap_script: "assets/bootstrap.py"
     default_isolation: docker # docker | inherit (firecracker: planned)
     container_socket_path: "/var/run/docker.sock" # or Podman: /run/user/1000/podman/podman.sock
-    container_network_mode: "aegis-exec-network" # Isolated network for agent containers
     orchestrator_url: "env:AEGIS_ORCHESTRATOR_URL"
     nfs_server_host: "env:AEGIS_NFS_HOST"
     nfs_port: 2049
@@ -282,7 +281,6 @@ spec:
   temporal:
     address: "temporal:7233"
     worker_http_endpoint: "http://temporal-worker:3000"
-    worker_secret: "env:TEMPORAL_WORKER_SECRET"
     namespace: "default"
     task_queue: "aegis-agents"
     max_connection_retries: 30
@@ -590,7 +588,6 @@ Optional. Controls how agent containers are launched.
 | `bootstrap_script`       | string | `assets/bootstrap.py`   | Path to bootstrap script relative to orchestrator binary                                                                                                                                                                                                                                                                                                                                                     |
 | `default_isolation`      | enum   | `inherit`               | `docker` \| `inherit`. With `docker` the daemon checks the container engine at startup and refuses to start if it cannot reach it; with `inherit` it skips that check. Agents run in containers either way; `firecracker` is planned and not yet available. The `docker` value works with both Docker and Podman runtimes — the orchestrator auto-detects the engine from the configured socket.                                                                                                                                                                                                                    |
 | `container_socket_path`  | string | _(platform default)_    | Container runtime socket path. The orchestrator auto-detects whether the socket belongs to Docker or Podman. Common values: `/var/run/docker.sock` (Docker), `/run/user/<UID>/podman/podman.sock` (Podman rootless), `/run/podman/podman.sock` (Podman rootful). If omitted, the orchestrator checks `CONTAINER_HOST`, then `DOCKER_HOST`, then falls back to the platform default (`/var/run/docker.sock`). |
-| `container_network_mode` | string | null                    | Container network name for agent containers. Supports `env:`. Works with both Docker and Podman networks.                                                                                                                                                                                                                                                                                                    |
 | `orchestrator_url`       | string | `http://localhost:8088` | Callback URL reachable from inside agent containers. Supports `env:`.                                                                                                                                                                                                                                                                                                                                        |
 | `nfs_server_host`        | string | null                    | NFS server host as seen by the Docker daemon host OS. Supports `env:`.                                                                                                                                                                                                                                                                                                                                       |
 | `nfs_port`               | u16    | `2049`                  | NFS server port                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -659,7 +656,7 @@ Optional. Defaults to the `local_host` backend.
 | `local_host.mount_point`          | string | `/var/lib/aegis/local-host-volumes` | Host filesystem mount point for local volumes                       |
 | `opendal.provider`                | string | `memory`                            | OpenDAL scheme provider                                             |
 | `opendal.options`                 | map    | `{}`                                | OpenDAL provider options                                            |
-| `git.step_network`                | string | null                                | Container network every git step of a repository binding runs on (clone, fetch, commit, push, a diff or a landing on a volume), never the agents' network; also the network of a workflow `ContainerRun` step with `network_mode: egress`. Supports `env:VAR_NAME`. Absent or empty: git steps run on the step runner's default network, and an `egress` step is refused with "this node has no egress network for steps". |
+| `git.step_network`                | string | null                                | Container network every git step of a repository binding runs on (clone, fetch, commit, push, a diff or a landing on a volume), never the agents' network. Supports `env:VAR_NAME`. Absent or empty: a git step has no network and reaches no git host. |
 
 ---
 
@@ -921,7 +918,6 @@ Optional. Temporal workflow engine configuration for durable workflow execution.
 | ------------------------ | ------ | ----------------------- | --------------------------------------------------------------------------- |
 | `address`                | string | `temporal:7233`         | Temporal gRPC server address                                                |
 | `worker_http_endpoint`   | string | `http://localhost:3000` | HTTP endpoint for Temporal worker callbacks. Supports `env:`.               |
-| `worker_secret`          | string | null                    | Shared secret for authenticating worker callbacks. Supports `env:`.         |
 | `namespace`              | string | `default`               | Temporal namespace                                                          |
 | `task_queue`             | string | `aegis-agents`          | Temporal task queue name                                                    |
 | `max_connection_retries` | i32    | `30`                    | Maximum number of connection retries when establishing the Temporal client. |
@@ -932,7 +928,6 @@ Optional. Temporal workflow engine configuration for durable workflow execution.
 temporal:
   address: "temporal:7233"
   worker_http_endpoint: "http://aegis-runtime:3000"
-  worker_secret: "env:TEMPORAL_WORKER_SECRET"
   namespace: "default"
   task_queue: "aegis-agents"
   max_connection_retries: 30
@@ -1086,7 +1081,7 @@ The five roles below are the **platform topology** primitives for self-hosted AE
 | Role                | Exposes                                                       | Connects To                                                                                            |
 | ------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `controller`        | `NodeClusterService` on `cluster_grpc_port` (default 50056)   | Nothing (it is the authority)                                                                          |
-| `worker`            | `ForwardExecution` stream on `spec.network.grpc_port` (50051) | Controller at `controller_endpoint`                                                                    |
+| `worker`            | `ForwardExecution` stream on `spec.network.grpc_port` (50051) | Controller at `controller.endpoint`                                                                    |
 | `hybrid`            | Both 50051 and 50056                                          | Itself (no external cluster required)                                                                  |
 | `edge`              | Outbound only — daemon dials its controller                   | Controller (or `relay-coordinator`) advertised in the enrollment token's `cep` claim                   |
 | `relay-coordinator` | `NodeClusterService` on `cluster_grpc_port` (default 50056)   | Backed by Postgres / IAM / OpenBao; brokers gRPC streams from `edge` nodes for the controller's tenant |
@@ -1310,7 +1305,6 @@ spec:
     default_provider: ollama
   runtime:
     default_isolation: docker
-    container_network_mode: "env:AEGIS_CONTAINER_NETWORK" # Should resolve to "aegis-exec-network"
     orchestrator_url: "env:AEGIS_ORCHESTRATOR_URL"
     nfs_server_host: "env:AEGIS_NFS_HOST"
     runtime_registry_path: "runtime-registry.yaml"
@@ -1330,7 +1324,6 @@ spec:
   temporal:
     address: "temporal:7233"
     worker_http_endpoint: "http://aegis-runtime:3000"
-    worker_secret: "env:TEMPORAL_WORKER_SECRET"
     namespace: "default"
     task_queue: "aegis-agents"
   cortex:
@@ -1354,7 +1347,7 @@ spec:
 
 ---
 
-## Edge Mode Roles and `spec.edge`
+## Edge Mode Roles and `cluster.edge`
 
 This section is the **platform reference** for the `edge` and `relay-coordinator` cluster roles — the values you set when self-hosting AEGIS and configuring node topology directly. If you are a Zaru SaaS user installing `aegis edge` on your laptop or server, the daemon's `cluster.role` is set automatically by `aegis edge enroll` and the SaaS Relay Coordinator at `relay.myzaru.com` is operated by 100monkeys — see [Edge Host Setup](/docs/zaru/edge-host-setup) for that flow.
 
@@ -1367,7 +1360,7 @@ Two values join the `cluster.role` enum to support edge topologies:
 
 Existing roles (`controller`, `worker`, `hybrid`) accept edge enrollments alongside their existing duties when configured to do so; `relay-coordinator` is the dedicated process for SaaS.
 
-### `spec.edge` (required when `cluster.role: edge`)
+### `cluster.edge` (required when `cluster.role: edge`)
 
 ```yaml
 cluster:

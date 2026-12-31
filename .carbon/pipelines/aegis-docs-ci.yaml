@@ -119,6 +119,8 @@ spec:
             npm run rest-routes:check -- --core-push-may-follow || failed=1
             installed=no; built=no; chromium=no
             if npm ci; then installed=yes; else failed=1; fi
+            # As with a route: a key that waits for core's push fails the deploy.
+            if [ "$installed" = yes ]; then npm run node-config:check -- --core-push-may-follow || failed=1; fi
             if [ "$installed" = yes ]; then npm run scripts:test || failed=1; fi
             if [ "$installed" = yes ]; then
               if NEXT_TELEMETRY_DISABLED=1 npm run build; then built=yes; else failed=1; fi
@@ -160,7 +162,8 @@ spec:
             - preset: npm
             - preset: apt-debian
             # action-table-check.mjs reads the orchestrator's workflow.rs, and
-            # rest-routes-check.mjs its router and handlers.
+            # rest-routes-check.mjs its router and handlers, and
+            # node-config-check.mjs its node_config.rs.
             - { host: raw.githubusercontent.com, ports: [443], protocol: tls }
             # next/font/google fetches Inter at build time.
             - { host: fonts.googleapis.com, ports: [443], protocol: tls }

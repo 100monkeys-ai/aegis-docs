@@ -65,6 +65,7 @@ const CHECKS = [
   'npm run action-table:check',
   'npm run rest-routes:check',
   'npm ci',
+  'npm run node-config:check',
   'npm run scripts:test',
   'npm run build',
   'npx playwright install --with-deps chromium',
@@ -293,6 +294,24 @@ test("the browser check passes a route that waits for the orchestrator's push, a
   assert.ok(check >= 0, 'deploy.yml checks the routes');
   assert.equal(deploy[check].if, "steps.gate.outputs.deploy == 'true'");
   assert.ok(check > deploy.findIndex((step) => step.uses?.startsWith('actions/setup-node@')));
+  assert.ok(check < deploy.findIndex((step) => step.id === 'deploy'), 'before it deploys');
+});
+
+// The same holds for a node configuration key.
+test("the browser check passes a configuration key that waits for the orchestrator's push, and no deploy does", () => {
+  const strict = 'npm run node-config:check';
+  const lenient = `${strict} -- --core-push-may-follow`;
+  assert.ok(command(states('aegis-docs-ci.yaml').BROWSER_CHECK).includes(lenient));
+  const steps = (file, job) => githubWorkflows()[file].jobs[job].steps;
+  assert.ok(steps('browser-check.yml', 'browser-check').some((step) => step.run === lenient));
+
+  assert.ok(command(states('aegis-docs-deploy.yaml').BROWSER_CHECK).includes(`${strict} || failed=1`));
+  const deploy = steps('deploy.yml', 'deploy');
+  const check = deploy.findIndex((step) => step.run === strict);
+  assert.ok(check >= 0, 'deploy.yml checks the keys');
+  assert.equal(deploy[check].if, "steps.gate.outputs.deploy == 'true'");
+  const install = deploy.findIndex((step) => step.run === 'npm ci --ignore-scripts');
+  assert.ok(install >= 0 && install < check, 'it reads YAML with a package, so it installs first');
   assert.ok(check < deploy.findIndex((step) => step.id === 'deploy'), 'before it deploys');
 });
 

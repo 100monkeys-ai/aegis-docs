@@ -194,11 +194,6 @@ runtime:
   #   Podman system (root):     /run/podman/podman.sock
   # Can also be set via CONTAINER_HOST or DOCKER_HOST env vars (see below).
   container_socket_path: "/var/run/docker.sock"
-  # Container network name for agent containers. Must be a separate network
-  # from the platform pods (aegis-network) to prevent container lifecycle
-  # churn from disrupting platform pod routing via Podman/netavark.
-  # Supports env: prefix. Example: "env:AEGIS_CONTAINER_NETWORK"
-  container_network_mode: "aegis-exec-network"
   # URL that agent containers use to call back to the orchestrator.
   # Must be reachable from inside containers, not from the host.
   # Default: http://localhost:8088
@@ -780,7 +775,7 @@ goals:
 # Optional. Controls IAM/OIDC JWT enforcement on the gRPC endpoint.
 # Requires spec.iam to be configured.
 grpc_auth:
-  # Enable JWT validation on all gRPC methods. Default: true
+  # Enable JWT validation on all gRPC methods. Default: false
   enabled: true
   # Methods served without a token, each the full path gRPC serves it at:
   # "/aegis.runtime.v1.AegisRuntime/<Method>" or
@@ -829,8 +824,6 @@ temporal:
   address: "temporal:7233"
   # HTTP endpoint for Temporal worker callbacks. Default: http://localhost:3000
   worker_http_endpoint: "http://aegis-runtime:3000"
-  # Shared secret for authenticating worker callbacks. Supports env:.
-  worker_secret: "env:TEMPORAL_WORKER_SECRET"
   # Temporal namespace. Default: default
   namespace: "default"
   # Temporal task queue. Default: aegis-agents
@@ -989,7 +982,6 @@ Optional. Controls how agent containers are launched.
 | `bootstrap_script`       | string | `assets/bootstrap.py`   | Path to bootstrap script relative to orchestrator binary                                                                                                                                                                          |
 | `default_isolation`      | enum   | `inherit`               | `docker` \| `inherit`. With `docker` the daemon checks the container engine at startup and refuses to start if it cannot reach it; with `inherit` it skips that check. Agents run in containers either way. `firecracker` is planned and not yet available. |
 | `container_socket_path`  | string | _(platform default)_    | Container runtime socket path. Docker: `/var/run/docker.sock`. Podman rootless: `/run/user/<UID>/podman/podman.sock`. Podman system: `/run/podman/podman.sock`. Can be overridden via `CONTAINER_HOST` or `DOCKER_HOST` env vars. |
-| `container_network_mode` | string | null                    | Container network name for agent containers                                                                                                                                                                                       |
 | `orchestrator_url`       | string | `http://localhost:8088` | Callback URL reachable from inside agent containers                                                                                                                                                                               |
 | `nfs_server_host`        | string | null                    | **Critical for volume mounts.** NFS server host as seen by the Docker daemon host OS. See platform table below.                                                                                                                   |
 | `nfs_port`               | u16    | `2049`                  | NFS server port                                                                                                                                                                                                                   |
@@ -1263,7 +1255,6 @@ Optional. Temporal workflow engine configuration for durable workflow execution.
 | ------------------------ | ------ | ----------------------- | --------------------------------------------------------------------------------- |
 | `address`                | string | `temporal:7233`         | Temporal gRPC server address                                                      |
 | `worker_http_endpoint`   | string | `http://localhost:3000` | HTTP endpoint for Temporal worker callbacks. Supports `env:`.                     |
-| `worker_secret`          | string | null                    | Shared secret for authenticating worker callbacks. Supports `env:` and `secret:`. |
 | `namespace`              | string | `default`               | Temporal namespace                                                                |
 | `task_queue`             | string | `aegis-agents`          | Temporal task queue name                                                          |
 | `max_connection_retries` | i32    | `30`                    | Maximum number of connection retries when establishing the Temporal client.       |
