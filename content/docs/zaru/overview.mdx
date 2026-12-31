@@ -55,15 +55,15 @@ Consumer tiers access AEGIS via `aegis.agent.generate` and `aegis.workflow.gener
 
 > **Tier contexts govern the chat surface only.** When a user calls `aegis.task.execute`, the agent container that is spawned does not run under the user's tier context (`zaru-free`, `zaru-pro`, etc.). It runs under the `aegis-system-agent-runtime` context, which grants filesystem access scoped to `/workspace`, shell execution, outbound web access, and aegis read/execution tools. The user's tier context determines whether they are permitted to trigger an execution at all — `aegis-system-agent-runtime` determines what the agent container can do once it is running.
 
-- **Free (`ZaruTier::Free`)** — maps to `"zaru-free"`. Strict rate limits (3 agent executions/min, 20/day). 5-minute execution timeout, 5 max iterations, 2 concurrent executions, 512 MB memory. Limited persistent storage with a configurable volume count.
-- **Pro (`ZaruTier::Pro`)** — maps to `"zaru-pro"`. Full tool access, persistent storage up to 10 GB (30-day TTL), 30-minute timeout, 10 iterations, 10 concurrent executions. Rate limits: 10 agent executions/min, 200/day. BYOK users are exempt from LLM-specific rate limits.
+- **Free (`ZaruTier::Free`)** — maps to `"zaru-free"`. Strict rate limits (3 agent executions/min, 20/day). 5-minute execution timeout, 5 max iterations, 2 concurrent executions, 512 MB memory. 1 GB persistent storage with a configurable volume count.
+- **Pro (`ZaruTier::Pro`)** — maps to `"zaru-pro"`. Full tool access, persistent storage up to 25 GB (30-day TTL), 30-minute timeout, 10 iterations, 10 concurrent executions. Rate limits: 10 agent executions/min, 200/day. BYOK users are exempt from LLM-specific rate limits.
 - **Business (`ZaruTier::Business`)** — maps to `"zaru-business"`. Same tool access as Pro. Adds colony support with 5 included seats, dedicated node option, custom agent and workflow manifests, and audit logs with 90-day retention. 50 GB storage, 4-hour timeout, 25 concurrent executions. Rate limits: 30 agent executions/min, 1,000/day. Limits are customizable per-tenant.
 - **Enterprise (`ZaruTier::Enterprise`)** — maps to `"zaru-enterprise"`. Same tool access. Adds self-hosted and air-gapped deployment, SAML federation, and a full audit trail with 365-day retention. 100 GB storage, 24-hour timeout, 50 concurrent executions. Rate limits: 100 agent executions/min, 10,000/day. All limits are fully customizable per-tenant and per-user.
 
 | Capability               | Free             | Pro    | Business | Enterprise |
 | ------------------------ | ---------------- | ------ | -------- | ---------- |
 | Tool access              | Slightly reduced | Full   | Full     | Full       |
-| Persistent storage       | Limited          | 10 GB  | 50 GB    | 100 GB     |
+| Persistent storage       | 1 GB             | 25 GB  | 50 GB    | 100 GB     |
 | Max execution timeout    | 5 min            | 30 min | 4 hours  | 24 hours   |
 | Concurrent executions    | 2                | 10     | 25       | 50         |
 | Agent executions/min     | 3                | 10     | 30       | 100        |
