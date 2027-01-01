@@ -2031,14 +2031,22 @@ A node that is not registered answers `404`. `aegis:readonly` is shown `metadata
 
 | Route | Answer |
 | ----- | ------ |
-| `GET /v1/admin/tenants?limit=&offset=` | An array of the tenants, by slug: `slug`, `display_name`, `status`, `kind`, `created_at` and `updated_at`. `limit` is 200 unless given, at most 1,000. |
-| `GET /v1/admin/tenants/{slug}` | One tenant, with the `tier` it is held to and that tier's `max_concurrent_executions`, `max_agents` and `max_storage_gb`. |
+| `GET /v1/admin/tenants?limit=&offset=` | An array of the tenants, by slug: `slug`, `display_name`, `status`, `kind`, `created_at`, `updated_at`, the `tier` each is held to, and its use: `current_executions` (agent runs that are pending or running), `current_agents` and `storage_reserved_bytes` (what is set aside for its people's volumes). A value that could not be read is `null`, never 0. `limit` is 200 unless given, at most 1,000. |
+| `GET /v1/admin/tenants/{slug}` | One tenant, with the same fields, its tier's `max_concurrent_executions`, `max_agents` and `max_storage_gb` (`null` where there is no limit), and `model_use`. |
+| `GET /v1/admin/tenants/{slug}/storage` | What the files in its people's volumes take, measured now: `{"volumes", "unread", "used_bytes"}`. `unread` is how many volumes could not be measured; `used_bytes` is `null` when none could. |
+| `GET /v1/admin/tenants/{slug}/users?limit=&offset=` | An array of its users: `user_id`, `role` and `since`. |
+| `GET /v1/admin/tenants/{slug}/agents?limit=&offset=` | An array of its agents: `id`, `name`, `status`, `created_at` and `updated_at`. |
+| `GET /v1/admin/tenants/{slug}/executions?limit=&offset=` | An array of its agent and workflow runs: `id`, `kind` (`agent` or `workflow`), `name`, `status`, `started_at` and `completed_at`. |
 | `GET /v1/admin/tenants/{slug}/plan` | The plan a team was given by hand, `{"tenant", "team", "team_status", "plan", "history"}`; `plan` is `null` when none holds now. |
 | `PUT /v1/admin/tenants/{slug}/plan` | Give a team a plan until a day, with `{"tier", "until", "reason"}`: `tier` is `business` or `enterprise`, `until` a date within twelve months. It replaces the one that holds. `aegis:admin` and `aegis:operator`. `{"plan", "replaced", "team_status"}`. |
 | `DELETE /v1/admin/tenants/{slug}/plan` | End it early, with `{"reason"}`. The same roles. `{"ended", "team_status"}`, or `404` `no_given_plan`. |
 | `GET /v1/admin/team-plans` | Every given plan that holds now, `{"plans"}`, the first to end first. |
 | `GET /v1/admin/team-plan-ends` | The teams nothing pays for, `{"ends"}`: each its `tenant_id`, `team`, `team_status`, and the days its plan `ended_on` and it `closes_on`. |
 | `GET /v1/admin/customer-payments` | Each customer's subscription as the orchestrator keeps it beside what Stripe says, `{"payments", "stripe_error", "cut_short", "test_mode"}`. Those that differ come first. |
+
+`model_use` is `{"tokens", "calls", "since", "window_days"}`, as the monthly rate limits count them: each person's 30 days begin with their first call, `since` is the start of the oldest window still open, and calls on a person's own provider key are not counted. It is `null` when it could not be read.
+
+For a tenant's users, agents and executions, `limit` is 50 unless given, at most 200.
 
 A payment holds `tenant_id`, `customer`, `kept`, `at_stripe`, `differs` and `refusal`. `differs` lists what is not the same, and is empty when all is. `refusal` is the last refused payment of an open invoice, or `null`. `stripe_error` says why nothing is compared when Stripe did not answer.
 
