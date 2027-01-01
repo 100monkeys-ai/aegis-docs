@@ -25,7 +25,7 @@ exists**. It does not merge multiple files.
 
 | Order | Location | Notes |
 |---|---|---|
-| 1 | Path in `SEAL_GATEWAY_CONFIG_PATH` | Explicit override. A path where no file exists is skipped, and the search goes on. |
+| 1 | Path in `SEAL_GATEWAY_CONFIG_PATH` | Explicit override. When it is set and the file cannot be read, the gateway does not start. |
 | 2 | `./seal-gateway-config.yaml` | Working directory of the process. |
 | 3 | `~/.aegis/seal-gateway-config.yaml` | Per-user config on Unix and macOS. |
 | 4 | `/etc/aegis/seal-gateway-config.yaml` (Unix) | System-wide on Linux, BSDs, macOS. |
@@ -38,9 +38,10 @@ key values under `spec.auth` have no default, and without them it refuses to
 start.
 
 <Callout type="info">
-A wrong <code>SEAL_GATEWAY_CONFIG_PATH</code> does not stop the gateway: it
-goes on to the next location. Check the log line at startup, which names the
-file it loaded or says that it found none.
+A wrong <code>SEAL_GATEWAY_CONFIG_PATH</code> stops the gateway at startup, and
+the error names the path. Unset or blank, the gateway searches the other
+locations; the log line at startup names the file it loaded or says that it
+found none.
 </Callout>
 
 ---
