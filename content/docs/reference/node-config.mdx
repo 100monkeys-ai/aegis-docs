@@ -371,7 +371,7 @@ spec:
   observability:
     logging:
       level: info
-      format: json
+      format: json                                  # default: text
       # ── OTLP Log Export ─────────────────────────────────────────
       # Set otlp_endpoint to start shipping logs to any OpenTelemetry-compatible
       # backend (Grafana Cloud, Datadog, self-hosted OTEL Collector, etc.).
@@ -399,8 +399,6 @@ spec:
       bind_address: "127.0.0.1"
       port: 9091
       path: "/metrics"
-    tracing:
-      enabled: false
 ```
 
 ---
@@ -1111,9 +1109,9 @@ Optional.
 
 | Key                                   | Type   | Default              | Env Override              | Description                                                                                                                                                                                                                                     |
 | ------------------------------------- | ------ | -------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `logging.level`                       | enum   | `info`               | `RUST_LOG`                | `error` \| `warn` \| `info` \| `debug` \| `trace`                                                                                                                                                                                               |
-| `logging.format`                      | enum   | `json`               | `AEGIS_LOG_FORMAT`        | `json` \| `text`                                                                                                                                                                                                                                |
-| `logging.file`                        | string | null                 | —                         | Log file path. Omit to write to stdout.                                                                                                                                                                                                         |
+| `logging.level`                       | enum   | `info`               | `RUST_LOG`, `AEGIS_LOG_LEVEL` | `error` \| `warn` \| `info` \| `debug` \| `trace`                                                                                                                                                                                               |
+| `logging.format`                      | enum   | `text`               | `AEGIS_LOG_FORMAT`        | `json` \| `text`                                                                                                                                                                                                                                |
+| `logging.file`                        | string | null                 | —                         | A file the log is added to, besides stdout. Its directory must exist. Nothing rotates it.                                                                                                                                                                                                         |
 | `logging.otlp_endpoint`               | string | null                 | `AEGIS_OTLP_ENDPOINT`     | OTLP collector endpoint. Setting this value enables OTLP log export. Omit or `null` to disable.                                                                                                                                                 |
 | `logging.otlp_protocol`               | enum   | `grpc`               | `AEGIS_OTLP_PROTOCOL`     | `grpc` \| `http`. `grpc` uses port 4317 (default); `http` uses port 4318 with Protobuf over HTTP/1.1.                                                                                                                                           |
 | `logging.otlp_headers`                | map    | `{}`                 | `AEGIS_OTLP_HEADERS`      | Key-value HTTP/gRPC metadata headers sent on every export RPC (e.g. `Authorization`, `api-key`). Values support `env:` prefixes. When set via env var, use comma-separated `key=value` pairs: `Authorization=Bearer token,x-scope-orgid=12345`. |
@@ -1126,6 +1124,12 @@ Optional.
 | `logging.tls.verify`                  | bool   | `true`               | —                         | Whether to verify the OTLP endpoint's TLS certificate. Set `false` only for development.                                                                                                                                                        |
 | `logging.tls.ca_cert_path`            | string | null                 | —                         | Path to a custom CA certificate PEM for self-signed OTLP backends.                                                                                                                                                                              |
 
+`level`, `format` and `file` set the log of the daemon (`aegis --daemon`), which reads them when it starts. Other commands print text to stdout.
+
+- The level is the first of these that is set: `RUST_LOG`, `--log-level` or `AEGIS_LOG_LEVEL`, `logging.level`. Otherwise it is `info`.
+- The format is `AEGIS_LOG_FORMAT` if it is set, then `logging.format`. Otherwise it is `text`.
+- A value that cannot be applied does not stop the daemon. It logs a warning that names the value, and uses the next one in the order.
+
 #### `metrics`
 
 | Key                    | Type   | Default     | Description                                                                                                                                                                                                                                         |
@@ -1134,12 +1138,6 @@ Optional.
 | `metrics.bind_address` | string | `127.0.0.1` | Network interface the Prometheus exporter binds. Defaults to loopback to prevent unauthenticated network exposure of internal counters and labels. Set a non-loopback address only when the endpoint is fronted by an authenticating reverse proxy. |
 | `metrics.port`         | u16    | `9091`      | Prometheus metrics exposition port                                                                                                                                                                                                                  |
 | `metrics.path`         | string | `/metrics`  | HTTP path for scraping                                                                                                                                                                                                                              |
-
-#### `tracing`
-
-| Key               | Type | Default | Description                                  |
-| ----------------- | ---- | ------- | -------------------------------------------- |
-| `tracing.enabled` | bool | `false` | Enable distributed tracing via OpenTelemetry |
 
 ---
 

@@ -867,10 +867,11 @@ seal_gateway:
 observability:
   logging:
     # Log level: error | warn | info | debug | trace. Default: info
+    # Override: RUST_LOG, then --log-level or AEGIS_LOG_LEVEL
     level: info
-    # Output format: json | text. Default: json
+    # Output format: json | text. Default: text. Override: AEGIS_LOG_FORMAT
     format: json
-    # Log file path. Omit to write to stdout.
+    # A file the log is added to, besides stdout. Nothing rotates it.
     file: null
     # ── OTLP Log Export ──────────────────────────────────────────────
     # Set to ship logs to Grafana Cloud, Datadog, or a self-hosted OTEL Collector.
@@ -897,9 +898,6 @@ observability:
     port: 9091
     # HTTP path for scraping. Default: /metrics
     path: "/metrics"
-  tracing:
-    # Enable distributed tracing via OpenTelemetry. Default: false
-    enabled: false
 ```
 
 ---
@@ -1325,9 +1323,9 @@ Optional.
 
 | Key                                        | Type   | Default              | Env Override              | Description                                                                                                                                      |
 | ------------------------------------------ | ------ | -------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `logging.level`                            | enum   | `info`               | `RUST_LOG`                | `error` \| `warn` \| `info` \| `debug` \| `trace`                                                                                                |
-| `logging.format`                           | enum   | `json`               | `AEGIS_LOG_FORMAT`        | `json` \| `text`                                                                                                                                 |
-| `logging.file`                             | string | null                 | —                         | Log file path. Omit to write to stdout.                                                                                                          |
+| `logging.level`                            | enum   | `info`               | `RUST_LOG`, `AEGIS_LOG_LEVEL` | `error` \| `warn` \| `info` \| `debug` \| `trace`                                                                                                |
+| `logging.format`                           | enum   | `text`               | `AEGIS_LOG_FORMAT`        | `json` \| `text`                                                                                                                                 |
+| `logging.file`                             | string | null                 | —                         | A file the log is added to, besides stdout. Its directory must exist. Nothing rotates it.                                                                                                          |
 | `logging.otlp_endpoint`                    | string | null                 | `AEGIS_OTLP_ENDPOINT`     | OTLP collector endpoint. Setting this enables OTLP log export.                                                                                   |
 | `logging.otlp_protocol`                    | enum   | `grpc`               | `AEGIS_OTLP_PROTOCOL`     | `grpc` \| `http`                                                                                                                                 |
 | `logging.otlp_headers`                     | map    | `{}`                 | `AEGIS_OTLP_HEADERS`      | Key-value headers sent with every OTLP export RPC. Values support `env:` and `secret:` prefixes. Env var uses comma-separated `key=value` pairs. |
@@ -1340,6 +1338,8 @@ Optional.
 | `logging.tls.verify`                  | bool   | `true`               | —                         | Verify OTLP endpoint TLS certificate                                                                                                             |
 | `logging.tls.ca_cert_path`            | string | null                 | —                         | Custom CA certificate for self-signed backends                                                                                                   |
 
+Which value applies when several are set is in the [node configuration reference](/docs/reference/node-config#logging).
+
 #### `metrics`
 
 | Key               | Type   | Default    | Description                        |
@@ -1347,12 +1347,6 @@ Optional.
 | `metrics.enabled` | bool   | `true`     | Enable Prometheus metrics          |
 | `metrics.port`    | u16    | `9091`     | Prometheus metrics exposition port |
 | `metrics.path`    | string | `/metrics` | HTTP path for scraping             |
-
-#### `tracing`
-
-| Key               | Type | Default | Description                                  |
-| ----------------- | ---- | ------- | -------------------------------------------- |
-| `tracing.enabled` | bool | `false` | Enable distributed tracing via OpenTelemetry |
 
 ---
 

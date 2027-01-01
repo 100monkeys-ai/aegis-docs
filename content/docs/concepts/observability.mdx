@@ -1,13 +1,13 @@
 ---
 title: Observability
-description: Platform-wide structured logging, metrics, and tracing built on OpenTelemetry.
+description: The logs and metrics AEGIS services give you, and how to collect them.
 ---
 
 # Observability
 
-AEGIS treats observability as a first-class concern. Every service in the platform — the orchestrator, the SEAL gateway, Cortex, the temporal worker, the edge daemons — emits structured logs, metrics, and distributed traces in a single consistent shape. The shared substrate is **OpenTelemetry**: services produce OTLP signals, ship them to a collector, and from there fan them out to whatever backend you have wired up (Loki, Prometheus, Tempo, Grafana, Datadog, and so on).
+Every AEGIS service writes a log. The orchestrator can also export its log over **OpenTelemetry** (OTLP) to a collector, which passes it on to the backend you run (Loki, Grafana Cloud, Datadog, and so on), and it serves its metrics to Prometheus.
 
-Because everything speaks OTLP, you do not have to instrument each component differently. A single trace can follow a request from a webhook hitting the gateway, through a workflow execution, into a tool call, and back out — across process boundaries and across nodes. Logs and metrics share the same trace IDs, so you can pivot between "what happened" and "how long did it take" without leaving the dashboard.
+To follow one run, search the logs for its `execution_id`. AEGIS does not export distributed traces.
 
 Sensitive values — secrets, tokens, signed envelopes, credential payloads — are redacted automatically before they ever leave the service. You get the visibility without the leakage.
 
@@ -15,9 +15,9 @@ Sensitive values — secrets, tokens, signed envelopes, credential payloads — 
 
 ## Key ideas
 
-- **OpenTelemetry-native** — every service exports OTLP logs, metrics, and traces in a uniform format.
-- **Structured logging** — JSON logs with trace and span correlation, ready to query without parsing tricks.
-- **Distributed tracing** — single traces span ingestion, orchestration, tool calls, and edge dispatch.
+- **Log export over OTLP** — the orchestrator sends its log to any OpenTelemetry collector.
+- **Structured logging** — the orchestrator logs as text or, with one setting, as one JSON object per line.
+- **Metrics for Prometheus** — the orchestrator serves counters and latencies on its own port.
 - **Automatic redaction** — secrets and signed envelope payloads are scrubbed before export.
 - **Backend-agnostic** — point the collector at whatever stack you already run.
 

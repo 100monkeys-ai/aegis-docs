@@ -18,7 +18,7 @@ The `pod-observability` pod in [aegis-deploy](https://github.com/100monkeys-ai/a
 | Component           | Version | Port                                               | Purpose                                       |
 | ------------------- | ------- | -------------------------------------------------- | --------------------------------------------- |
 | **otelcol-contrib** | 0.99    | 4317 (OTLP gRPC), 4318 (OTLP HTTP), 13133 (health) | OTLP fan-out — logs to Loki, traces to Jaeger |
-| **Jaeger**          | 1.55    | 16686 (UI)                                         | Distributed tracing                           |
+| **Jaeger**          | 1.55    | 16686 (UI)                                         | Traces of your own services; AEGIS sends none |
 | **Prometheus**      | 2.51    | 9090                                               | Metrics collection and alerting               |
 | **Grafana**         | 10.4    | 3300                                               | Dashboards and visualization                  |
 | **Loki**            | 3.0     | 3100                                               | Log aggregation                               |
@@ -105,7 +105,7 @@ Promtail scrapes all Podman container logs from `/var/log/podman-containers/` an
 
 ## Log Levels
 
-AEGIS uses Rust's `RUST_LOG` environment variable, which accepts a comma-separated list of level directives:
+The daemon's level is `spec.observability.logging.level` in the node configuration, `info` by default. `--log-level` or `AEGIS_LOG_LEVEL` goes before it, and `RUST_LOG` goes before both. `RUST_LOG` accepts a comma-separated list of level directives, so it can also set the level of one part:
 
 | Level   | Usage                                                                                      |
 | ------- | ------------------------------------------------------------------------------------------ |
@@ -143,34 +143,56 @@ Directive syntax: `[crate::path=]level[,...]`. Omitting the crate path sets a gl
 
 ## Log Formats
 
-AEGIS supports two output formats controlled at startup:
+The daemon logs in one of two formats, chosen when it starts:
 
-### Pretty (default for development)
+### Text (default)
 
 Human-readable colored text. Suitable for local development and `docker logs`:
 
 ```
-2026-01-15T10:23:45.123Z  INFO aegis_orchestrator: Starting gRPC server on 0.0.0.0:50051
-2026-01-15T10:23:46.200Z  INFO aegis_orchestrator: Connected to Cortex gRPC service url=http://cortex:50052
-2026-01-15T10:23:47.001Z  WARN aegis_orchestrator: Started with NO LLM providers configured. Agent execution will fail!
+2026-01-15T10:23:45.123456Z  INFO Starting gRPC server on 0.0.0.0:50051
+2026-01-15T10:23:46.200112Z  INFO Connected to Cortex gRPC service url=http://cortex:50052
+2026-01-15T10:23:47.001345Z  WARN Started with NO LLM providers configured. Agent execution will fail!
 ```
 
-### JSON (production)
+### JSON
 
-Newline-delimited JSON; parseable by log aggregators:
+One JSON object per line, for log aggregators:
 
 ```json
-{"timestamp":"2026-01-15T10:23:45.123Z","level":"INFO","target":"aegis_orchestrator","message":"Starting gRPC server on 0.0.0.0:50051"}
-{"timestamp":"2026-01-15T10:23:46.200Z","level":"INFO","target":"aegis_orchestrator","fields":{"url":"http://cortex:50052"},"message":"Connected to Cortex gRPC service"}
+{"timestamp":"2026-01-15T10:23:45.123456Z","level":"INFO","fields":{"message":"Starting gRPC server on 0.0.0.0:50051"},"target":"aegis_orchestrator::daemon::server"}
+{"timestamp":"2026-01-15T10:23:46.200112Z","level":"INFO","fields":{"message":"Connected to Cortex gRPC service","url":"http://cortex:50052"},"target":"aegis_orchestrator::daemon::server"}
 ```
 
-Enable JSON format by setting the `AEGIS_LOG_FORMAT` environment variable:
+Set it in the node configuration:
+
+```yaml
+spec:
+  observability:
+    logging:
+      format: json
+```
+
+Or with the environment variable `AEGIS_LOG_FORMAT`, which goes before the configuration:
 
 ```bash
 AEGIS_LOG_FORMAT=json
 ```
 
-If unset or set to any other value, the pretty format is used.
+The values are `json` and `text`. The daemon warns about any other value when it starts, and does not apply it.
+
+### Log file
+
+The daemon always logs to stdout. With `spec.observability.logging.file` it also adds each line to a file, in the same format and without colors:
+
+```yaml
+spec:
+  observability:
+    logging:
+      file: /var/log/aegis/daemon.log
+```
+
+The file's directory must exist. If the file cannot be opened, the daemon says so and logs to stdout alone. AEGIS does not rotate the file. It keeps the file open, so use a method that truncates it in place, such as `copytruncate` of `logrotate`.
 
 ---
 
@@ -186,7 +208,7 @@ Many log events include structured key-value fields alongside the message. These
 | `err`          | Error events              | Error description             |
 | `agent_id`     | Agent lifecycle           | UUID of the agent             |
 
-When using JSON format, structured fields appear as keys in the JSON object under `"fields"`.
+In the JSON format, structured fields and the message are keys of the object `"fields"`.
 
 ---
 
@@ -232,9 +254,9 @@ SEAL policy violations always produce `WARN` log entries with structured fields 
   "fields": {
     "execution_id": "a1b2...",
     "tool_name": "fs.delete",
-    "violation": "ToolExplicitlyDenied"
-  },
-  "message": "SEAL tool call blocked"
+    "violation": "ToolExplicitlyDenied",
+    "message": "SEAL tool call blocked"
+  }
 }
 ```
 
@@ -572,7 +594,7 @@ The metrics endpoint is **unauthenticated** by design, following standard Promet
 
 ## Edge Daemon Telemetry
 
-Edge daemons participate in the platform's OpenTelemetry pipeline. When the daemon's config file includes an OTLP exporter pointing at your collector (`otel.example.com:4317` in SaaS), it ships logs and traces back over the same TLS connection budget as its gRPC stream.
+Edge daemons participate in the platform's OpenTelemetry pipeline. When the daemon's config file includes an OTLP exporter pointing at your collector (`otel.example.com:4317` in SaaS), it ships its logs there.
 
 ```yaml
 # In ~/.aegis/edge/aegis-config.yaml
@@ -595,9 +617,5 @@ If the network blocks OTLP egress, the daemon falls back to local logs:
 ### Edge-specific metrics
 
 A relay serves the `aegis_relay_*` metrics: connected edge nodes, messages forwarded, forwarding latency and failed handshakes. See the [metrics reference](/docs/reference/metrics#edge-relay). There are no metrics per tenant, per edge tool or per fleet run; for the state of one host, use `aegis edge ls` or Zaru.
-
-### Trace correlation across fleet runs
-
-A fleet run starts one trace at the dispatcher; per-node `InvokeTool` calls each open a span; each daemon nests its tool-execution span under the per-node span. Searching for the `fleet_command_id` in your tracing UI surfaces the full distributed picture.
 
 For day-2 operational patterns including alerting, see [edge operational patterns](/docs/deployment/edge-operational-patterns).

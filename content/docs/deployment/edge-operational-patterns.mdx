@@ -49,9 +49,9 @@ There are no metrics per host, per tool or per fleet run. For the state of one h
 
 ---
 
-## Log and trace collection
+## Log collection
 
-The daemon emits structured logs and OpenTelemetry traces. Collection paths differ by deployment shape but the data shape is consistent.
+The daemon logs as text. Where the log is depends on the platform.
 
 ### Log destinations
 
@@ -61,11 +61,11 @@ The daemon emits structured logs and OpenTelemetry traces. Collection paths diff
 | macOS (launchd)           | `~/.aegis/edge/logs/aegis-edge.{out,err}.log`             |
 | Windows (NSSM)            | `%USERPROFILE%\.aegis\edge\logs\aegis-edge.{out,err}.log` |
 
-Logs are JSON-formatted by default. Each line carries `timestamp`, `level`, `node_id`, `tenant_id`, `command_id` (where applicable), and event fields.
+Each line carries a timestamp, a level, the message and the event's fields.
 
 ### Streaming logs back to AEGIS
 
-If the daemon's config file includes an OTLP exporter pointing at your platform's collector (typically `otel.example.com:4317`), the daemon ships logs and traces back automatically. Same shape as orchestrator and worker telemetry; same retention, same alerts.
+If the daemon's config file includes an OTLP exporter pointing at your platform's collector (typically `otel.example.com:4317`), the daemon ships its logs there.
 
 ```yaml
 # In ~/.aegis/edge/aegis-config.yaml
@@ -78,10 +78,6 @@ spec:
 ```
 
 Network policy permitting, the OTLP egress reuses the daemon's existing TLS connection budget. If your network blocks OTLP egress, the daemon falls back to local logs and you ship them out-of-band.
-
-### Trace correlation
-
-Every dispatched command carries an inherited trace context. A fleet run starts one trace at the dispatcher, fans out one span per per-node command, and each daemon nests its tool execution under that span. Searching for the `fleet_command_id` in your tracing UI surfaces the full distributed picture.
 
 ---
 
