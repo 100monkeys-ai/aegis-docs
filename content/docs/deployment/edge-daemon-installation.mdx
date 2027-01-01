@@ -24,13 +24,13 @@ This page is the deployment-reference view of the daemon binary and its host ser
 
 ## Binary install
 
-### Linux (x86_64, aarch64)
+### Linux (x86_64)
 
 ```bash
-curl -fsSL https://get.100monkeys.ai | bash
+curl -fsSL https://get.100monkeys.ai | AEGIS_CLI_ONLY=1 bash
 ```
 
-The installer drops `aegis` into `/usr/local/bin` (or `~/.local/bin` if running unprivileged). Verify:
+`AEGIS_CLI_ONLY=1` installs the program alone. Without it, the installer also installs Docker and starts a whole local AEGIS. It runs on Ubuntu and Debian, asks for `sudo`, and puts `aegis` into `/usr/local/bin`. Verify:
 
 ```bash
 aegis --version
@@ -72,40 +72,36 @@ Path: `~/.config/systemd/user/aegis-edge.service`
 ```ini
 [Unit]
 Description=AEGIS Edge Daemon
-Documentation=https://docs.100monkeys.ai/docs/deployment/edge-daemon-installation
+Documentation=https://github.com/100monkeys-ai/aegis-orchestrator
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=notify
-ExecStart=%h/.local/bin/aegis edge run --config %h/.aegis/edge/aegis-config.yaml
+Type=simple
+ExecStart=/usr/local/bin/aegis edge daemon --state-dir %h/.aegis/edge
 Restart=on-failure
-RestartSec=5
-TimeoutStartSec=30
+RestartSec=5s
 
 # Hardening
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=%h/.aegis/edge
+ProtectHome=tmpfs
+ReadWritePaths=-%h/.aegis/edge
+BindReadOnlyPaths=-%t/podman -%t/docker.sock
 ProtectKernelTunables=true
 ProtectKernelModules=true
-ProtectKernelLogs=true
 ProtectControlGroups=true
-RestrictNamespaces=true
-RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
-MemoryDenyWriteExecute=true
-SystemCallArchitectures=native
 
-# Resource hints (override per host as needed)
-LimitNOFILE=65535
+LimitNOFILE=65536
 
 [Install]
 WantedBy=default.target
 ```
+
+`ExecStart` names the `aegis` that installed the unit. `ProtectHome=tmpfs` hides the home directories and `/run/user` from the daemon. It sees its own state directory and, for a [machine that runs builds](/docs/zaru/build-machine-setup), the socket of your rootless Podman or Docker. If that socket appears only after the daemon has started, restart the daemon.
 
 Enable lingering so the unit keeps running across logout:
 

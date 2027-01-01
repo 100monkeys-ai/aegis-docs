@@ -1,0 +1,123 @@
+---
+title: Build Machine Setup
+description: Set up a Linux machine of your own, WSL included, that runs your workspace's pipelines in rootless containers, and name it in a pipeline file.
+---
+
+# Build Machine Setup
+
+A build machine is an [edge host](/docs/zaru/edge-host-setup) that also runs the container steps of your workspace's pipelines. This page takes a Linux machine, or Linux under WSL 2, from nothing to its first run.
+
+import { Callout } from "fumadocs-ui/components/callout";
+
+<Callout type="warn">
+Whoever can start a run in the workspace can run code in a container on this machine, and the secrets and files that a step uses are sent to it. Use a machine you can afford to lose.
+</Callout>
+
+## 1. Prepare the machine
+
+Work as the user the builds are to run as, signed in as that user. A shell opened with `sudo` or `su` has no session of its own, and the container engine is not found from it.
+
+**In WSL,** systemd has to run. `/etc/wsl.conf` needs these lines:
+
+```ini
+[boot]
+systemd=true
+```
+
+If you had to add them, run `wsl --shutdown` in Windows and open Linux again. This ends everything that runs in WSL.
+
+**Install Podman** and give your user what a rootless engine needs:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y podman uidmap
+
+# Each must print a line for your user.
+grep "^$USER:" /etc/subuid /etc/subgid
+
+# The engine listens for the edge daemon.
+systemctl --user enable --now podman.socket
+
+# Your services go on when you log out.
+sudo loginctl enable-linger "$USER"
+```
+
+If one of the two files has no line for your user, add a range that no other user has, then let Podman read it:
+
+```bash
+sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$USER"
+podman system migrate
+```
+
+Check that the engine is rootless and that its socket is there:
+
+```bash
+podman info --format '{{.Host.Security.Rootless}} cgroups {{.Host.CgroupsVersion}}'   # true cgroups v2
+ls "$XDG_RUNTIME_DIR/podman/podman.sock"
+```
+
+Rootless Docker 28 or newer works too. An engine that runs as root is refused.
+
+**With cgroups v1,** which WSL may use, builds run, but a rootless engine cannot hold a step to the CPU and memory its `resources` name. One step can then take all the memory of the machine.
+
+## 2. Install the program
+
+```bash
+curl -fsSL https://get.100monkeys.ai | AEGIS_CLI_ONLY=1 bash
+```
+
+`AEGIS_CLI_ONLY=1` installs the `aegis` program alone. Without it, the installer also installs Docker and starts a whole local AEGIS, which a build machine does not need.
+
+## 3. Enroll it
+
+1. In Zaru, open **Vault → Edge Hosts** and click **Enroll host**.
+2. Under **Tenant**, pick the workspace whose pipelines the machine is to run. For a team you have to be an owner or admin.
+3. Tick **Runs builds**. Under **Labels**, give the labels a pipeline will pick the machine by, such as `linux`. They become the tags of the machine.
+4. Click **Issue Token**, run the command it shows on the machine, and paste the token when the command asks. What you paste is not shown.
+
+```bash
+aegis edge enroll
+```
+
+The answer has the line `runs_builds: yes`. The daemon now runs as a service of your user.
+
+If no rootless engine answers, the command names each one it asked and why it is not used. The machine is not enrolled then, and the token is still good: mend what it says and run the command again before the token expires.
+
+## 4. Name it in a pipeline
+
+One machine can be named by its labels. For more than one, make an [edge group](/docs/zaru/edge-tag-and-group-management) and name the group. Each container step of the pipeline gets the same two fields:
+
+```yaml example=excerpt reason="part of a workflow manifest"
+TEST:
+  kind: ContainerRun
+  name: test
+  image: "node:24"
+  command: ["npm", "test"]
+  placement: edge
+  edge:
+    group: our builders
+    or_hosted: true
+  transitions: []
+```
+
+- **A run is on one machine as a whole.** When one container step names a machine, all of them have to.
+- **A machine takes one run at a time.** Other runs wait for it, for 24 hours at most.
+- **`or_hosted: true`** lets the hosted servers take a run when no machine that fits has been connected for five minutes. They do not take one that waits for a busy machine.
+- **Not on a build machine:** a step with `artifacts` or `registry_credentials`, and a state that builds an image. A pipeline with one of these is refused at its start. Put those steps in a pipeline of their own.
+- **A `cache` is not used there.** The step runs without it, and its log says so.
+
+## If it does not work
+
+| What you see | What it is |
+| --- | --- |
+| `aegis edge enroll` says `XDG_RUNTIME_DIR` is not set | The shell is not a login session of your user, or systemd does not run. See step 1. |
+| The installer names another `aegis`, or `aegis edge enroll` does not ask for the token | An older `aegis` stands earlier in your `PATH`. `type -a aegis` lists them all. |
+| The host is connected, and a run says that it does not run containers | The engine did not answer when the daemon started. Start `podman.socket`, then run `aegis edge service restart`. |
+| The host goes offline when nobody uses the machine | Lingering is off: `loginctl show-user "$USER" --property=Linger`. In WSL, Windows may also have stopped Linux; the host is connected again once Linux runs. |
+| Steps fail before they start, and their images are not pulled | Your user has no range in `/etc/subuid` or `/etc/subgid`. See step 1. |
+
+The daemon's log: `aegis edge service logs --follow`.
+
+## Stop taking builds
+
+Set `spec.cluster.edge.runner: false` in `~/.aegis/edge/aegis-config.yaml` and run `aegis edge service restart`. The machine stays an edge host and takes no more runs. To remove it altogether, see [Decommissioning a host](/docs/zaru/edge-host-setup#decommissioning-a-host).
