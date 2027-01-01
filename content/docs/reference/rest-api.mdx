@@ -2021,6 +2021,7 @@ These routes reach every tenant, so they serve operators only. Every operator ro
 | ----- | ------ |
 | `GET /v1/admin/nodes?limit=&offset=` | An array of the registered nodes, the first registered first: `node_id`, `hostname`, `role`, `registry_status`, `software_version`, `metadata`, `config_version`, `registered_at` and `decommissioned_at`. `limit` is 200 unless given, at most 1,000. |
 | `GET /v1/admin/nodes/{node_id}` | One node, with its `config_assignments`. |
+| `GET /v1/admin/nodes/{node_id}/local-yaml` | The configuration file the node read at its start, `{"node_id", "content", "loaded_at"}`. The node itself is asked, and it hides every value that may be secret. `content` and `loaded_at` are `null` for a node that started without a file; a node that does not answer is a `503` with the error `node_does_not_answer`. |
 | `DELETE /v1/admin/nodes/{node_id}` | Decommission the node, as the next route does. |
 | `POST /v1/cluster/nodes/{node_id}/decommission` | Take the node out of the cluster. The registry keeps it, and it joins again only after a recommission. `aegis:admin` and `aegis:operator`. `{"node_id", "hostname", "registry_status", "decommissioned_at"}`. |
 | `POST /v1/cluster/nodes/{node_id}/recommission` | Let it join again. The same roles and the same answer. |
