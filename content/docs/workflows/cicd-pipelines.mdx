@@ -284,6 +284,13 @@ The step reaches only the hosts its `network` names. It has no Docker daemon, so
 
 A personal (consumer) tenant's path must sit under `users/<your tenant>/`, because personal tenants share one store.
 
+In a **team's workspace**, these rules hold for a step and for a [service](/docs/reference/workflow-manifest#a-states-services-services):
+
+- **Who can use a login.** A run that the team's owner or an admin started, or one started by a workload identity of the team. A run that another member started is refused before its container starts. Steps that name no login run as usual.
+- **Which login.** One that belongs to the team. A path under `users/` is refused, because each member's own credentials are kept there.
+
+In any workspace, a proposed run uses no login. A login stored under `secrets/` that is scoped to a deploy environment is used only by a state in that [environment](/docs/reference/workflow-manifest#a-states-deploy-environment-environment).
+
 The `env:<NAME>` form reads the orchestrator's own environment, so only the platform's own runs may use it. A tenant's step that names it is refused.
 
 ---
@@ -527,7 +534,7 @@ BUILD:
       target: FAILED
 ```
 
-Store the registry credential in the secrets vault and reference it with the `secret:` prefix. The orchestrator resolves the credential at runtime and never exposes it to the container process environment or logs.
+Store the registry credential in the secrets vault and reference it with the `secret:` prefix. The orchestrator resolves the credential at runtime and never exposes it to the container process environment or logs. In a team's workspace, only some runs can use it: see [Step 3](#step-3-deploying-artifacts).
 
 ---
 
@@ -640,7 +647,7 @@ A later agent state can then read `/workspace/build.log`.
 
 ### Image pull fails
 
-Verify `registry_credentials` resolves to a valid credential in the vault and that the secret path is correct. Check the Synapse event stream for `ContainerRunFailed` events with `reason: ImagePullFailed`.
+If the error says "registry_credentials are not used", the run may not use the login, and the error says why. In a team's workspace, have the team's owner or an admin start the run. Otherwise, verify `registry_credentials` resolves to a valid credential in the vault and that the secret path is correct. Check the Synapse event stream for `ContainerRunFailed` events with `reason: ImagePullFailed`.
 
 ---
 
