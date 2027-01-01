@@ -1569,6 +1569,7 @@ Use `{{STATE.final_output}}` in downstream states to reference the child's outpu
 
 - **Depth.** Child runs nest at most 3 levels below the run you start. A workflow that calls itself, directly or through others, stops there.
 - **Number.** One run you start may have at most 100 child runs below it, on all levels together. A child run that has ended still counts.
+- **Your plan.** Each child run counts as a workflow run of its own against the [rate limits](/docs/reference/rest-api#rate-limits) of the workspace it runs in and of the person who started the first run, like a run you start yourself. A workflow that starts five children uses six runs. When a limit is used up in the middle, the next child is refused, and the `error` says which limit it was and when there is room again. A child that is refused is not counted.
 - **What may start a child.** A run that was narrowed by the `network` it was started with starts no child, and neither does a run of a proposed change or a shadow run.
 
 A child run that is refused does not start. Its state fails with an `error` that says why, in both modes, so its `on_failure` transition takes it, and without one the parent run fails.
