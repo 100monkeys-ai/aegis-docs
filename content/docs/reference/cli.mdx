@@ -1131,6 +1131,8 @@ Validates a configuration file. If no file is provided, the CLI uses normal conf
 
 It also names each key of the file that this version reads nothing from, such as a mistyped one, by its path (`spec.storage.fuse_daemon_address`) and never with its value. Such a key changes nothing and does not make the file invalid. With `--output json` or `yaml` the paths are in `unread_keys`, an empty list when there are none.
 
+For an orchestrator it names every missing section at once. Without `spec.platform`, `spec.storage` or `spec.database` the orchestrator does not start: the file is invalid, and the command exits non-zero. Without `spec.network_layer` it starts and refuses every agent: the file is valid, and the command warns. With `--output json` or `yaml` the names are in `missing_sections`. The configuration of an edge daemon or a relay coordinator needs none of these sections. The command reads the file alone: a section that only a configuration layer stored in the database sets counts as missing.
+
 ```bash
 aegis config validate
 aegis config validate ./my-config.yaml
@@ -1139,7 +1141,7 @@ aegis config validate --output json
 
 ### `aegis config generate`
 
-Generates a sample config file. It is a template: the orchestrator does not start with it until you have added storage and a database. For a configuration that starts, use `aegis init`, or see [First start on one machine](/docs/deployment/configuration#first-start-on-one-machine).
+Generates a config file with every section an orchestrator needs to start and to run agents, and names what the orchestrator needs outside the file: a database, the SEAL signing key, the runtime registry and the directories it writes to. With `--output json` or `yaml` these are in `needed_beside_the_file`. See [Writing the file yourself](/docs/deployment/configuration#writing-the-file-yourself). `aegis init` writes all of it for one machine: see [First start on one machine](/docs/deployment/configuration#first-start-on-one-machine).
 
 ```bash
 aegis config generate

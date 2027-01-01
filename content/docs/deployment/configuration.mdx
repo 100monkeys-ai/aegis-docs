@@ -56,15 +56,15 @@ aegis status
 
 ### Writing the file yourself
 
-`aegis config generate` writes a template, not a configuration that starts. It has `spec.platform`. Before the first start, add or make:
+`aegis config generate` writes a file with every section an orchestrator needs to start and to run agents. Put in your own model provider and node id. The command then names what the orchestrator needs outside the file. Before the first start, make:
 
-- `spec.storage`, and `spec.database` with a PostgreSQL that answers;
-- `spec.network_layer`, without which every agent is refused;
-- the directory that `spec.platform.first_certificates.services` names, writable by the orchestrator;
+- a PostgreSQL database that answers, with its URL in the environment variable `AEGIS_DATABASE_URL`;
+- the directory `/var/lib/aegis`, writable by the orchestrator;
+- the directory that `spec.platform.first_certificates.services` names, `/var/lib/aegis/platform/temporal-worker`, writable by the orchestrator too;
 - the file `runtime-registry.yaml` in the daemon's working directory, or where `spec.runtime.runtime_registry_path` says;
 - the SEAL signing key, in the environment variable `AEGIS_SEAL_PRIVATE_KEY`.
 
-`aegis config validate` does not tell you when one of these is missing. The orchestrator's log does, at its start. The [minimal example](/docs/reference/node-config#minimal-local-development) has every section.
+`aegis config validate` names every section that is missing from the file, all at once. It does not look at what stands outside the file: the orchestrator's log names that, at its start. The [minimal example](/docs/reference/node-config#minimal-local-development) has every section too.
 
 ---
 
