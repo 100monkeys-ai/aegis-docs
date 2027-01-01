@@ -2020,13 +2020,24 @@ These routes reach every tenant, so they serve operators only. Every operator ro
 | Route | Answer |
 | ----- | ------ |
 | `GET /v1/admin/nodes?limit=&offset=` | An array of the registered nodes, the first registered first: `node_id`, `hostname`, `role`, `registry_status`, `software_version`, `metadata`, `config_version`, `registered_at` and `decommissioned_at`. `limit` is 200 unless given, at most 1,000. |
-| `GET /v1/admin/nodes/{node_id}` | One node, with its `config_assignments`. |
+| `GET /v1/admin/nodes/{node_id}` | One node, with its `config_assignments`, `assignment_state` and `pending_config_version`. |
 | `GET /v1/admin/nodes/{node_id}/local-yaml` | The configuration file the node read at its start, `{"node_id", "content", "loaded_at"}`. The node itself is asked, and it hides every value that may be secret. `content` and `loaded_at` are `null` for a node that started without a file; a node that does not answer is a `503` with the error `node_does_not_answer`. |
 | `DELETE /v1/admin/nodes/{node_id}` | Decommission the node, as the next route does. |
 | `POST /v1/cluster/nodes/{node_id}/decommission` | Take the node out of the cluster. The registry keeps it, and it joins again only after a recommission. `aegis:admin` and `aegis:operator`. `{"node_id", "hostname", "registry_status", "decommissioned_at"}`. |
 | `POST /v1/cluster/nodes/{node_id}/recommission` | Let it join again. The same roles and the same answer. |
 
 A node that is not registered answers `404`. `aegis:readonly` is shown `metadata` without what looks like a secret.
+
+The configuration stored for a node, the global layer and the node's own merged, has a number that grows with every change of it. `config_version` is the one the node has confirmed that it runs. `assignment_state` says how far the node is with the newest one, and `pending_config_version` is that newest one while the node does not run it, `null` otherwise:
+
+| `assignment_state` | Meaning |
+| ------------------ | ------- |
+| `assigned` | The node has not confirmed any version yet. |
+| `distributed` | The newest version was sent to the node, which has not confirmed it. |
+| `acknowledged` | The node runs the newest version. |
+| `stale` | The node runs another version than the newest. |
+
+A node confirms a version only when every setting of it is in force. An edge daemon and a relay coordinator have neither field: both are `null`.
 
 ### Tenants
 

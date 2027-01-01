@@ -879,7 +879,7 @@ message NodeInfo {
 
 ### `SyncConfig` / `PushConfig`
 
-`SyncConfig` lets a node compare the config version it holds with the newest one the controller has for it, and fetch that one when they differ. `PushConfig` stores a config layer for one node on the controller; the node fetches it with `SyncConfig`. Both payloads are JSON.
+`SyncConfig` lets a node say which config version it runs, which confirms it, and fetch the newest one the controller has for it when that is another. A version is a number that grows; a node that runs none sends an empty text. A node that has not registered is refused with `FAILED_PRECONDITION`. `PushConfig` stores a config layer for one node on the controller; the node fetches it with `SyncConfig`. Both payloads are JSON.
 
 ```protobuf
 rpc SyncConfig(SyncConfigRequest) returns (SyncConfigResponse);
@@ -891,14 +891,14 @@ message SyncConfigRequest {
 
 message SyncConfigInner {
   string node_id = 1;
-  string current_config_version = 2; // the version the node holds now
-  optional string tenant_id = 3;
+  string current_config_version = 2; // the version the node runs now
+  optional string tenant_id = 3; // not used
 }
 
 message SyncConfigResponse {
   bool up_to_date = 1;
   string latest_version = 2;
-  bytes config_delta = 3; // the merged config; empty when up_to_date is true
+  bytes config_delta = 3; // {"aegis-config": {...}, "runtime-registry": {...}}, each merged; empty when up_to_date is true
 }
 
 message PushConfigRequest {
