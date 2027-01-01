@@ -386,6 +386,14 @@ Text values inside a list of the template are converted as the schema's `items` 
 
 If a value cannot be converted, or the result does not fit `output_schema`, the run fails. A number fails when its text does not start with one, which is also so when the template names a key that the Blackboard does not have. The error names the output or the place in it, and not the value, which may hold a secret.
 
+**Without an `output_template`**, `final_output` is the output of the run's last state, after its output handler, and nothing is converted or checked:
+
+- For most states it is what `{{STATE.output}}` gives: an agent's answer, or a container step's `stdout`, `stderr` and `exit_code`.
+- For a `Subworkflow` state in `blocking` mode it is the child's `final_output`.
+- For a state without an `output` it is the state's whole result.
+
+When several states end the run side by side, the one that ended last counts. Declare an `output_template` to choose what callers receive.
+
 **Example (paired with the `output_schema` above):**
 
 ```yaml
@@ -578,7 +586,7 @@ A run is proposed when its input carries `carbon_pipeline.proposed: true`: a cha
 
 A run ends when it enters a terminal state, one whose `transitions` list is empty, and runs it. If that state's own step fails, the run ends failed. Otherwise the terminal state's `outcome` decides how the run ends:
 
-- `completed`, the default: the run ends completed, and its `output_template` gives its `final_output`.
+- `completed`, the default: the run ends completed, and its `output_template` gives its `final_output`. Without a template, `final_output` is the last state's output.
 - `failed`: the run ends failed, with an error naming the state, and it has no `final_output`. A caller waiting on the run, a parent's `Subworkflow` step and the run's record all read it as failed.
 
 A run also ends when the state it just ran has transitions but none of them matches: failed if the step failed, completed if it did not. So a failed step fails the run unless a transition takes its failure, and a check needs no transition of its own to fail the run.
@@ -1480,7 +1488,7 @@ Invokes another deployed workflow as a child execution. Use `Subworkflow` to com
 
 | Mode | Parent Behaviour | Blackboard Output |
 |---|---|---|
-| `blocking` | Waits for the child workflow to end. | The child's result, under the state's name and under `result_key`: `status`, `final_output` (when the child has an `output_template`), `output` (its last state's output), `blackboard` (its final Blackboard) and, when it failed, `error`. Nothing of it is merged into the parent's own keys. |
+| `blocking` | Waits for the child workflow to end. | The child's result, under the state's name and under `result_key`: `status`, `final_output` (what the child's `output_template` gives or, without one, its last state's output), `output` (its last state's whole result), `blackboard` (its final Blackboard) and, when it failed, `error`. Nothing of it is merged into the parent's own keys. |
 | `fire_and_forget` | Starts the child and immediately evaluates transitions. | `STATE.status` (`"success"` if child was started), `STATE.child_execution_id`. |
 
 **Blocking mode example:**
@@ -1522,8 +1530,8 @@ After the state completes, the Blackboard is updated under the state name:
 ```json
 {
   "status": "completed",
-  "final_output": "<what the child's output_template gives>",
-  "output": "<the output of the child's last state>",
+  "final_output": "<what the child's output_template gives, or its last state's output>",
+  "output": "<the whole result of the child's last state>",
   "blackboard": { "...": "the child's final Blackboard" }
 }
 ```

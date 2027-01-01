@@ -1560,11 +1560,11 @@ The answer is an array of `{"execution_id", "workflow_id", "workflow_name", "sta
 
 | Field          | Type   | Description                                                                                                                                                              |
 | -------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `final_output` | object | Structured output produced at workflow completion, if the workflow declares `output_template`. `null` when the workflow has no output template or has not yet completed. |
+| `final_output` | any JSON value | The run's output: what the workflow's `output_template` gives or, without one, the output of the run's last state. `null` when the run did not complete, or when that state gave no output. |
 
 `workflow_name` is the workflow's name. For a run of [an inline spec](#an-inline-spec) it is `<name>@<version>`, the `name` the run was started with. The list of runs, a run's events and steps, and [the gates](#get-v1workflow-gates) name it the same way.
 
-The `final_output` value is the rendered and type-coerced result of evaluating the workflow's `output_template` against the final Blackboard. It is also returned as `last_output` in `aegis.workflow.wait` tool responses.
+When the workflow declares an `output_template`, `final_output` is the rendered and type-coerced result of evaluating it against the final Blackboard. Without one it can be an object, a text or any other JSON value, as [the last state gave it](/docs/reference/workflow-manifest#metadataoutput_template). It is also returned as `last_output` in `aegis.workflow.wait` tool responses.
 
 ### `POST /v1/workflows/executions/{id}/signal`
 
