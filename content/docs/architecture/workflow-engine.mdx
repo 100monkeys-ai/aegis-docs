@@ -474,7 +474,8 @@ TransitionRules evaluated → parent continues immediately
 ### Design Principles
 
 - **Isolation**: The child workflow has its own Blackboard. It cannot read or write the parent's Blackboard directly. Data flows in via `input` and out via the child's `final_blackboard`.
-- **Durability**: Temporal's child workflow mechanism ensures that if the parent crashes, the child either completes or is cancelled according to the configured `ParentClosePolicy`. By default, children are allowed to run to completion.
+- **Durability**: Cancelling a parent cancels every child it started that is still running. When the parent ends by itself, a `fire_and_forget` child runs on to its own end.
+- **Limits**: The orchestrator records each child before it starts and refuses one that would nest more than 3 levels deep, or be more than the hundredth below the run that was started. The refused child's state fails.
 - **Reusability**: Any deployed workflow can be invoked as a child. The child does not need to know it is being called from a parent — it is a standard workflow.
 - **Observability**: Child workflow executions appear as independent runs in the Temporal UI and in the AEGIS execution history API. The parent-child relationship is tracked via `WorkflowChildStarted` and `WorkflowChildCompleted` domain events.
 

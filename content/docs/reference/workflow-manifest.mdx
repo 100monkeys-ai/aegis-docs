@@ -858,7 +858,7 @@ spec:
 - **When it elapses.** Every state still running is cancelled with what it started, and the run fails with "Run timed out after N s". No transition takes it, `on_failure` included. If a state had already failed the run, that reason comes first.
 - **Waits longer than six hours.** The default is not stretched by a state's own `timeout`. A workflow with a `Human` state, an approval or a step that may take longer than six hours needs a `spec.timeout` that covers the whole run.
 - **Deploy environments.** A review of a deploy environment may wait 72 hours, so a workflow whose states name one needs a `spec.timeout` longer than 72 hours for each different environment they name: `80h` suits one, `150h` suits two. A shorter one, or none, is refused at registration. A run that reaches an environment with less time left than its review or wait timer may take is refused that environment at once, and the state's `on_failure` transition takes it.
-- **Child workflows.** A `Subworkflow`'s run has its own workflow's bound. A `blocking` child also ends when its parent does; a `fire_and_forget` child does not.
+- **Child workflows.** A `Subworkflow`'s run has its own workflow's bound. A `blocking` child also ends when its parent does. A `fire_and_forget` child goes on when its parent ends by itself, and is cancelled when the parent is cancelled or runs out of time.
 
 ### `kind: Agent`
 
@@ -1555,8 +1555,19 @@ Use `{{STATE.final_output}}` in downstream states to reference the child's outpu
 
 - `workflow_id` must name a deployed workflow you can see. The parent's registration is refused if there is none, so register the child first. A template is checked when the state runs.
 - `result_key` is required in `blocking` mode and refused in `fire_and_forget` mode.
-- Circular composition (workflow A calls B which calls A) is detected at runtime. The engine enforces a maximum child depth of 10 and fails with `SubworkflowDepthExceeded` if exceeded.
 - The child workflow's `timeout` is independent of the parent state's `timeout`. If the parent state times out before the child completes, the child is cancelled.
+
+#### Limits
+
+- **Depth.** Child runs nest at most 3 levels below the run you start. A workflow that calls itself, directly or through others, stops there.
+- **Number.** One run you start may have at most 100 child runs below it, on all levels together. A child run that has ended still counts.
+- **What may start a child.** A run that was narrowed by the `network` it was started with starts no child, and neither does a run of a proposed change or a shadow run.
+
+A child run that is refused does not start. Its state fails with an `error` that says why, in both modes, so its `on_failure` transition takes it, and without one the parent run fails.
+
+#### Cancelling the parent
+
+A parent run that is cancelled, reaches its own time limit or is replaced in its [`concurrency`](#one-run-at-a-time-concurrency) group cancels every child run of it that is still running, in both modes. When the parent ends by itself, a `fire_and_forget` child goes on. If that child fails, its failure is added to the parent run's events and does not change how the parent ended.
 
 ### `spec.states[*].transitions[]`
 
