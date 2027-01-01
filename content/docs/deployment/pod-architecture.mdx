@@ -48,14 +48,14 @@ The AEGIS platform deploys as a set of Podman pods, each grouping related contai
 └─────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────┐
-│               aegis-exec-network (bridge)                    │
-│         Agent execution containers — isolated                 │
+│  aegis-run-<execution id> (internal, one for each run)      │
+│  Agent and step containers of that run, no route off host   │
 │                                                               │
 │  ┌────────────┐  ┌────────────┐  ┌────────────┐             │
 │  │ agent-ctr1 │  │ agent-ctr2 │  │ agent-ctr3 │   ...       │
 │  │            │  │            │  │            │             │
 │  └────────────┘  └────────────┘  └────────────┘             │
-│  Reach orchestrator via host.containers.internal:8088        │
+│  Reach the orchestrator through the run's network layer     │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -233,10 +233,10 @@ SEAL tooling gateway for REST workflow macros, API explorer, and ephemeral CLI t
 
 ## Inter-Pod Communication
 
-AEGIS uses a three-network topology:
+Two networks are there all the time, and each run adds its own:
 
 - **`aegis-network`** — Platform pods (pod-core, pod-database, pod-temporal, etc.). All platform pods share this bridge network and communicate via pod DNS names.
-- **`aegis-exec-network`** — Agent execution containers spawned by the orchestrator. Isolated from the platform network to prevent container lifecycle churn from disrupting platform pod routing. Agent containers reach the orchestrator via `host.containers.internal:8088`.
+- **`aegis-run-<execution id>`** — One internal network for each run, for its agents and container steps. The orchestrator makes it from [`spec.network_layer.subnet_pool`](/docs/reference/node-config#specnetwork_layer) and removes it when the run ends. It has no route off the host: the run's network layer, a sidecar container, carries every connection, to the orchestrator and to the hosts the manifest's `network` names.
 - **`zaru-edge`** — Public-facing Caddy reverse proxy (pod-zaru-edge), bridging external traffic to the platform network.
 
 Containers within the same pod communicate via `localhost`. Cross-pod communication on `aegis-network` uses pod DNS names:

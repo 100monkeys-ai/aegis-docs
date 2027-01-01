@@ -91,7 +91,12 @@ podman exec aegis-database-postgres pg_isready -U aegis
 # 3. SEAL keys not generated
 ls -la /path/to/seal-keys/
 make generate-keys  # if missing
+
+# 4. A section the orchestrator does not start without
+make logs POD=core | grep -E "spec.platform is not configured|Storage configuration not found|Database connection required"
 ```
+
+For the fourth cause, add the section the log names: [`spec.platform`](/docs/reference/node-config#specplatform), [`spec.storage`](/docs/reference/node-config#specstorage) or [`spec.database`](/docs/reference/node-config#specdatabase).
 
 ### Database Connection Refused
 
@@ -145,9 +150,14 @@ podman images | grep python
 # Test manual container creation
 podman run --rm python:3.11-slim python -c "print('ok')"
 
-# Check AEGIS network exists
-podman network ls | grep aegis
+# Check the node has a network layer: without one it refuses every agent
+make logs POD=core | grep network_layer
+
+# List the networks of the runs that are going on now
+podman network ls --filter label=aegis.ai/execution
 ```
+
+Each run has an internal network of its own. The orchestrator makes it from [`spec.network_layer`](/docs/reference/node-config#specnetwork_layer).
 
 ### NFS Mount Failures
 
@@ -157,12 +167,11 @@ podman network ls | grep aegis
 # Check NFS port is listening
 ss -tlnp | grep 2049
 
-# Verify from container perspective (agent containers use aegis-exec-network)
-podman run --rm --network aegis-exec-network alpine ping -c1 host.containers.internal
-
 # Check runtime logs for NFS errors
 make logs POD=core | grep -i nfs
 ```
+
+Podman mounts the volume on the host, not from inside the agent's container. So test the port from the host: the agent's own network has no route to it, and needs none.
 
 ### OpenBao Sealed
 
@@ -264,8 +273,10 @@ podman exec aegis-core-aegis-runtime getent hosts aegis-database
 # Inspect platform network
 podman network inspect aegis-network
 
-# Inspect agent execution network (agent containers use this, not aegis-network)
-podman network inspect aegis-exec-network
+# Inspect a run's own network (its agents use this, not aegis-network).
+# It is there while the run is; its name has the execution id without hyphens.
+podman network ls --filter label=aegis.ai/execution
+podman network inspect aegis-run-<execution id>
 ```
 
 ---

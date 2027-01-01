@@ -370,12 +370,11 @@ When `fuse_daemon_endpoint` is set, the orchestrator uses FUSE bind mounts inste
 # Create the platform network (for pods)
 podman network create aegis-network
 
-# Create the agent execution network (isolated from platform pods)
-podman network create aegis-exec-network
-
 # Verify
 podman network ls
 ```
+
+There is no network to create for agents. Each run gets an internal network of its own, `aegis-run-<execution id>`, which the orchestrator makes and removes. Two settings in `aegis-config.yaml` make that possible on Podman: [`spec.network_layer`](/docs/reference/node-config#specnetwork_layer), and the Podman socket in `spec.runtime.container_socket_path` or `CONTAINER_HOST`. Without them every agent is refused.
 
 In the reference deployment, `podman/networks/create-networks.sh` creates the networks on every deploy and member roll. It also prints one read-only line naming the subnet of `aegis-network` on that host and what holds its `.254`, for example:
 
@@ -393,22 +392,11 @@ The edge proxy pod, `aegis-zaru-edge`, is pinned at `.254` of each host's own `a
 
 ### Container DNS and Host Access
 
-Podman maps `host.containers.internal` to the host by default. AEGIS also adds `host.docker.internal` for compatibility:
-
-```json
-{
-  "extra_hosts": [
-    "host.docker.internal:host-gateway",
-    "host.containers.internal:host-gateway"
-  ]
-}
-```
-
-Both names resolve to the host IP from within agent containers, so NFS mount addresses and SEAL callbacks work regardless of which runtime is in use.
+An agent's container asks its run's network layer for names, and gets no route to the host. AEGIS adds no host entries to it, so do not count on `host.containers.internal` or `host.docker.internal` there. AEGIS sets `AEGIS_ORCHESTRATOR_URL` in the container to the address of the network layer, which passes the agent's calls on to the orchestrator. Volumes are mounted by Podman on the host, not from inside the container.
 
 ### Network Policy Enforcement
 
-Network egress is controlled by the manifest `network_policy`, identical to Docker:
+What an agent's container may reach is its manifest's `spec.security.network`, the same as on Docker:
 
 ```yaml
 spec:
@@ -421,7 +409,7 @@ spec:
           protocol: tls
 ```
 
-The AEGIS daemon enforces network policy at the SEAL layer (per tool call), not via container network rules.
+The run's network layer enforces it on every connection: a host that no rule names is refused. The run's security context bounds what a manifest may name.
 
 ---
 
@@ -433,7 +421,7 @@ The AEGIS daemon enforces network policy at the SEAL layer (per tool call), not 
 | **Socket path** | `/var/run/docker.sock` | `/run/user/<UID>/podman/podman.sock` |
 | **Default registries** | `docker.io` only | Configurable in `/etc/containers/registries.conf` |
 | **Auth file** | `~/.docker/config.json` | `${XDG_RUNTIME_DIR}/containers/auth.json` |
-| **Host DNS name** | `host.docker.internal` | `host.containers.internal` (both mapped by AEGIS) |
+| **Host DNS name** | `host.docker.internal` | `host.containers.internal` (neither is for agent containers) |
 | **cgroup management** | Delegated by `dockerd` | Requires explicit cgroup v2 delegation for rootless |
 | **Security model** | Root daemon, user communicates via group | No privileged daemon; socket is user-scoped |
 | **Process model** | Containers are children of `dockerd` | Containers are children of `conmon` (per-container) |

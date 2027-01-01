@@ -13,6 +13,61 @@ aegis daemon start --config /etc/aegis/config.yaml
 
 ---
 
+## First start on one machine
+
+`aegis init` writes a configuration that an orchestrator starts with, and everything the configuration needs beside it. You need Docker 28 or later.
+
+**1. Make the directory for the run networks' sockets.** In the local stack the orchestrator runs in a container, as user `10000`, and has to write there:
+
+```bash
+sudo mkdir -p /run/aegis/nal
+sudo chown 10000:10000 /run/aegis/nal
+```
+
+Most systems empty `/run` at a restart. Repeat this step after one.
+
+**2. Write the stack.**
+
+```bash
+aegis init
+```
+
+The wizard asks which model provider to use. Ollama needs nothing more; for any other provider, have its API key ready. That key is the only secret you bring. The wizard generates the SEAL signing key, and the orchestrator makes the platform CA's key on its first start. In `~/.aegis` you then find `aegis-config.yaml`, `.env`, `runtime-registry.yaml` and `docker-compose.yml`.
+
+**3. Let the other containers reach the orchestrator.** Look at `spec.network` in `~/.aegis/aegis-config.yaml`. With `bind_address: "127.0.0.1"` the orchestrator answers only inside its own container, and `aegis init` ends with "AEGIS did not become healthy within 120s". Change it to:
+
+```yaml
+spec:
+  network:
+    bind_address: "0.0.0.0"
+    port: 8088
+    allow_insecure_bind: true
+```
+
+The stack publishes its ports on `127.0.0.1` of your machine alone, so other machines still cannot reach it. Keep it that way: this stack asks nobody to sign in.
+
+**4. Start it again, and load the built-in agents and workflows.**
+
+```bash
+aegis restart
+aegis update --skip-pull --skip-restart
+aegis status
+```
+
+### Writing the file yourself
+
+`aegis config generate` writes a template, not a configuration that starts. It has `spec.platform`. Before the first start, add or make:
+
+- `spec.storage`, and `spec.database` with a PostgreSQL that answers;
+- `spec.network_layer`, without which every agent is refused;
+- the directory that `spec.platform.first_certificates.services` names, writable by the orchestrator;
+- the file `runtime-registry.yaml` in the daemon's working directory, or where `spec.runtime.runtime_registry_path` says;
+- the SEAL signing key, in the environment variable `AEGIS_SEAL_PRIVATE_KEY`.
+
+`aegis config validate` does not tell you when one of these is missing. The orchestrator's log does, at its start. The [minimal example](/docs/reference/node-config#minimal-local-development) has every section.
+
+---
+
 ## Config Discovery Order
 
 The daemon searches for a config file in the following order. The first match wins:
@@ -275,6 +330,49 @@ network:
   # publicly-exposed host — every external request would transit cleartext.
   allow_insecure_bind: false
 
+# ─── Network Layer ────────────────────────────────────────────────────────────
+# The networks agents and container steps run on. Without this section the node
+# starts, and refuses every agent and every container step.
+network_layer:
+  # The addresses run networks are made in: a /25 or larger that overlaps no
+  # network of yours. Required.
+  subnet_pool: "172.30.0.0/16"
+  # How the network layer joins each run's networks. Required; exactly one of
+  # sidecar | container. Agents need sidecar.
+  attach:
+    sidecar:
+      # Holds each run's sockets. Absolute, writable by the orchestrator, and the
+      # same path on the container engine's host. Required.
+      run_root: "/run/aegis/nal"
+  # Your own presets for a manifest's network rules. Default: {}
+  presets:
+    company-registry: ["registry.example.com"]
+  # Names that may resolve to a private address. Default: []
+  internal_hosts: ["registry.example.com"]
+  # Public addresses of your own servers, which a rule for any public host does
+  # not reach. While empty, such a rule is refused. Default: []
+  own_addresses: ["203.0.113.10"]
+
+# ─── Platform ─────────────────────────────────────────────────────────────────
+# Required: the orchestrator does not start without it. Mutual TLS between
+# AEGIS's own services, such as the Temporal worker, and the orchestrator.
+platform:
+  # The listener's port, on network.bind_address. Default: 50057
+  port: 50057
+  # Where the platform CA's private key is. Required.
+  #   source: transit  the key platform-ca in OpenBao (needs spec.secrets.backend)
+  #   source: file     a file at `path`, which the orchestrator makes on its first start
+  ca_key:
+    source: transit
+  # How a service gets its first certificate. Required.
+  #   source: volumes       written into each service's own directory
+  #   source: token_review  Kubernetes: by the pod's service-account token
+  first_certificates:
+    source: volumes
+    services:
+      # Make the directory before the first start.
+      temporal-worker: "/var/lib/aegis/platform/temporal-worker"
+
 # ─── Cluster ──────────────────────────────────────────────────────────────────
 # Optional. Configures the node's role in the multi-node cluster topology.
 cluster:
@@ -313,7 +411,7 @@ cluster:
     ca_cert: "/etc/aegis/certs/ca.crt"
 
 # ─── Storage ──────────────────────────────────────────────────────────────────
-# Optional. Defaults to local_host backend.
+# Required: the orchestrator does not start without it.
 storage:
   # Storage backend. Options: seaweedfs | local_host | opendal. Default: local_host
   backend: seaweedfs
@@ -808,7 +906,7 @@ secrets:
       client_key: null # Optional mTLS client key
 
 # ─── Database ─────────────────────────────────────────────────────────────────
-# Optional. If omitted the daemon uses InMemory repositories (dev only).
+# Required: the orchestrator does not start without a database that answers.
 database:
   # PostgreSQL connection URL. Supports env: and secret: prefixes.
   url: "env:AEGIS_DATABASE_URL"
@@ -1049,9 +1147,49 @@ Optional. Configures the node's role in the multi-node cluster topology.
 
 ---
 
+### `spec.network_layer`
+
+The networks that agents and container steps run on. A node without this section starts, but it refuses every agent and every container step. Each run gets an internal network of its own, with no route off the host. From there a container reaches the orchestrator, and the hosts that its manifest's `network` names and the run's security context allows.
+
+The container engine must be Docker 28 or later, or Podman 4 or later with its socket named in `spec.runtime.container_socket_path` or `CONTAINER_HOST`.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `subnet_pool` | string | ✅ | — | The addresses run networks are made in: a `/25` or larger that overlaps no other network of the host |
+| `attach.sidecar.run_root` | string | ✅ (with `sidecar`) | — | Absolute directory for each run's sockets, writable by the orchestrator and at the same path on the container engine's host |
+| `attach.sidecar.image` | string | ❌ | the published `aegis-runtime` image of this build | Image of the sidecar that joins each run's networks |
+| `attach.container.container` | string | ✅ (with `container`) | — | In place of `sidecar`: the orchestrator's own container. Every agent is then refused; container steps run. |
+| `presets` | map | ❌ | `{}` | Your own presets: a name, and its hosts on port 443 with TLS |
+| `internal_hosts` | string[] | ❌ | `[]` | Names that may be reached although they resolve to a private address |
+| `own_addresses` | string[] | ❌ | `[]` | Public IP addresses of your own servers. While empty, a rule for any public host is refused. |
+| `seal_audiences` | string[] | ❌ | `[]` | Host names that are told which run a request comes from |
+
+Any other key refuses the configuration. For the details of each key, see the [Node Configuration reference](/docs/reference/node-config#specnetwork_layer).
+
+---
+
+### `spec.platform`
+
+Required by an orchestrator: without this section it does not start. It sets up the mutual TLS between AEGIS's own services, which the Temporal worker needs to report the events of workflow runs.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `port` | u16 | ❌ | `50057` | The listener's port on `spec.network.bind_address`. It must differ from every other port the node listens on. |
+| `ca_key.source` | enum | ✅ | — | `file` \| `transit`: where the platform CA's private key is |
+| `ca_key.path` | string | ✅ (with `file`) | — | The key file, made on the first start and kept on later ones |
+| `first_certificates.source` | enum | ✅ | — | `volumes` \| `token_review` (Kubernetes) |
+| `first_certificates.services` | map | ✅ (with `volumes`) | — | Service name (`temporal-worker`, `fuse-daemon`) to the directory its certificate is written into. Each directory must exist. |
+| `service_roles` | map | ❌ | `{temporal-worker: worker}` | The role a service's certificate is given for SEAL service tokens |
+| `alert_receiver.address` | string | ✅ (with `alert_receiver`) | — | The mail address `((platform.alert_receiver))` stands for. Supports `env:`. |
+| `alert_receiver.workspace` | string | ✅ (with `alert_receiver`) | — | The id of the one workspace whose provider states may name it. Supports `env:`. |
+
+For the OpenBao key and its policy, and for what is written into a service's directory, see the [Node Configuration reference](/docs/reference/node-config#specplatform).
+
+---
+
 ### `spec.storage`
 
-Optional. Defaults to the `local_host` backend.
+Required by an orchestrator: without this section it does not start. The backend is `local_host` unless you name another.
 
 | Key                                | Type   | Default                        | Description                                                         |
 | ---------------------------------- | ------ | ------------------------------ | ------------------------------------------------------------------- |
@@ -1235,7 +1373,7 @@ Optional. Configures OpenBao as the secrets backend. Follows the Keymaster Patte
 
 ### `spec.database`
 
-Optional. PostgreSQL connection for persistent state (executions, patterns, workflows). If omitted, the daemon uses in-memory repositories (development mode only).
+Required by an orchestrator. PostgreSQL connection for persistent state (executions, patterns, workflows). Without this section, or with a database that does not answer, the orchestrator does not start.
 
 | Key                       | Type   | Default | Description                                               |
 | ------------------------- | ------ | ------- | --------------------------------------------------------- |

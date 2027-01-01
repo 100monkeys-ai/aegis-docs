@@ -11,6 +11,9 @@
 // it applies after reading a file (`NodeConfigManifest::validate`) are not
 // checked here.
 //
+// Each whole example must also have the sections the daemon ends its start
+// without, which its types let a file leave out (`unstartable`).
+//
 // Prints each difference and exits 1 on any, and when the source or an example
 // cannot be read (a check that read nothing cannot fail).
 //
@@ -361,6 +364,38 @@ export function differences(types, pages) {
   return { broken, unread };
 }
 
+/**
+ * The sections `start_daemon` (cli/src/daemon/server.rs) ends its start
+ * without, what it asks of a node marked as production beside them, and the
+ * cluster roles whose daemons start without any of these.
+ */
+const AT_START = ['platform', 'storage', 'database'];
+const IN_PRODUCTION = ['iam', 'network.tls'];
+const OTHER_START = ['edge', 'relay-coordinator'];
+
+/** Each whole example of `pages` the orchestrator would not start with, and the section it lacks. */
+export function unstartable(pages) {
+  const found = [];
+  for (const { file, text } of pages) {
+    for (const { line, whole, value } of examplesOf(text, false)) {
+      if (!whole || !isKeyed(value)) continue;
+      // Under an empty `spec:` a page prints the sections at the margin. With
+      // no node there either, the example shows the envelope alone.
+      const spec = value.spec ?? value;
+      if (!isKeyed(spec) || !spec.node || OTHER_START.includes(spec.cluster?.role)) continue;
+      const marks = [value.metadata?.labels?.environment, ...(spec.node.tags ?? [])];
+      const production = marks.some((mark) => String(mark).toLowerCase() === 'production');
+      const lacks = (key) => key.split('.').reduce((held, one) => held?.[one], spec) == null;
+      const name = (keys, node) => {
+        for (const key of keys.filter(lacks)) found.push(`${file}:${line}: spec lacks ${key}, without which ${node} does not start`);
+      };
+      name(AT_START, 'the orchestrator');
+      if (production) name(IN_PRODUCTION, 'a production node');
+    }
+  }
+  return found;
+}
+
 /** What the check prints of `differences`, and whether it fails. */
 export function report({ broken, unread }, mayFollow) {
   return {
@@ -386,6 +421,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       }
     }
     const found = differences(types, pages);
+    found.broken.push(...unstartable(pages));
     const { lines, failed } = report(found, given.includes(MAY_FOLLOW));
     for (const line of lines) console.log(line);
     if (failed) process.exit(1);

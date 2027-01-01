@@ -5,12 +5,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAY_FOLLOW } from './rest-routes-check.mjs';
-import { PAGES, differences, examplesOf, readTypes, report, tableKeys } from './node-config-check.mjs';
+import { PAGES, differences, examplesOf, readTypes, report, tableKeys, unstartable } from './node-config-check.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -252,6 +252,52 @@ test('a difference fails unless the push of the orchestrator may follow', () => 
   const one = { broken: [], unread: ['a.mdx:1: spec.new is no key the orchestrator reads'] };
   assert.deepEqual(report(one, false), { lines: one.unread, failed: true });
   assert.deepEqual(report(one, true), { lines: [`${one.unread[0]} (may wait for core's push)`], failed: false });
+});
+
+const started = (text) => unstartable([{ file: 'a.mdx', text }]);
+const needed = '  platform: { port: 1 }\n  storage: { backend: a }\n  database: { url: b }\n';
+
+test('an example without a section the orchestrator starts with is named', () => {
+  assert.deepEqual(started(fence(`${head}spec:\n  node: { id: n, type: hybrid }\n${needed}`)), []);
+  assert.deepEqual(started(fence(`${head}spec:\n  node: { id: n, type: edge }\n  database: { url: b }\n`)), [
+    'a.mdx:1: spec lacks platform, without which the orchestrator does not start',
+    'a.mdx:1: spec lacks storage, without which the orchestrator does not start',
+  ]);
+  assert.deepEqual(started(fence(`${head}spec:\n\nnode: { id: n, type: hybrid }\nplatform: {}\nstorage: {}\n`)), [
+    'a.mdx:1: spec lacks database, without which the orchestrator does not start',
+  ]);
+});
+
+test('an example of an edge daemon, of a relay, or of the envelope alone needs none of them', () => {
+  for (const role of ['edge', 'relay-coordinator']) {
+    assert.deepEqual(started(fence(`${head}spec:\n  node: { id: n, type: edge }\n  cluster: { role: ${role} }\n`)), []);
+  }
+  assert.deepEqual(started(fence(`${head}spec:\n  # sections\n`)), []);
+  assert.deepEqual(started(fence('spec:\n  node: { id: n, type: edge }\n')), []);
+});
+
+test('an example marked as production has what a production node starts with', () => {
+  const labelled = head.replace('  name: a\n', '  name: a\n  labels: { environment: Production }\n');
+  const lacks = [
+    'a.mdx:1: spec lacks iam, without which a production node does not start',
+    'a.mdx:1: spec lacks network.tls, without which a production node does not start',
+  ];
+  assert.deepEqual(started(fence(`${labelled}spec:\n  node: { id: n, type: hybrid }\n${needed}`)), lacks);
+  assert.deepEqual(started(fence(`${head}spec:\n  node: { id: n, type: hybrid, tags: [production] }\n${needed}`)), lacks);
+  assert.deepEqual(
+    started(
+      fence(`${labelled}spec:\n  node: { id: n, type: hybrid }\n${needed}  iam: { realms: [] }\n  network: { tls: { cert_path: c } }\n`),
+    ),
+    [],
+  );
+});
+
+test('the orchestrator starts with every complete example the pages show', () => {
+  const docs = path.join(root, 'content/docs');
+  const pages = readdirSync(docs, { recursive: true })
+    .filter((name) => name.endsWith('.mdx'))
+    .map((name) => ({ file: name, text: readFileSync(path.join(docs, name), 'utf8') }));
+  assert.deepEqual(unstartable(pages), []);
 });
 
 test('the check itself: strict by default, and an unread source or an unknown argument never passes', () => {

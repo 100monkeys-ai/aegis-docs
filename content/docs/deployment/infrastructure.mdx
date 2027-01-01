@@ -32,7 +32,7 @@ secrets management and TLS termination.
 
 | Component       | Version | Role                                                                         | Required                    |
 | --------------- | ------- | ---------------------------------------------------------------------------- | --------------------------- |
-| Docker Engine   | 24.0+   | Agent container runtime, local development                                   | ✓ (one of Docker or Podman) |
+| Docker Engine   | 28.0+   | Agent container runtime, local development                                   | ✓ (one of Docker or Podman) |
 | Podman          | 4.0+    | Agent container runtime and production platform deployment                   | ✓ (one of Docker or Podman) |
 | PostgreSQL      | 15+     | Primary data store (agents, executions, events)                              | ✓                           |
 | Temporal        | 1.22+   | Durable workflow execution                                                   | ✓ (if using workflows)      |
@@ -83,17 +83,17 @@ Minimum viable deployment requires only a container runtime (Docker or Podman), 
 │  └─────────────────┘   └─────────────────┘                           │
 └───────────────────────────────────────────────────────────────────────┘
 
-        aegis-exec-network (Podman bridge — agent containers, isolated)
+        aegis-run-<execution id> (internal network, one for each run)
 ┌───────────────────────────────────────────────────────────────────────┐
 │  Agent Containers (spawned by aegis-runtime via bollard)              │
 │  ┌────────────┐  ┌────────────┐  ┌────────────┐                     │
 │  │ container1 │  │ container2 │  │ container3 │  ...                 │
 │  └────────────┘  └────────────┘  └────────────┘                     │
-│  Reach orchestrator via host.containers.internal:8088                 │
+│  Reach the orchestrator through the run's network layer               │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
-Agent containers run on `aegis-exec-network`, isolated from platform pods on `aegis-network`. They communicate with the AEGIS orchestrator at the address and port of `AEGIS_ORCHESTRATOR_URL` (`/v1/dispatch-gateway` over HTTP). In the reference deployment that is the only connection an agent container can open: it has no access to PostgreSQL, SeaweedFS, OpenBao, other containers or external networks, and a command that needs another host fails after its connection times out. See [Podman Network](/docs/deployment/production-hardening#podman-network).
+An agent's container runs on an internal network of its run's own, `aegis-run-<execution id>`, never on `aegis-network`. The orchestrator makes the network when the run needs it, from [`spec.network_layer.subnet_pool`](/docs/reference/node-config#specnetwork_layer), and removes it when the run ends. The network has no route off the host. Through the run's network layer the container reaches the orchestrator, and the hosts that its manifest's [`network`](/docs/reference/agent-manifest#network-policy) names and the run's security context allows. It reaches nothing else, PostgreSQL, SeaweedFS and OpenBao included. See [Podman Network](/docs/deployment/production-hardening#podman-network).
 
 ---
 

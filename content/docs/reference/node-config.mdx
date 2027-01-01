@@ -134,6 +134,36 @@ spec:
       key_path: "/etc/aegis/tls/server.key"
     allow_insecure_bind: false # Operator-acknowledged opt-out — see field reference below
 
+  # ─── Network Layer ──────────────────────────────────────────────────────────
+  # The networks agents and container steps run on. Without it the node starts neither.
+  network_layer:
+    subnet_pool: "172.30.0.0/16" # required; a /25 or larger that overlaps no network of yours
+    attach: # required; exactly one of sidecar | container. Agents need sidecar.
+      sidecar:
+        run_root: "/run/aegis/nal" # required; absolute, and the same path on the container engine's host
+        image: "ghcr.io/100monkeys-ai/aegis-runtime:1.0.1-beta" # optional; default: this build's published image
+    presets: # optional; names a manifest can use as `preset`, added to the built-in ones
+      company-registry: ["registry.example.com"]
+    internal_hosts: ["registry.example.com"] # optional; names that may resolve to a private address
+    own_addresses: ["203.0.113.10"] # optional; public addresses of your own servers
+    seal_audiences: ["api.example.com"] # optional; hosts that are told which run calls them
+
+  # ─── Platform ───────────────────────────────────────────────────────────────
+  # Mutual TLS between AEGIS's own services. The orchestrator does not start without it.
+  platform:
+    port: 50057 # default
+    ca_key: # required
+      source: transit # transit (OpenBao, spec.secrets.backend) | file (with `path`)
+    first_certificates: # required
+      source: volumes # volumes (with `services`) | token_review (Kubernetes)
+      services:
+        temporal-worker: "/var/lib/aegis/platform/temporal-worker"
+    service_roles: # optional; this is the default
+      temporal-worker: worker
+    alert_receiver: # optional
+      address: "env:AEGIS_ALERT_RECEIVER"
+      workspace: "env:AEGIS_ALERT_WORKSPACE"
+
   # ─── Storage ────────────────────────────────────────────────────────────────
   storage:
     backend: seaweedfs # seaweedfs | local_host | opendal
@@ -357,8 +387,9 @@ spec:
       probe_interval_ms: 1000
       probe_failures_to_suspect: 5
       # How long a stopping node lets its executions finish before ending the
-      # rest as node_drained. Default: 25. Keep it under the stop grace period.
-      drain_timeout_secs: 25
+      # rest as node_drained. Default: 20. The stop takes up to 8 seconds more:
+      # keep both together under the stop grace period.
+      drain_timeout_secs: 20
       # Executions this node runs before new ones go to the peer with the most
       # headroom. Absent: it never forwards and is never chosen.
       # max_executions: 8
@@ -637,9 +668,66 @@ Setting `allow_insecure_bind: true` on a publicly-exposed host is a serious secu
 
 ---
 
+### `spec.network_layer`
+
+The networks that agents and container steps run on. A node without this section starts, but it refuses every agent and every container step.
+
+Each run gets an internal network of its own, `aegis-run-<execution id>`, with no route off the host. The only other member is the network layer. Through it a container reaches the orchestrator, and the hosts that its manifest's [`network`](/docs/reference/agent-manifest#network-policy) names and the run's security context allows. The network is removed when the run ends. A workflow state's services each get a further network, `aegis-svc-<execution id>`.
+
+The container engine must be Docker 28 or later, or Podman 4 or later with its socket named in `spec.runtime.container_socket_path` or `CONTAINER_HOST`.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `subnet_pool` | string | ✅ | — | The addresses run networks are made in, as `a.b.c.d/n`: a `/25` or larger. Each run takes a `/26`, and a `/28` for each service. It must overlap no other network of the host. |
+| `attach.sidecar.run_root` | string | ✅ (with `sidecar`) | — | An absolute directory that holds each run's sockets. The orchestrator must be able to write there, and the container engine must find it under the same path: where the orchestrator runs in a container, mount the host's directory at that path. |
+| `attach.sidecar.image` | string | ❌ | the published `aegis-runtime` image of this build | The image of the sidecar that joins each run's networks. |
+| `attach.container.container` | string | ✅ (with `container`) | — | In place of `sidecar`: the name or id of the orchestrator's own container, which then joins each run's networks. Container steps run with it, but every agent is refused. |
+| `presets` | map | ❌ | `{}` | Your own presets, by name, each a list of hosts reached on port 443 with TLS. One with the name of a [built-in preset](/docs/reference/workflow-manifest#what-a-step-may-reach) replaces it. |
+| `internal_hosts` | string[] | ❌ | `[]` | Names that may be reached although they resolve to a private address. It applies only to a rule that names the host exactly. |
+| `own_addresses` | string[] | ❌ | `[]` | The public IP addresses of your own servers. A rule for any public host, or a wildcard, does not reach them. While the list is empty, every step and agent whose rule is open to any public host is refused. |
+| `seal_audiences` | string[] | ❌ | `[]` | Host names that are told which run a request comes from, under a `tls: terminate` rule. Names alone: no scheme, port, path or wildcard. |
+
+`attach` takes exactly one of `sidecar` and `container`. Any key not listed here refuses the configuration.
+
+---
+
+### `spec.platform`
+
+Required by an orchestrator: without this section it does not start, and says "spec.platform is not configured". An edge daemon and a relay coordinator need none.
+
+AEGIS's own services talk to the orchestrator over mutual TLS, on a listener at `spec.network.bind_address` and `port`. The Temporal worker reports the events of workflow runs there. The certificates come from a certificate authority the orchestrator runs itself, the platform CA.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `port` | u16 | ❌ | `50057` | The listener's port. It must differ from every other port the node listens on. |
+| `ca_key.source` | enum | ✅ | — | Where the platform CA's private key is: `file` \| `transit`. |
+| `ca_key.path` | string | ✅ (with `file`) | — | The key file. The orchestrator makes it on its first start, with its directory, readable by itself alone (`0600`), and keeps it on later starts. Put it where it survives a restart. |
+| `first_certificates.source` | enum | ✅ | — | How a service gets its first certificate: `volumes` \| `token_review`. |
+| `first_certificates.services` | map | ✅ (with `volumes`) | — | Service name to directory: `temporal-worker` and `fuse-daemon` are the names it takes. Use `{}` when you run neither. |
+| `service_roles` | map | ❌ | `{temporal-worker: worker}` | The role each service's certificate is given when the service asks for a SEAL service token, by service name. |
+| `alert_receiver.address` | string | ✅ (with `alert_receiver`) | — | The one mail address that `((platform.alert_receiver))` stands for in a provider state. Supports `env:`. When it is empty, no receiver is set. |
+| `alert_receiver.workspace` | string | ✅ (with `alert_receiver`) | — | The id of the one workspace whose provider states may name the receiver. Supports `env:`. |
+
+**`ca_key`.** With `file` you need nothing else. With `transit` the key is `platform-ca` in OpenBao's Transit engine, of type `ecdsa-p256`. It never leaves OpenBao. This needs [`spec.secrets.backend`](#specsecrets), and a policy that lets the orchestrator update `transit/sign/platform-ca` and read `transit/keys/platform-ca`. The orchestrator does not fall back from one to the other: a key it cannot read stops the start.
+
+**`first_certificates`.** With `volumes` the orchestrator writes `cert.pem`, `key.pem` and `ca.pem` into each service's directory and renews them. Make each directory before the first start, writable by the orchestrator: one that is missing stops the start. Mount it read-only into that one service and into no other, because it holds the service's private key. With `token_review` a service shows its Kubernetes service-account token instead, which works only when the orchestrator runs in Kubernetes.
+
+```yaml
+platform:
+  ca_key:
+    source: file
+    path: "/var/lib/aegis/platform-ca.key"
+  first_certificates:
+    source: volumes
+    services:
+      temporal-worker: "/var/lib/aegis/platform/temporal-worker"
+```
+
+---
+
 ### `spec.storage`
 
-Optional. Defaults to the `local_host` backend.
+Required by an orchestrator: without this section it does not start. The backend is `local_host` unless you name another.
 
 | Key                               | Type   | Default                             | Description                                                         |
 | --------------------------------- | ------ | ----------------------------------- | ------------------------------------------------------------------- |
@@ -889,7 +977,7 @@ Optional. Configures OpenBao as the secrets backend. Follows the Keymaster Patte
 
 ### `spec.database`
 
-Optional. PostgreSQL connection for persistent state (executions, patterns, workflows). If omitted, the daemon uses in-memory repositories (development mode only).
+Required by an orchestrator. PostgreSQL connection for persistent state (executions, patterns, workflows). Without this section, or with a database that does not answer, the orchestrator does not start.
 
 | Key                       | Type   | Default | Description                                               |
 | ------------------------- | ------ | ------- | --------------------------------------------------------- |
@@ -1155,6 +1243,16 @@ The daemon searches for a configuration file in this order (first match wins):
 
 ## Example Configurations
 
+Each example has the sections an orchestrator does not start without: `platform`, `storage` and `database`. Each also has `network_layer`, without which it starts and then refuses every agent. A node marked as production, by the label `environment: production` or the tag `production`, also needs `iam` and `network.tls`.
+
+Three things are not in the file:
+
+- the SEAL signing key, in the environment variable `AEGIS_SEAL_PRIVATE_KEY` (see [`spec.seal`](#specseal));
+- the runtime registry, the file `runtime-registry.yaml` that `spec.runtime.runtime_registry_path` names;
+- the directories under `first_certificates.services`, which you make before the first start.
+
+`aegis init` writes all of it for one machine: see [First start on one machine](/docs/deployment/configuration#first-start-on-one-machine).
+
 ### Minimal (Local Development)
 
 ```yaml
@@ -1165,7 +1263,7 @@ metadata:
 spec:
   node:
     id: "dev-local"
-    type: edge
+    type: hybrid
   llm_providers:
     - name: ollama
       type: ollama
@@ -1181,6 +1279,22 @@ spec:
   llm_selection:
     strategy: prefer-local
     default_provider: ollama
+  storage:
+    backend: local_host
+  database:
+    url: "env:AEGIS_DATABASE_URL"
+  network_layer:
+    subnet_pool: "172.30.0.0/16"
+    attach:
+      sidecar:
+        run_root: "/var/lib/aegis/nal"
+  platform:
+    ca_key:
+      source: file
+      path: "/var/lib/aegis/platform-ca.key"
+    first_certificates:
+      source: volumes
+      services: {} # no Temporal worker on this machine
 ```
 
 ### Air-Gapped Production
@@ -1197,7 +1311,7 @@ metadata:
 spec:
   node:
     id: "550e8400-e29b-41d4-a716-446655440001"
-    type: edge
+    type: hybrid
     tags: [production, air-gapped, local-llm]
   llm_providers:
     - name: ollama
@@ -1220,6 +1334,35 @@ spec:
   llm_selection:
     strategy: prefer-local
     default_provider: ollama
+  network:
+    bind_address: "0.0.0.0"
+    tls:
+      cert_path: "/etc/aegis/tls/server.crt"
+      key_path: "/etc/aegis/tls/server.key"
+  iam:
+    realms:
+      - slug: aegis-system
+        issuer_url: "https://auth.example.com/realms/aegis-system"
+        jwks_uri: "https://auth.example.com/realms/aegis-system/protocol/openid-connect/certs"
+        audience: "aegis-orchestrator"
+        kind: system
+  storage:
+    backend: local_host
+  database:
+    url: "env:AEGIS_DATABASE_URL"
+  network_layer:
+    subnet_pool: "172.30.0.0/16"
+    attach:
+      sidecar:
+        run_root: "/var/lib/aegis/nal"
+  platform:
+    ca_key:
+      source: file
+      path: "/var/lib/aegis/platform-ca.key"
+    first_certificates:
+      source: volumes
+      services:
+        temporal-worker: "/var/lib/aegis/platform/temporal-worker"
 ```
 
 ### Cloud Multi-Provider
@@ -1274,9 +1417,49 @@ spec:
     strategy: cost-optimized
     default_provider: openai
     fallback_provider: anthropic
+  network:
+    bind_address: "0.0.0.0"
+    tls:
+      cert_path: "/etc/aegis/tls/server.crt"
+      key_path: "/etc/aegis/tls/server.key"
+  iam:
+    realms:
+      - slug: aegis-system
+        issuer_url: "https://auth.example.com/realms/aegis-system"
+        jwks_uri: "https://auth.example.com/realms/aegis-system/protocol/openid-connect/certs"
+        audience: "aegis-orchestrator"
+        kind: system
+  secrets:
+    backend:
+      address: "https://openbao.example.com:8200"
+      auth_method: approle
+      approle:
+        role_id: "env:OPENBAO_ROLE_ID"
+        secret_id_env_var: "OPENBAO_SECRET_ID"
+      namespace: "aegis-system"
+  storage:
+    backend: seaweedfs
+    seaweedfs:
+      filer_url: "http://seaweedfs-filer:8888"
+  database:
+    url: "env:AEGIS_DATABASE_URL"
+  network_layer:
+    subnet_pool: "172.30.0.0/16"
+    attach:
+      sidecar:
+        run_root: "/var/lib/aegis/nal"
+  platform:
+    ca_key:
+      source: transit # the key platform-ca in the OpenBao above
+    first_certificates:
+      source: volumes
+      services:
+        temporal-worker: "/var/lib/aegis/platform/temporal-worker"
 ```
 
 ### Docker Compose Deployment
+
+The paths are those inside the orchestrator's container. Mount a volume at `/app/data`, the Temporal worker's certificate volume at `/app/platform/temporal-worker`, and the host's `/run/aegis/nal` at the same path. `allow_insecure_bind` is right here only while the container's ports are published on `127.0.0.1` of the host, or behind a proxy that terminates TLS.
 
 ```yaml
 apiVersion: 100monkeys.ai/v1
@@ -1329,6 +1512,22 @@ spec:
   cortex:
     grpc_url: "env:CORTEX_GRPC_URL"
     api_key: "env:CORTEX_API_KEY" # Required for Zaru SaaS
+  network:
+    bind_address: "0.0.0.0" # inside the container, so that the other services reach it
+    allow_insecure_bind: true
+  network_layer:
+    subnet_pool: "172.30.0.0/16"
+    attach:
+      sidecar:
+        run_root: "/run/aegis/nal"
+  platform:
+    ca_key:
+      source: file
+      path: "/app/data/platform-ca.key"
+    first_certificates:
+      source: volumes
+      services:
+        temporal-worker: "/app/platform/temporal-worker"
   observability:
     logging:
       level: info

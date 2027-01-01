@@ -157,9 +157,30 @@ spec:
     region: "us-west-2"
     tags: ["primary"]
 
-  # An orchestrator node also declares its external dependencies: add
-  # llm_providers, storage, database, temporal and the others it uses.
+  storage:
+    backend: seaweedfs
+    seaweedfs:
+      filer_url: "http://seaweedfs-filer.internal:8888"
+  database:
+    url: "env:AEGIS_DATABASE_URL"
+  network_layer:
+    subnet_pool: "172.30.0.0/16"
+    attach:
+      sidecar:
+        run_root: "/var/lib/aegis/nal"
+  platform:
+    ca_key:
+      source: file
+      path: "/var/lib/aegis/platform-ca.key"
+    first_certificates:
+      source: volumes
+      services:
+        temporal-worker: "/var/lib/aegis/platform/temporal-worker"
+
+  # Add llm_providers, temporal and the other services this node uses.
 ```
+
+Every node that runs `aegis daemon` needs `storage`, `database` and [`platform`](/docs/reference/node-config#specplatform), or it does not start. Without [`network_layer`](/docs/reference/node-config#specnetwork_layer) it refuses every agent.
 
 ### Edge Node
 
@@ -185,8 +206,24 @@ spec:
     orchestrator_url: "https://orchestrator.internal:8088"
     nfs_server_host: "127.0.0.1"
 
-  # Edge nodes do not need llm_providers or storage config —
-  # they delegate those duties to the orchestrator
+  storage:
+    backend: seaweedfs
+    seaweedfs:
+      filer_url: "http://seaweedfs-filer.internal:8888"
+  database:
+    url: "env:AEGIS_DATABASE_URL"
+  network_layer:
+    subnet_pool: "172.30.0.0/16"
+    attach:
+      sidecar:
+        run_root: "/var/lib/aegis/nal"
+  platform:
+    ca_key:
+      source: file
+      path: "/var/lib/aegis/platform-ca.key"
+    first_certificates:
+      source: volumes
+      services: {} # no Temporal worker on this machine
 ```
 
 #### `spec.node.resources`
@@ -499,7 +536,7 @@ Each AEGIS daemon exposes HTTP health endpoints on the configured REST port (def
 ```
 
 - `status` is `ready` when `database` and `temporal` are both true, and `degraded` otherwise. `cluster_repository` does not enter it.
-- `dependencies.database` is true when `spec.database` is not set. When it is set, it is whether `SELECT 1` on the daemon's connection pool completes within 2 seconds, and false when the daemon holds no pool, because it could not connect at startup and runs on in-memory repositories. The daemon reuses one answer for 5 seconds, so however often the endpoint is polled, the database sees at most one `SELECT 1` per 5 seconds from it.
+- `dependencies.database` is whether `SELECT 1` on the daemon's connection pool completes within 2 seconds. An orchestrator that cannot connect at its start does not start at all, so `false` means that the database stopped answering later. The daemon reuses one answer for 5 seconds, so however often the endpoint is polled, the database sees at most one `SELECT 1` per 5 seconds from it.
 - `dependencies.temporal` is true when `spec.temporal` is not set, and otherwise whether the daemon holds a Temporal client.
 - `dependencies.cluster_repository` is whether the daemon holds the PostgreSQL cluster repository: true on a node with `spec.cluster.enabled` and a database.
 - `uptime_seconds` is the time since the daemon started.
