@@ -24,6 +24,8 @@ This page explains how the cluster works and how to configure it. For the older 
 
 Each member joins the cluster when it starts. It writes a row in `cluster_nodes` with a new incarnation number and a lease, then renews the lease every `lease_renew_secs`. A member also probes each peer over the private network every `probe_interval_ms`.
 
+A member that joins for the first time keeps its lease but is given no work until an operator [approves it](/docs/deployment/multi-node#approving-a-new-node).
+
 A peer is judged dead only when both signals agree: its lease has expired by the database clock, and it has failed `probe_failures_to_suspect` probes in a row. A member that still answers probes but has stopped renewing is cut off from the database, not dead. A peer fences it, so it stops its work before anyone takes that work over.
 
 Work that must run once in the cluster runs as a **duty**: one member holds each duty under a lease, and the others wait. Examples are volume TTL cleanup, rate-limit counter cleanup, schedule reconciliation, execution adoption and SEAL nonce cleanup.

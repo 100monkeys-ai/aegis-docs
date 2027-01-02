@@ -2026,9 +2026,14 @@ These routes reach every tenant, so they serve operators only. Every operator ro
 | `GET /v1/admin/nodes?limit=&offset=` | An array of the registered nodes, the first registered first: `node_id`, `hostname`, `role`, `registry_status`, `software_version`, `metadata`, `config_version`, `registered_at` and `decommissioned_at`. `limit` is 200 unless given, at most 1,000. |
 | `GET /v1/admin/nodes/{node_id}` | One node, with its `config_assignments`, `assignment_state` and `pending_config_version`. |
 | `GET /v1/admin/nodes/{node_id}/local-yaml` | The configuration file the node read at its start, `{"node_id", "content", "loaded_at"}`. The node itself is asked, and it hides every value that may be secret. `content` and `loaded_at` are `null` for a node that started without a file; a node that does not answer is a `503` with the error `node_does_not_answer`. |
+| `GET /v1/admin/nodes/pending` | An array of the nodes that wait for an approval, the first registered first: the fields of the list, and `display_name`, `grpc_address` and `last_heartbeat_at`, each `null` for a node that has left the cluster. |
+| `POST /v1/admin/nodes/{node_id}/approve` | Give the node work from now on. `aegis:admin` and `aegis:operator`. `{"node_id", "registry_status"}`. A node that does not wait answers `409` with the error `not_waiting` and its `registry_status`. |
+| `DELETE /v1/admin/nodes/{node_id}/reject` | Keep a waiting node out of the cluster until it is recommissioned. Its unused enrolment tokens stop working. The same roles and the same answers. |
 | `DELETE /v1/admin/nodes/{node_id}` | Decommission the node, as the next route does. |
 | `POST /v1/cluster/nodes/{node_id}/decommission` | Take the node out of the cluster. The registry keeps it, and it joins again only after a recommission. `aegis:admin` and `aegis:operator`. `{"node_id", "hostname", "registry_status", "decommissioned_at"}`. |
-| `POST /v1/cluster/nodes/{node_id}/recommission` | Let it join again. The same roles and the same answer. |
+| `POST /v1/cluster/nodes/{node_id}/recommission` | Let a decommissioned or rejected node ask again. It then waits for an approval. The same roles and the same answer. |
+
+`registry_status` is `pending` for a controller, worker or hybrid that waits for an approval, `active` for one that is given work, and `rejected` or `decommissioned` for one that may not join. An edge daemon is not approved here and is given work whatever it reads.
 
 A node that is not registered answers `404`. `aegis:readonly` is shown `metadata` without what looks like a secret.
 

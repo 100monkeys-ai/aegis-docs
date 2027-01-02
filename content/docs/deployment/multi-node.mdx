@@ -356,7 +356,7 @@ The `NodeSecurityToken` is automatically refreshed before its 1-hour expiry via 
 
 - `Active` — node is registered and sending heartbeats within the expected interval
 - `Draining` — controller has issued a drain command; no new executions are routed to this node
-- `Unhealthy` — no heartbeat received within 3× the expected interval
+- `Unhealthy` — no heartbeat received within 3× the expected interval, or the node waits for an operator's approval, was rejected or was decommissioned
 
 ---
 
@@ -400,6 +400,14 @@ The registration sequence after successful attestation:
 3. Worker enters the heartbeat loop (`Heartbeat` every `heartbeat_interval_seconds`)
 4. Controller updates `NodePeer.last_heartbeat_at` and `NodePeer.status` on each heartbeat
 5. On graceful shutdown, worker calls `DeregisterNode`; controller marks `NodePeer` as removed
+
+### Approving a New Node
+
+A controller, worker or hybrid that joins for the first time waits for an operator. Until it is approved it is given no execution, no workflow step and no cluster duty, and its readiness check fails.
+
+A platform operator approves or rejects it on the **Pending Nodes** page of Zaru's admin area, or with the [nodes routes of the REST API](/docs/reference/rest-api#nodes). An approved node takes work without a restart. A rejected one cannot join, and its unused enrolment tokens stop working, until an operator recommissions it; then it waits again.
+
+The first node of a new installation is approved by itself, because nobody is there to approve it. Nodes that were in the cluster before an upgrade to this version stay approved. Edge daemons and the relay coordinator do not wait for an approval.
 
 ---
 
