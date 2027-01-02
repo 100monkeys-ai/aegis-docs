@@ -273,10 +273,6 @@ Stop a running agent execution. Requires the scope `execution:cancel`, and takes
 
 In a team's workspace, the person who started the execution and the team's owner and admins may stop it. Another member is refused `403` `{"error": "Only the person who started this run, or an owner or admin of the team, can stop it."}`. An execution that is not in the workspace the request acts in answers `404` `{"error": "Execution not found"}`.
 
-### `DELETE /v1/executions/{id}`
-
-Delete an execution's record. Requires the scope `execution:remove`. The answer is `200` `{"success": true}`. In a team's workspace only the person who started the execution may delete it; another member is refused `403` `{"error": "Only the person who started this run can delete it."}`. An unknown execution answers `404`, as above.
-
 ### `POST /v1/executions/{id}/archive`
 
 Archive an agent execution that has ended. It leaves the lists, and its record and log stay readable by its id. Nothing is deleted. Requires the scope `execution:remove`, and takes no body. The answer is `200` `{"execution_id", "archived": true, "changed"}`; `changed` is `false` when it was archived already.
@@ -1695,10 +1691,6 @@ The run's events as [Server-Sent Events](https://developer.mozilla.org/en-US/doc
 ### `POST /v1/workflows/executions/{id}/cancel`
 
 Stop a run. Requires the scope `workflow:cancel`, and takes no body. It answers `202` `{"status": "cancel_requested", "execution_id"}` when the run was told to stop, and `200` `{"status": "cancelled", "execution_id"}` when it has ended. A run that is not in the workspace answers `404`, and `503` comes from a node with no workflow engine. When the run works for an open goal, the goal is closed as cancelled too.
-
-### `DELETE /v1/workflows/executions/{id}`
-
-Delete a run and its history. Requires the scope `workflow:cancel`. The answer is `200` `{"status": "removed", "execution_id"}`; the refusals are those of the cancel.
 
 ### `POST /v1/workflows/executions/{id}/archive`
 
