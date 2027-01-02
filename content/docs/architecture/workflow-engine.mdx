@@ -45,7 +45,7 @@ The workflow engine spans two components: the Rust orchestrator handles registra
                    ExecuteSystemCommand (unary)
                    ValidateWithJudges (unary)
                                   │
-                HTTP POST /v1/temporal-events  ──► Rust EventBus
+             gRPC ExecutionEvents (:50057, mTLS)  ──► Rust EventBus
                 (WorkflowExecution event store)
 ```
 
@@ -211,7 +211,7 @@ The TypeScript worker never executes agent code directly. All compute-heavy work
 
 The gRPC server runs on port 50051 (configurable via `AEGIS_RUNTIME_GRPC_URL`). Security policy enforcement, SEAL attestation, and container lifecycle remain entirely in Rust — the TypeScript worker has no direct access to agent containers or the Docker socket.
 
-After each state transition the worker POSTs a structured event to `POST /v1/temporal-events` on the Rust orchestrator. The `TemporalEventListener` maps these to typed `WorkflowEvent` domain objects, appends them to the `WorkflowExecution` event store in PostgreSQL, and publishes them to the internal `EventBus`.
+After each state transition the worker publishes a structured event to `ExecutionEvents`, a gRPC service of the Rust orchestrator's platform listener, over mutual TLS with its platform certificate. The `TemporalEventListener` maps these to typed `WorkflowEvent` domain objects, appends them to the `WorkflowExecution` event store in PostgreSQL, and publishes them to the internal `EventBus`.
 
 ---
 

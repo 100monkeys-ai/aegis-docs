@@ -1,0 +1,80 @@
+---
+title: Service Identity
+description: "How AEGIS's own services prove who they are to each other with a platform certificate, a SEAL service token bound to the service's key, and a signed envelope."
+---
+
+# Service Identity
+
+AEGIS's own services, such as the orchestrator and the temporal worker, call each other on every run. They have two ways to prove who is calling:
+
+- **A platform certificate.** The worker reports the events of a run to the orchestrator's platform listener over mutual TLS. Its certificate says which service it is, and that is what authorizes the call.
+- **A service envelope.** The orchestrator signs each call it makes to the worker's HTTP API. The call carries an envelope, signed by the calling service's Ed25519 key, holding a **service token** that the orchestrator's SEAL issuer bound to that key.
+
+This page describes the token, how a service gets one, the envelope, and the checks a receiver makes when it requires one.
+
+---
+
+## The service token
+
+A service token is a JWT signed with RS256 by the SEAL issuer. It is signed with the same key the issuer uses for agents' security tokens, and that key is published at `GET /v1/seal/jwks`. Its header names the key by `kid`, and its `typ` is `seal-service+jwt`. No other token is accepted as a service token, and a service token is accepted nowhere else.
+
+| Claim | Meaning |
+| --- | --- |
+| `iss` | The issuer's origin: `spec.workload_identity.api_origin`. |
+| `sub` | `svc:<service>/<instance>`. For example, `svc:temporal-worker/9f3c…`, where the instance is the serial number of the service's platform certificate. |
+| `aud` | The receivers the token is for. |
+| `role` | What the service is, such as `worker`. The receiver's role table decides which calls the role may make. |
+| `cnf.jkt` | The thumbprint of the service's Ed25519 public key (RFC 7638). Only that key can use the token. |
+| `iat`, `exp`, `jti` | When it was issued, when it expires, and its unique id. A token lives at most one hour. |
+
+## Getting a token: `POST /v1/seal/service-attest`
+
+A platform service asks the orchestrator's platform listener for its token over mutual TLS, presenting its platform certificate.
+
+- **Who the caller is** comes from the certificate alone. Its service name maps to a role through `spec.platform.service_roles`; by default, `temporal-worker` is `worker`. Its instance is the certificate's serial number. Nothing in the request body can change either.
+- **The request** carries a `Seal-Envelope` header: an envelope with an empty `security_token`, signed by the key the token will bind. This proves the caller holds that key. The envelope must be fresh, used only once, and signed over this exact request.
+- **The body** names the audiences: `{"audiences": ["orchestrator"]}`. It may also give a shorter lifetime as `ttl_seconds`. Every audience must be one the role may address, or the whole request is refused with `403`, naming the audience. A `worker` may address the `orchestrator` only.
+
+The answer is `{"service_token", "sub", "role", "aud", "jti", "expires_at"}`. The service asks again before `expires_at`.
+
+## The envelope on each call
+
+```json
+{
+  "protocol": "seal/v1",
+  "security_token": "<service token>",
+  "public_key": "<the caller's Ed25519 public key, unpadded base64url>",
+  "payload_digest": "<SHA-256 of the request body as sent, lowercase hex>",
+  "method": "GRPC",
+  "path_or_rpc": "/aegis.execution_events.v1.ExecutionEvents/Publish",
+  "timestamp": 1766200000,
+  "signature": "<Ed25519 over the canonical form of every other field>"
+}
+```
+
+- On gRPC, the envelope's JSON goes in the binary metadata `seal-envelope-bin`. `method` is `GRPC`, `path_or_rpc` is the gRPC method path, and the digest covers the serialized request message.
+- On HTTP, the base64url of the JSON goes in the `Seal-Envelope` header. `method` is the HTTP verb, `path_or_rpc` is the path with its query, and the digest covers the body.
+- The digest is always over the exact bytes sent and received, never a re-encoding.
+- A call made on behalf of a run also carries that run's own security token as `act_token`. Only the orchestrator and the SEAL gateway may do this.
+
+## What the receiver checks
+
+A receiver that requires the envelope makes seven checks, in order:
+
+1. The token's signature, by the issuer key its `kid` names. If the receiver doesn't know the `kid`, it fetches the issuer's keys again, at most once every 30 seconds.
+2. The token's issuer, that its audience names this receiver, and that it has not expired.
+3. The envelope's signature, by the key whose thumbprint is `cnf.jkt`.
+4. The timestamp is within 30 seconds, and the envelope has not been seen before.
+5. `method`, `path_or_rpc` and the digest match the request.
+6. The role may make this call. For example, `worker` may call `ExecutionEvents` only.
+7. The act token, if any, belongs to the same issuer, has not expired, and matches the tenant and execution the request names.
+
+A call that fails any check is answered `401` (HTTP) or `UNAUTHENTICATED` (gRPC). The failed check goes to the receiver's log, never into the answer.
+
+The envelope format, the verifier and the test vectors live in the open [`seal-protocol`](https://github.com/100monkeys-ai/seal-protocol) repository, in Rust and TypeScript. AEGIS's receivers use that verifier.
+
+## Related
+
+- [Workload Identity](/docs/concepts/workload-identity): how machines outside AEGIS act in your workspace.
+- [Security Model](/docs/concepts/security-model)
+- [Node Configuration: `spec.platform`](/docs/reference/node-config#specplatform)
