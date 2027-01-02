@@ -1984,6 +1984,11 @@ Teams, their members and their invitations. A route that says so acts in the tea
 | `POST` | `/v1/colony/invitations/{token}/accept` | No | Accept the invitation whose mail held `token`, signed in with the invited address, verified. `{"team_id", "user_id", "role", "status"}`. |
 | `GET` | `/v1/colony/saml` | Yes | An Enterprise team's SAML identity provider, `{"entity_id", "sso_url", "certificate"}`, or `{"saml": null}`. The owner only. |
 | `PUT` | `/v1/colony/saml` | Yes | Set it, with those three fields. The owner only. `{"status": "configured"}`. |
+| `GET` | `/v1/colony/ownership-transfer` | Yes | The offer to hand the team over, `{"offer", "terms"}`. The owner sees the last offer and how it ended. The member it was made to sees the offer that waits for them, with what they take on in `terms`. For any other member `offer` is `null`. An offer holds `id`, `from_user_id`, `to_user_id`, `status`, `offered_at`, `expires_at` and `closed_at`. |
+| `PUT` | `/v1/colony/ownership-transfer` | Yes | Offer the team to another member with `{"user_id"}`, in place of an offer that waits. The owner only. `{"offer", "mailed"}`; `400` `not_a_member` for a person who is not in the team. |
+| `DELETE` | `/v1/colony/ownership-transfer` | Yes | Withdraw the offer. The owner only. `204`, or `404` `no_offer`. |
+| `POST` | `/v1/colony/ownership-transfer/accept` | Yes | Accept the offer made to you and become the owner. `{"offer"}`. `402` `own_plan_required` when you have no plan of your own for the team, `own_payment_due` when a payment of yours is due. |
+| `POST` | `/v1/colony/ownership-transfer/decline` | Yes | Decline the offer made to you. `204`. |
 | `GET` | `/v1/colony/subscription` | If one is named | The plan and the seats of the workspace, as below. |
 
 **A team** in the list holds `id`, `slug`, `display_name`, `tier`, `tenant_id`, your `role` (`owner`, `admin` or `member`) and `status` in it, `member_count` and `suspension`, which is `null` or `{"reason", "since"}`.
@@ -2023,6 +2028,20 @@ Teams, their members and their invitations. A route that says so acts in the tea
 
 ---
 
+## Your Account
+
+A person closes their own account and, within 21 days, keeps it after all. The routes serve your own sign-in and always act on your own account, whichever workspace the request names.
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/v1/account/closing` | `{"state", "closed_at", "restore_until", "teams"}`: `state` is `open` or `closing`, `restore_until` the last moment to keep a closed account, and `teams` the teams you own, each `{"id", "display_name", "other_members"}`. |
+| `POST` | `/v1/account/closing` | Close the account and end its runs. The same answer. `409` `owns_teams`, with `teams`, while you own a team, and `409` `suspended` for a suspended account. Closing it twice keeps the first time. |
+| `DELETE` | `/v1/account/closing` | Keep the account. The same answer. `409` `too_late` once `restore_until` has passed. |
+
+A deployment that does not erase closed accounts answers `404` `not_available` on all three. An operator's session or a service account is refused `403` `consumer_account_required`, and a request with no identity `401`.
+
+---
+
 ## Operator Escalation
 
 The routes behind an [operator escalation](/docs/zaru/mcp-tools#operator-escalation). A refusal is `{ "error": <code>, "message": <text> }`; a node without the escalation service answers `503` `unavailable`, and so does a redemption on a node that cannot read operator roles, one without `spec.iam.keycloak_admin` or without a realm of `kind: system`, where every escalated call is refused as well.
@@ -2054,6 +2073,10 @@ These routes reach every tenant, so they serve operators only. Every operator ro
 | `GET /v1/admin/nodes/pending` | An array of the nodes that wait for an approval, the first registered first: the fields of the list, and `display_name`, `grpc_address` and `last_heartbeat_at`, each `null` for a node that has left the cluster. |
 | `POST /v1/admin/nodes/{node_id}/approve` | Give the node work from now on. `aegis:admin` and `aegis:operator`. `{"node_id", "registry_status"}`. A node that does not wait answers `409` with the error `not_waiting` and its `registry_status`. |
 | `DELETE /v1/admin/nodes/{node_id}/reject` | Keep a waiting node out of the cluster until it is recommissioned. Its unused enrolment tokens stop working. The same roles and the same answers. |
+| `GET /v1/admin/nodes/{node_id}/executions?limit=` | An array of the unfinished executions on the node, the newest first: `execution_id`, `tenant_id`, `agent_id`, `agent_name`, `workflow_execution_id`, `status` and `started_at`. Never an input or an output. `limit` is 200 unless given, at most 1,000. A node that has none answers an empty array. |
+| `GET /v1/admin/nodes/{node_id}/drain` | Whether the node is draining and what is left on it: `draining`, `ordered_by`, `ordered_at`, the numbers of `runs`, workflow `states` and `edge_streams` on the node, `empty` once it has no run and no state, and `others_lend_room`, whether another node lends room to workflow states. `404` for a node nobody knows. |
+| `POST /v1/admin/nodes/{node_id}/drain` | Drain the node. `aegis:admin` and `aegis:operator`. The same answer. Draining a node that drains already changes nothing. `409` `last_node` when no other live, active node that runs work would remain. |
+| `DELETE /v1/admin/nodes/{node_id}/drain` | End the drain. The same roles and the same answer. |
 | `DELETE /v1/admin/nodes/{node_id}` | Decommission the node, as the next route does. |
 | `POST /v1/cluster/nodes/{node_id}/decommission` | Take the node out of the cluster. The registry keeps it, and it joins again only after a recommission. `aegis:admin` and `aegis:operator`. `{"node_id", "hostname", "registry_status", "decommissioned_at"}`. |
 | `POST /v1/cluster/nodes/{node_id}/recommission` | Let a decommissioned or rejected node ask again. It then waits for an approval. The same roles and the same answer. |
