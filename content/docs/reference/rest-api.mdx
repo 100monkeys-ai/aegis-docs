@@ -728,6 +728,8 @@ The vault is where AEGIS keeps credentials: the connections you store for your a
 | `GET` | `/v1/credentials/oauth/callback` | You | Where the provider returns after you approve. |
 | `GET` | `/v1/credentials/{id}` | Owner, team, operator | One connection's metadata. |
 | `PATCH` | `/v1/credentials/{id}` | Owner, team manager | Rename the connection, of any type, with `{"label": "<label>"}`: answered `{"credential": <the connection>}`. A [remote MCP server's](/docs/zaru/mcp-servers) other settings are changed on the same route. |
+| `GET` | `/v1/credentials/{id}/named-by` | Owner, in the team's workspace it is in | What names a connection you keep for yourself in a team, and stops working when you move it: `{"named_by": {"profiles", "repositories", "schedules"}}`, each an array of `{"id", "name"}`. |
+| `POST` | `/v1/credentials/{id}/move-to-own` | Owner, in the team's workspace it is in | Move that connection to your personal workspace, with `{"named_by": ["<id>", ...]}`, the ids of everything the route above answered. `{"credential"}`. `409` `named_by_more` when something else names it by now, with the new `named_by`; `422` `not_movable` for a connection that cannot be moved. A refusal changes nothing. |
 | `POST` | `/v1/credentials/{id}/rotate` | Owner, team manager, operator | Replace the stored value. |
 | `DELETE` | `/v1/credentials/{id}` | Owner, team manager, operator | Revoke the connection: its value and its record are deleted in one act. A revoked connection is not listed, and its id answers `404` afterwards. |
 | `POST` | `/v1/credentials/{id}/introspect` | Owner, team manager, operator | Check a remote tool server's token again and record what it reaches. |
@@ -2084,6 +2086,8 @@ A node confirms a version only when every setting of it is in force. An edge dae
 | `GET /v1/admin/tenants/{slug}/plan` | The plan a team was given by hand, `{"tenant", "team", "team_status", "plan", "history"}`; `plan` is `null` when none holds now. |
 | `PUT /v1/admin/tenants/{slug}/plan` | Give a team a plan until a day, with `{"tier", "until", "reason"}`: `tier` is `business` or `enterprise`, `until` a date within twelve months. It replaces the one that holds. `aegis:admin` and `aegis:operator`. `{"plan", "replaced", "team_status"}`. |
 | `DELETE /v1/admin/tenants/{slug}/plan` | End it early, with `{"reason"}`. The same roles. `{"ended", "team_status"}`, or `404` `no_given_plan`. |
+| `POST /v1/admin/tenants/{slug}/suspend` | Close a tenant, with `{"reason"}`. Nothing acts or starts in it, and its unfinished runs are ended. `aegis:admin` and `aegis:operator`. `{"slug", "status", "changed", "runs_ended"}`; `500` `runs_left` when some runs could not be ended: send it again to try them again. `409` for the platform's own tenants. |
+| `POST /v1/admin/tenants/{slug}/resume` | Open it again. The same roles. Runs that were ended stay ended, and a team that nobody pays for stays closed. |
 | `GET /v1/admin/team-plans` | Every given plan that holds now, `{"plans"}`, the first to end first. |
 | `GET /v1/admin/team-plan-ends` | The teams nothing pays for, `{"ends"}`: each its `tenant_id`, `team`, `team_status`, and the days its plan `ended_on` and it `closes_on`. |
 | `GET /v1/admin/customer-payments` | Each customer's subscription as the orchestrator keeps it beside what Stripe says, `{"payments", "stripe_error", "cut_short", "test_mode"}`. Those that differ come first. |

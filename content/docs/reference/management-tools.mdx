@@ -937,30 +937,44 @@ Tool discovery tools allow agents and external clients to programmatically enume
 
 ### `aegis.tools.list`
 
-Returns the full list of tools available to the caller, including both built-in dispatchers and external MCP server capabilities. The response is filtered by the caller's security context.
+Returns the tools available to the caller, a page at a time. The response is filtered by the caller's security context. The tools of a connected remote server are not in the list; `remote_servers` names each server and the form of its tools' names.
 
-**Parameters:** None.
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `offset` | `integer` | ❌ | `0` | How many tools to skip |
+| `limit` | `integer` | ❌ | `50` | How many to answer, up to your plan's most |
+| `source` | `string` | ❌ | — | `builtin`, `mcp_server` or `seal_gateway` |
+| `category` | `string` | ❌ | — | One of the categories below |
+| `fleet_capable` | `boolean` | ❌ | — | `true`: only tools that can run on many edge hosts at once. `false`: only the others |
+
+One answer of this tool or of `aegis.tools.search` holds at most 50 tools on Free, 100 on Pro, and 200 on Business and Enterprise. Each of the two can be called 60 times an hour on Free, 300 on Pro, 1,000 on Business and 5,000 on Enterprise.
 
 **Returns:**
 
 ```json
 {
-  "tool": "aegis.tools.list",
   "tools": [
     {
       "name": "fs.read",
       "description": "Read file contents",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": true
+      "category": "filesystem",
+      "tags": ["read-only"]
     },
     {
       "name": "aegis.agent.create",
       "description": "Deploy a new agent to the orchestrator registry",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": false
+      "category": "agent_management",
+      "tags": ["destructive"]
     }
   ],
-  "total": 42
+  "total": 42,
+  "offset": 0,
+  "limit": 50,
+  "remote_servers": []
 }
 ```
 
@@ -970,42 +984,54 @@ Each entry includes:
 |-------|------|-------------|
 | `name` | `string` | Fully qualified tool name (e.g. `fs.read`, `aegis.agent.create`) |
 | `description` | `string` | Human-readable tool description |
-| `source` | `string` | `"builtin"` for built-in dispatchers, `"mcp"` for external MCP servers |
-| `skip_judge` | `boolean` | Whether the inner-loop semantic judge is bypassed for this tool |
+| `inputSchema` | `object` | The JSON Schema of the tool's arguments |
+| `source` | `string` | `builtin`, `mcp_server` or `seal_gateway` |
+| `category` | `string` | `agent_management`, `workflow_management`, `task_management`, `schedule_management`, `system_management`, `schema_validation`, `filesystem`, `execution`, `web_network`, `mail`, `calendar`, `tool_discovery` or `external` |
+| `tags` | `string[]` | Any of `read-only`, `destructive` and `network` |
+| `fleet_capable` | `boolean` | Present and `true` when the tool can run on many edge hosts at once |
 
 ### `aegis.tools.search`
 
-Searches the available tool surface by keyword, returning tools whose name or description matches the query. Like `aegis.tools.list`, results are filtered by the caller's security context.
+Searches the tools available to the caller. A tool is answered when it fits every criterion you give. Like `aegis.tools.list`, results are filtered by the caller's security context. Give at least one criterion: a search with none is refused, and the refusal names `aegis.tools.list`.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `query` | `string` | ❌ | — | Search term matched against tool names and descriptions. When omitted, behaves identically to `aegis.tools.list`. |
+| `keyword` | `string` | ❌ | — | Text found in the tool's name or description, in any case |
+| `name_pattern` | `string` | ❌ | — | The tool's name, where one `*` stands for any text, such as `aegis.agent.*` |
+| `source` | `string` | ❌ | — | As for `aegis.tools.list` |
+| `category` | `string` | ❌ | — | As for `aegis.tools.list` |
+| `tags` | `string[]` | ❌ | — | Tags the tool must all have |
+| `fleet_capable` | `boolean` | ❌ | — | As for `aegis.tools.list` |
+
+`totalMatches` counts every match, also those past the most your plan is answered.
 
 **Returns:**
 
 ```json
 {
-  "tool": "aegis.tools.search",
-  "query": "workflow",
   "tools": [
     {
       "name": "aegis.workflow.create",
       "description": "Deploy a new workflow to the orchestrator registry",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": false
+      "category": "workflow_management",
+      "tags": ["destructive"]
     },
     {
       "name": "aegis.workflow.run",
       "description": "Execute a registered workflow by name",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": false
+      "category": "workflow_management",
+      "tags": []
     }
   ],
-  "total": 2
+  "totalMatches": 2
 }
 ```
 
-**Example usage:** An agent that needs to discover what tools are available before deciding on a plan can call `aegis.tools.search` with a domain keyword (e.g. `"filesystem"`, `"workflow"`, `"agent"`) to get a focused subset of the tool surface.
+**Example usage:** An agent that needs to discover what tools are available before deciding on a plan can call `aegis.tools.search` with a `keyword` (e.g. `"filesystem"`, `"workflow"`, `"agent"`) to get a focused subset of the tool surface.
 
 ---
 

@@ -2299,65 +2299,77 @@ Stops the caller's goal when the person asks to stop. An open goal closes `cance
 These tools enumerate the available MCP tool catalog. Results are filtered by the caller's
 `SecurityContext` — different tiers see different subsets of tools.
 
-<Callout type="info">
-  These tools have no formally enforced input schema in the orchestrator (the schema falls through
-  to a generic `{ "type": "object" }`). The parameters below are the de facto accepted values.
-</Callout>
+How many tools one answer holds, and how often the two tools can be called, depends on your plan: see [Tool discovery](/docs/reference/management-tools#aegistoolslist), which also explains each field.
 
 ### `aegis.tools.list`
 
-List all MCP tools available to your security context with pagination and optional source/category filtering.
+List the MCP tools available to your security context, a page at a time.
 
 **Access:** User
 
 **`skip_judge`:** `true`
 
-_No parameters — accepts an empty object `{}`._
+| Property        | Type      | Required | Default | Description                                                 |
+| --------------- | --------- | -------- | ------- | ----------------------------------------------------------- |
+| `offset`        | `integer` | No       | `0`     | How many tools to skip.                                     |
+| `limit`         | `integer` | No       | `50`    | How many to answer, up to your plan's most.                 |
+| `source`        | `string`  | No       | —       | `builtin`, `mcp_server` or `seal_gateway`.                  |
+| `category`      | `string`  | No       | —       | One category, such as `filesystem` or `agent_management`.   |
+| `fleet_capable` | `boolean` | No       | —       | Only tools that can run on many edge hosts, or only others. |
 
 **Output:**
 
 ```json
 {
-  "tool": "aegis.tools.list",
   "tools": [
     {
       "name": "fs.read",
       "description": "Read the contents of a file...",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": true
+      "category": "filesystem",
+      "tags": ["read-only"]
     }
   ],
-  "total": 60
+  "total": 60,
+  "offset": 0,
+  "limit": 50,
+  "remote_servers": []
 }
 ```
 
 ### `aegis.tools.search`
 
-Search for MCP tools by keyword, name pattern, source, category, or tags. Returns tools matching your query within your security context.
+Search for MCP tools by keyword, name pattern, source, category, or tags. Returns the tools that fit every criterion you give, within your security context. Give at least one: a search with none is refused, and the refusal names `aegis.tools.list`.
 
 **Access:** User
 
 **`skip_judge`:** `true`
 
-| Property | Type     | Required | Default | Description                                              |
-| -------- | -------- | -------- | ------- | -------------------------------------------------------- |
-| `query`  | `string` | No       | —       | Search term matched against tool names and descriptions. |
+| Property        | Type       | Required | Default | Description                                                            |
+| --------------- | ---------- | -------- | ------- | ---------------------------------------------------------------------- |
+| `keyword`       | `string`   | No       | —       | Text found in the tool's name or description, in any case.             |
+| `name_pattern`  | `string`   | No       | —       | The tool's name; one `*` stands for any text, such as `aegis.agent.*`. |
+| `source`        | `string`   | No       | —       | `builtin`, `mcp_server` or `seal_gateway`.                             |
+| `category`      | `string`   | No       | —       | One category, such as `workflow_management`.                           |
+| `tags`          | `string[]` | No       | —       | Tags the tool must all have: `read-only`, `destructive`, `network`.    |
+| `fleet_capable` | `boolean`  | No       | —       | Only tools that can run on many edge hosts, or only others.            |
 
 **Output:**
 
 ```json
 {
-  "tool": "aegis.tools.search",
-  "query": "workflow",
   "tools": [
     {
       "name": "aegis.workflow.create",
       "description": "...",
+      "inputSchema": { "type": "object" },
       "source": "builtin",
-      "skip_judge": true
+      "category": "workflow_management",
+      "tags": ["destructive"]
     }
   ],
-  "total": 19
+  "totalMatches": 19
 }
 ```
 

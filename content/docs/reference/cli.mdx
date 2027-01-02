@@ -44,8 +44,8 @@ Supported structured-output commands include agent, task, workflow, node, config
 | `aegis workspace`      | Choose the workspace you act in: your own or a team's.                          |
 | `aegis secret`         | Write, list and delete your secrets; each change waits for your approval.       |
 | `aegis db`             | Run a read-only SQL file against your team workspace's database.                 |
-| `aegis host-state`     | List, show, plan and apply the declared state of your edge hosts.               |
-| `aegis provider-state` | List, show, plan and apply declared objects at a provider.                      |
+| `aegis host-state`     | List, show, plan, apply and archive the declared state of your edge hosts.      |
+| `aegis provider-state` | List, show, plan, apply and archive declared objects at a provider.             |
 | `aegis seal`           | Call one tool over a SEAL session, or send a signed envelope from a file.       |
 | `aegis task`           | Execute agents and inspect execution records.                                   |
 | `aegis node`           | Perform cluster node bootstrap and peer operations.                             |
@@ -282,7 +282,20 @@ The query runs inside the orchestrator ([`POST /v1/db/query`](/docs/reference/re
 
 ## `aegis host-state` and `aegis provider-state`
 
-The states registered in the workspace you act in: a [HostState](/docs/guides/host-state) declares the state of a set of edge hosts, a [ProviderState](/docs/guides/provider-state) declares objects at a provider. The two groups have the same four subcommands. Each calls the tool of the same name over a SEAL session (`aegis.host_state.list`, `aegis.host_state.get`, `aegis.host_state.plan`, `aegis.host_state.apply`, and the `aegis.provider_state.*` tools), so the same profile and approval gate apply as in Zaru and over MCP. Registering, changing and archiving a state are not CLI commands; use the tools or the [Configuration API](/docs/reference/configuration-api).
+The states registered in the workspace you act in: a [HostState](/docs/guides/host-state) declares the state of a set of edge hosts, a [ProviderState](/docs/guides/provider-state) declares objects at a provider. The two groups have the same six subcommands. Each calls an `aegis.host_state.*` or `aegis.provider_state.*` tool over a SEAL session, so the same profile and approval gate apply as in Zaru and over MCP. Registering and changing a state are not CLI commands; use the tools or the [Configuration API](/docs/reference/configuration-api).
+
+| Subcommand | What it does |
+| --- | --- |
+| `list` | Lists the workspace's active states. |
+| `get <name>` | Shows the active version and its manifest. `--version <n>` shows a stored version, and is the only way to read an archived state. `--against <n>` prints what changed from that version to the one shown. |
+| `versions <name>` | Lists every stored version, the newest first: its number, whether it is active, when it was stored and by whom. |
+| `plan <name>` | Reports what an apply would change. Changes nothing. |
+| `apply <name>` | Makes the changes. Exits non-zero if any host or resource failed. |
+| `archive <name>` | Takes the state out of the active ones. Nothing on a host or at a provider changes, and its versions are kept. |
+
+`plan` and `apply` take `--verbose` for the detailed report. If the server cannot give one, nothing is sent and the command says so. They also take `--connection <id>`, the App connection to use, for a provider that takes one.
+
+`aegis provider-state provider` works on the [registrations](/docs/guides/provider-state#register-a-provider) that say which tools read and write a provider's objects: `list`, `get <name>`, `put --file <file>` (YAML or JSON, as `get` shows one) and `delete <name>`.
 
 ```bash
 aegis host-state list
@@ -1100,6 +1113,16 @@ aegis node enrol-token --node-id 7a3b2f10-0000-4000-8000-000000000001
 aegis node enrol-token --node-id 7a3b2f10-0000-4000-8000-000000000001 --role hybrid
 ```
 
+### `aegis node take-storage-root`
+
+For a node whose storage backend is `local_host`. Takes the directory of the node's volumes as it is now, makes it when it is absent, and records its id for the node. Run it on the node after its disk was replaced, or after that directory was cleared on purpose, then restart the node. Until then the node makes and removes nothing under a directory whose id is not the one on record.
+
+The command takes no path: it uses the one in the node's configuration. The node needs a database (`spec.database`), where the id is kept.
+
+```bash
+aegis node take-storage-root
+```
+
 ### `aegis node leave`
 
 This command name exists, but the current single-node baseline returns an error instead of performing deregistration.
@@ -1197,6 +1220,7 @@ Commands for managing the **internal cluster** — controllers, workers, hybrid 
 - `aegis node leave` — not available yet; it answers with an error.
 - `aegis node peers` — list the cluster's registered peers.
 - `aegis node enrol-token --node-id <uuid> --role <role>` — on the controller, issue a single-use enrolment token for a node (default role: `worker`).
+- `aegis node take-storage-root` — record the directory of this node's local volumes as it is now, after its disk was replaced.
 
 ### Edge Daemon (`aegis edge`)
 
