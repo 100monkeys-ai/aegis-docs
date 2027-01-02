@@ -102,8 +102,13 @@ TEST:
 
 - **A run is on one machine as a whole.** When one container step names a machine, all of them have to.
 - **A machine takes one run at a time.** Other runs wait for it, for 24 hours at most.
-- **`or_hosted: true`** lets the hosted servers take a run when no machine that fits has been connected for five minutes. They do not take one that waits for a busy machine.
-- **Not on a build machine:** a step with `artifacts` or `registry_credentials`, and a state that builds an image. A pipeline with one of these is refused at its start. Put those steps in a pipeline of their own.
+- **`or_hosted: true`** lets the hosted servers take a run that no machine takes. The run's status then says why.
+  - **At once** when no machine of the workspace fits, so whoever forks your project needs no build machine. Also at once when the code comes from a fork: such code never runs on your machine.
+  - **After five minutes** in which no machine that fits was connected.
+  - **Not** while a machine that fits is connected and busy. The run waits for it.
+- **Without `or_hosted: true`,** a run that no machine fits is refused, and so is one whose code comes from a fork. A run whose machine is off waits for it.
+- **A group that names no tag and pins no machine,** or that selects by tools or labels, is refused with `or_hosted: true` too. The message says how to mend the group.
+- **Not on a build machine:** a step with `artifacts` or `registry_credentials`, and a state that builds an image. A pipeline with one of these is refused at its start when a machine fits it. Put those steps in a pipeline of their own.
 - **A `cache` is not used there.** The step runs without it, and its log says so.
 
 ## If it does not work
