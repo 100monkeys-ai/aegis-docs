@@ -1,0 +1,114 @@
+---
+title: Know When a Scheduled Workflow Stops
+description: End a scheduled workflow with a heartbeat to Carbon Forge, so that you hear of it when the workflow fails or no longer runs.
+---
+
+# Know When a Scheduled Workflow Stops
+
+A scheduled workflow that fails can tell you so. One that never starts cannot. This guide ends a daily workflow with a **heartbeat**: a call that tells Carbon Forge it is alive. When no call comes for too long, Carbon Forge raises an alert for you.
+
+The example checks a website every morning. It works on no code, so it names a Carbon Forge workspace and no code tree.
+
+## Before you start
+
+- **An alert source** in your Carbon Forge workspace. A workspace administrator registers it under Settings, Alert sources. It authenticates by a grant, and its expected interval is how often you expect a call: one day for a daily workflow. When nothing arrives for that interval plus half of it, Carbon Forge raises the alert `source.silent`. The source's next call resolves it.
+- **An execution link** from that workspace to your AEGIS tenant, set by a workspace administrator. Carbon Forge takes an alert call only from a run it can verify, and the link says whose runs to trust. Without it, the run is refused when it starts, and the refusal says so.
+- **A [profile](/docs/zaru/profiles)** that holds your Carbon Forge connection and allows the alert tools the workflow uses. Your own role in the workspace still applies: a run never reaches further than you do.
+
+## The workflow
+
+```yaml
+apiVersion: 100monkeys.ai/v1
+kind: Workflow
+
+metadata:
+  name: website-check
+  version: "1.0.0"
+  description: "Checks the website every morning and says that it ran."
+
+spec:
+  initial_state: CHECK
+  carbon_forge:
+    workspace: my-team
+  default_schedule:
+    cron: "0 6 * * *"
+    timezone: Europe/Berlin
+  states:
+    CHECK:
+      kind: Action
+      action: http_check
+      args:
+        url: "https://www.example.com"
+      transitions:
+        - condition: on_success
+          target: SITE_UP
+        - condition: on_failure
+          target: SITE_DOWN
+
+    SITE_DOWN:
+      kind: Action
+      action: alert_raise
+      args:
+        source: website-check
+        severity: high
+        subject: "The website does not answer"
+        dedupe_key: website
+      transitions:
+        - condition: always
+          target: HEARTBEAT
+
+    SITE_UP:
+      kind: Action
+      action: alert_resolve
+      args:
+        source: website-check
+        dedupe_key: website
+      transitions:
+        - condition: always
+          target: HEARTBEAT
+
+    HEARTBEAT:
+      kind: Action
+      action: alert_heartbeat
+      args:
+        source: website-check
+      transitions: []
+```
+
+Two parts make the heartbeat work:
+
+- **`spec.carbon_forge.workspace`** names the workspace by its slug or its UUID. When a run starts, it gets a token of its own for that workspace and for the Carbon Forge tools the manifest names, here `alerts.raise`, `alerts.resolve` and `alerts.heartbeat`. The token changes no code and approves nothing. See [The Carbon Forge workspace of a run](/docs/reference/workflow-manifest#the-carbon-forge-workspace-of-a-run).
+- **`HEARTBEAT`** is the last state on every path, so the heartbeat says that the workflow ran to its end, whether the website was up or down.
+
+No alert action waits for your approval.
+
+## Schedule it
+
+`default_schedule` only recommends a time. Make the [schedule](/docs/workflows/schedules) yourself on the Schedules page or with `aegis.schedule.create`, and choose the profile with your Carbon Forge connection:
+
+```json
+// aegis.schedule.create
+{
+  "name": "Website check",
+  "target_kind": "workflow",
+  "target": "website-check",
+  "intent": "Check the website and say that the check ran",
+  "profile": "<the id of your profile>",
+  "recurrence": { "cron": "0 6 * * *", "timezone": "Europe/Berlin" }
+}
+```
+
+## Check that it works
+
+Start one run now with **Run now** on the schedule or with `aegis.schedule.run_now`. When it has ended, `HEARTBEAT` has succeeded, and the alert source in Carbon Forge shows the new call.
+
+| What you see | What it means |
+|---|---|
+| The run is `refused` with "This workspace links no execution issuer, …" | The workspace has no execution link. A workspace administrator sets it. |
+| A `tool_call` state fails with "This run holds no execution token for Carbon Forge, …" | The run named no workspace. Add `spec.carbon_forge.workspace`, or name it in the start with `carbon_forge`. |
+| `HEARTBEAT` fails with a sentence of Carbon Forge's | Carbon Forge refused the call, for example because the source does not exist in the workspace. The sentence is in `HEARTBEAT.output.sentence`. |
+
+## See also
+
+- [Alert actions](/docs/reference/workflow-manifest#kind-action) in the workflow manifest reference
+- [Schedules](/docs/workflows/schedules)
