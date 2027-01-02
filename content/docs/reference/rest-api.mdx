@@ -1213,6 +1213,9 @@ Deliver a webhook to a registered webhook source (see [`/v1/webhook-sources`](#w
 | `401` | `secret_not_found`           | No workspace registered this source (logged)                              |
 | `401` | `invalid_signature`          | HMAC digest does not match the source's secret                            |
 | `400` | `body_read_error`            | The body could not be read, for example because it exceeds 1 MiB          |
+| `402` | `colony_suspended`           | The team that registered the source is suspended. Nothing starts, and the delivery is not recorded, so it can be sent again once the team goes on |
+| `403` | `tenant_suspended`           | An operator suspended the workspace that registered the source; not recorded either |
+| `503` | `unavailable`                | The source or its workspace could not be read; send the delivery again    |
 | `409` | `replayed_delivery`          | The same signed body was accepted in the last 24 hours, or this `X-GitHub-Delivery` in the last 30 days |
 | `401` | `missing_timestamp`          | The source signs a timestamp, and `X-Aegis-Timestamp` is not set          |
 | `401` | `stale_timestamp`            | `X-Aegis-Timestamp` is more than five minutes from the server's clock     |
@@ -1229,7 +1232,7 @@ Register, read, rotate and remove the webhook sources of the active workspace. T
 | Method & path                                     | Does                                                                                     |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `POST /v1/webhook-sources`                        | Register a source, or update one of the same name (its secret is kept). `200`            |
-| `GET /v1/webhook-sources`                         | List the workspace's sources                                                             |
+| `GET /v1/webhook-sources`                         | List the workspace's sources. Open to the members of a suspended team too                |
 | `GET /v1/webhook-sources/{name}`                  | Read one source                                                                          |
 | `POST /v1/webhook-sources/{name}/rotate-secret`   | Issue a new secret. The old one goes on verifying for a day, or for the hours the body names |
 | `DELETE /v1/webhook-sources/{name}/old-secrets`   | End the old secrets now; the current one stays. `204`                                    |
@@ -1247,7 +1250,7 @@ Register, read, rotate and remove the webhook sources of the active workspace. T
 | `inputs`       | object                | The workflow input: a value starting with `/` is a JSON pointer into the payload, any other value a literal; nested objects and lists are built the same way |
 | `note`         | string                | Optional. What the source is for, up to 200 characters; stored trimmed, and a blank note is none. The `name` is the source's label |
 
-A source is answered as:
+A source is answered as follows. While its team or workspace is suspended, `suspended` is `{"reason", "since"}` and its deliveries start nothing.
 
 ```json
 {
@@ -1259,6 +1262,7 @@ A source is answered as:
   "when": { "/ref": "refs/heads/main" },
   "inputs": { "commit": "/after" },
   "note": "deploys the docs site on every push to main",
+  "suspended": null,
   "owner": "<the registering person's subject>",
   "created_by": "<the registering person's subject>",
   "created_at": "2026-12-13T10:00:00+00:00"

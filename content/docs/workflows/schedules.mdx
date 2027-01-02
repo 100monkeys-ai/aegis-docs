@@ -60,12 +60,14 @@ Every fire is recorded once per scheduled time, so a fire Temporal repeats answe
 | `started`         | The run started. The fire records its execution id, and the run records the schedule. |
 | `skipped_overlap` | The run the previous fire started is still running, so this fire starts nothing. |
 | `skipped_paused`  | The schedule is paused. |
+| `skipped_suspended` | The schedule's team, or its workspace, was suspended when the time came. Nothing starts, then or later. |
 | `refused`         | The run could not start. The fire records the refusal's sentence, for example a required connection that was not chosen. |
 
 - **No overlapping runs.** A schedule never starts a run while its previous run is still running; that fire is `skipped_overlap`. Zaru Web shows it as "Skipped: the last run was still running".
 - **Catch-up window.** A fire that could not be made at its time (the orchestrator restarting, for example) is still made up to 10 minutes late; later than that, the time is skipped.
 - **Paused after three refusals.** When the last three fires of a recurring schedule were all refused, the schedule pauses itself, with the reason "Paused after three runs could not start: &lt;the last refusal&gt;."
 - **Only while the owner is a member.** A schedule made in a team's workspace runs in that workspace. Once its owner is no longer an active member of the team, each fire is `refused` with "the owner is no longer a member of &lt;workspace&gt;" and nothing starts; a run started now and a resume are refused with the same sentence. A schedule in the owner's own workspace is never refused this way.
+- **Nothing while the team is suspended.** Each time that comes is recorded as `skipped_suspended`, which is not a refusal, so it does not pause the schedule. The schedule is answered with `suspended`, the reason and the time since when, and Zaru Web shows it as paused. Once the team goes on, the schedule runs at its next time; nothing missed is run, and a schedule you paused stays paused. A one-time schedule whose time fell in the suspension is completed and stays in your list as skipped. A run started now is refused.
 - **Once, then completed.** A schedule with `at` becomes `completed` after its one fire. Giving it a new time makes it active again.
 
 ### Run Now
