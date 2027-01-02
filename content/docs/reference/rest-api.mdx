@@ -2073,12 +2073,15 @@ A node runs the global configuration, with the tenant's layer over it and its ow
 | Route | Answer |
 | ----- | ------ |
 | `GET /v1/admin/config/layers?scope=&scope_key=&config_type=` | An array with the one layer named, or an empty one. |
-| `PUT /v1/admin/config/layers` | Store a layer whole, with `{"scope", "scope_key", "config_type", "payload"}`, and answer it. `aegis:admin` and `aegis:operator`; the global layer `aegis:admin` only. |
+| `PATCH /v1/admin/config/layers` | Change some fields of a layer, or make the first one, with `{"scope", "scope_key", "config_type", "version", "set", "unset"}`, and answer the layer. `aegis:admin` and `aegis:operator`; the global layer `aegis:admin` only. |
+| `GET /v1/admin/config/schema?config_type=` | The JSON Schema a layer is checked against, `{"config_type", "schema"}`. |
 | `GET /v1/admin/config/effective?node_id=&tenant_id=&config_type=` | What a node runs with the layers merged, `{"payload", "version"}`. |
 | `GET /v1/admin/security-contexts` | An array of the security contexts all tenants share, by name: `name`, `description`, `capabilities`, `deny_list` and `metadata`. |
 | `GET /v1/admin/security-contexts/{name}` | One of them. `404` for a name none has, `409` `context_closed` for one this node could not read. |
 
 `scope` is `global`, `tenant` or `node`. `scope_key` is the tenant's or the node's id, and is left out for `global`. `config_type` is `aegis_config`, which it is when left out, or `runtime_registry`. A layer holds `scope`, `scope_key`, `config_type`, `payload`, `version` and `updated_at`. A node's layer cannot set `security_contexts`: all nodes share one set. A field or a parameter the routes do not know is refused `400`.
+
+An edit names only what it changes; every other field stays as it is stored. `set` is a list of `{"path", "value"}` and `unset` a list of paths, each path the list of names that lead to the field, for example `["runtime", "nfs_port"]`. A field taken out with `unset` is taken from the layer under it again. `version` is the one the layer had when you read it, and is left out for a layer nobody has made yet. If the layer has changed since, the edit is refused `409` `version_changed` and nothing is stored: read it again and repeat the edit. If the layer would not fit the schema, the edit is refused `400` `invalid_layer`, and `faults` names each place that does not fit, without the value.
 
 ### `GET /v1/admin/audit-log`
 
