@@ -277,6 +277,29 @@ In a team's workspace, the person who started the execution and the team's owner
 
 Delete an execution's record. Requires the scope `execution:remove`. The answer is `200` `{"success": true}`. In a team's workspace only the person who started the execution may delete it; another member is refused `403` `{"error": "Only the person who started this run can delete it."}`. An unknown execution answers `404`, as above.
 
+### `POST /v1/executions/{id}/archive`
+
+Archive an agent execution that has ended. It leaves the lists, and its record and log stay readable by its id. Nothing is deleted. Requires the scope `execution:remove`, and takes no body. The answer is `200` `{"execution_id", "archived": true, "changed"}`; `changed` is `false` when it was archived already.
+
+The person who started the execution may archive it, and so may an owner or admin of the team it ran in. In your own workspace, you may archive every execution. A service account may archive none.
+
+| HTTP  | Cause |
+| ----- | ----- |
+| `403` | You see the execution and may not archive it |
+| `404` | The workspace has no such execution, or you do not see it |
+| `409` | The execution has not ended: cancel it first |
+| `503` | The node has no database |
+
+### `POST /v1/executions/{id}/unarchive`
+
+Bring an archived agent execution back into the lists. The scope, the people who may do it and the refusals are those of the archive. The answer is `200` `{"execution_id", "archived": false, "changed"}`.
+
+### `GET /v1/archived-runs`
+
+The archived runs of the workspace, the last archived first. `kind` is required: `agent`, with the scope `execution:list`, or `workflow`, with the scope `workflow:list`. `limit` is 1 to 100 (default 20), and `offset` the number skipped (default 0). Another `kind` or a `limit` out of range answers `400`.
+
+The answer is `{"count", "runs"}`. A run holds `execution_id`, `target_id` (the agent or the workflow that ran), `status`, `started_at`, `started_by`, `archived_at` and `archived_by`.
+
 ### `GET /v1/executions/{id}/files/{path}`
 
 The bytes of one file of a completed execution's workspace volume, with its `Content-Type` and `Content-Length`. Requires the scope `execution:read`. A leading `/workspace/` of the path is stripped. This is the route an `aegis.execution.file` answer's `download_url` names.
@@ -1676,6 +1699,14 @@ Stop a run. Requires the scope `workflow:cancel`, and takes no body. It answers 
 ### `DELETE /v1/workflows/executions/{id}`
 
 Delete a run and its history. Requires the scope `workflow:cancel`. The answer is `200` `{"status": "removed", "execution_id"}`; the refusals are those of the cancel.
+
+### `POST /v1/workflows/executions/{id}/archive`
+
+Archive a run that has ended. It leaves the lists, and its record and log stay readable by its id. Requires the scope `workflow:cancel`, and takes no body. The answer, the people who may do it and the refusals are those of `POST /v1/executions/{id}/archive`. `GET /v1/archived-runs` with `kind=workflow` lists the archived runs.
+
+### `POST /v1/workflows/executions/{id}/unarchive`
+
+Bring an archived run back into the lists. Requires the scope `workflow:cancel`. The answer is `200` `{"execution_id", "archived": false, "changed"}`.
 
 ### `GET /v1/workflows/executions/{id}/steps`
 

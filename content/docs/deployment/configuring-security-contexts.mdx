@@ -44,7 +44,6 @@ The orchestrator starts agent containers under the context named `aegis-system-a
 
 ### What it usually excludes
 
-- Destructive platform operations (`aegis.task.remove`)
 - Orchestrator commands (`aegis.system.info`, `aegis.system.config`)
 - Any tool not explicitly listed above
 
@@ -69,7 +68,6 @@ An entry under `spec.security_contexts` with the grants above:
     - tool_pattern: "aegis.task.execute"
     - tool_pattern: "aegis.execution.file"
   deny_list:
-    - "aegis.task.remove"
     - "aegis.system.info"
     - "aegis.system.config"
 ```
@@ -90,8 +88,8 @@ The orchestrator gives sessions and runs these names. None is compiled in: decla
 | `zaru-pro` | Chat/MCP | Zaru Pro tier chat surface — full aegis tool set, rate-limited web access |
 | `zaru-business` | Chat/MCP | Zaru Business tier chat surface — same tool set as Pro with org features |
 | `zaru-enterprise` | Chat/MCP | Zaru Enterprise tier chat surface — same tool set, all limits customizable |
-| `aegis-system-operator` | Operator | Platform operators — all safe tools plus destructive and orchestrator commands |
-| `aegis-tenant-user` | Chat/MCP | Enterprise tenant users (`tenant-{slug}` realms) — the operator context's tools without the orchestrator, attachment and delete tools |
+| `aegis-system-operator` | Operator | Platform operators — all safe tools plus orchestrator commands |
+| `aegis-tenant-user` | Chat/MCP | Enterprise tenant users (`tenant-{slug}` realms) — the operator context's tools without the orchestrator and attachment tools |
 
 You can declare more contexts. A name starts with `zaru-`, `tenant-{slug}-`, `aegis-system-` or `aegis-tenant-`; a session that asks for a context with any other name is refused. The prefix says whose it is: a consumer's, that tenant's, the platform's, or a tenant user's.
 
@@ -286,11 +284,11 @@ The agent's LLM receives the violation error message and may attempt a different
 
 ## Operator SecurityContext
 
-The `aegis-system-operator` SecurityContext grants platform operators access to administrative tools beyond what any consumer tier provides. It is a superset of enterprise-tier capabilities, adding destructive and orchestrator commands.
+The `aegis-system-operator` SecurityContext grants platform operators access to administrative tools beyond what any consumer tier provides. It is a superset of enterprise-tier capabilities, adding orchestrator commands.
 
 ```yaml example=excerpt reason="part of a node configuration"
 - name: "aegis-system-operator"
-  description: "Platform operator — all safe tools plus destructive and orchestrator commands"
+  description: "Platform operator — all safe tools plus orchestrator commands"
   capabilities:
     # All safe commands (same as enterprise tier)
     - tool_pattern: "fs.*"
@@ -304,8 +302,6 @@ The `aegis-system-operator` SecurityContext grants platform operators access to 
     - tool_pattern: "web.*"
     # Execute pipeline commands
     - tool_pattern: "aegis.execute.*"
-    # Destructive commands (operator-only)
-    - tool_pattern: "aegis.task.remove"
     # Orchestrator commands (operator-only)
     - tool_pattern: "aegis.system.info"
     - tool_pattern: "aegis.system.config"
@@ -314,19 +310,14 @@ The `aegis-system-operator` SecurityContext grants platform operators access to 
 
 ### Tool Categories
 
-Built-in tools exposed by the orchestrator are classified into three categories:
+Built-in tools exposed by the orchestrator are classified into two categories:
 
 | Category | Description | Availability |
 |----------|-------------|-------------|
 | **Safe commands** | Read operations, agent creation, workflow execution, execute pipeline, file/command tools | All tiers (Free through Enterprise) and operators |
-| **Destructive commands** | Permanent deletions — `aegis.task.remove` | Admitted only by `aegis-system-operator`; each acts within the caller's own tenant |
 | **Orchestrator commands** | System introspection and configuration — `aegis.system.info`, `aegis.system.config` | Operator-only |
 
-The destructive command is tenant-scoped, not operator-only: a call deletes only within the caller's tenant. No consumer tier and no tenant user context admits it:
-
-1. `aegis.task.remove` — permanently remove a task from the execution queue
-
-Agents and workflows are never deleted. A version leaves its tenant's lists by `aegis.agent.archive` or `aegis.workflow.archive`, which every tier admits, and comes back by `unarchive`.
+Agents, workflows and runs are never deleted. A version leaves its tenant's lists by `aegis.agent.archive` or `aegis.workflow.archive`, and a run that has ended by `aegis.task.archive` or `aegis.workflow.executions.archive`. Each comes back by the matching `unarchive`. A context admits these tools only when it names them.
 
 The two orchestrator commands are operator-only:
 
@@ -383,8 +374,7 @@ Users of an enterprise tenant authenticate through that tenant's own Keycloak re
 Its tools are the `aegis-system-operator` context's, less:
 
 - `aegis.system.info` and `aegis.system.config`: operator-only;
-- `aegis.attachment.read`: system tier only;
-- `aegis.task.remove`: admitted by the operator context alone.
+- `aegis.attachment.read`: system tier only.
 
 The orchestrator enforces the context's ownership:
 

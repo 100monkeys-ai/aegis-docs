@@ -167,24 +167,19 @@ spec:
 
 ### Operator-Level SecurityContext
 
-Platform operators use the `aegis-system-operator` SecurityContext, which provides a superset of the enterprise consumer tier. In addition to all safe commands (filesystem, shell, web, agent creation, workflow execution), it grants access to two additional tool categories:
-
-**Destructive operations** — permanent deletions that are never available to consumer tiers:
-
-- `aegis.task.remove`
-
-**Orchestrator commands** — system introspection and runtime configuration:
+Platform operators use the `aegis-system-operator` SecurityContext, which provides a superset of the enterprise consumer tier. In addition to all safe commands (filesystem, shell, web, agent creation, workflow execution), it grants access to the **orchestrator commands**, system introspection and runtime configuration:
 
 - `aegis.system.info`
 - `aegis.system.config`
 
-Tools are classified into three categories at the SEAL gateway level:
+Tools are classified into two categories at the SEAL gateway level:
 
 | Category              | Consumer tiers | Operator |
 | --------------------- | -------------- | -------- |
 | Safe commands         | ✓ (all tiers)  | ✓        |
-| Destructive commands  | ✗              | ✓        |
 | Orchestrator commands | ✗              | ✓        |
+
+No tool deletes an agent, a workflow or the record of a run. Each is [archived](/docs/reference/management-tools#aegistaskarchive) instead, and can be brought back.
 
 Operator identity is resolved from `aegis-system` realm JWTs carrying `aegis_role` claims. See [IAM & Identity Federation](/docs/deployment/iam) for the full authentication flow.
 

@@ -803,12 +803,20 @@ aegis task cancel a1b2c3d4-1111-0000-0000-000000000001 --force
 
 The CLI accepts `--force`, but the current daemon path cancels through the standard execution-cancel API rather than a separate force-kill path.
 
-### `aegis task remove <EXECUTION_ID>`
+### `aegis task archive <EXECUTION_ID>`
 
-Removes an execution record.
+Archives an execution that has ended. It leaves the lists, and its record and log stay readable by its id. Nothing is deleted. Cancel a running execution first.
 
 ```bash
-aegis task remove a1b2c3d4-1111-0000-0000-000000000001
+aegis task archive a1b2c3d4-1111-0000-0000-000000000001
+```
+
+### `aegis task unarchive <EXECUTION_ID>`
+
+Brings an archived execution back into the lists.
+
+```bash
+aegis task unarchive a1b2c3d4-1111-0000-0000-000000000001
 ```
 
 ### `aegis task list`
@@ -819,10 +827,11 @@ Lists recent executions. Use `--output json` for machine parsing.
 aegis task list
 aegis task list --agent-id a1b2c3d4-0000-0000-0000-000000000001
 aegis task list --limit 50
+aegis task list --archived
 aegis task list --output table
 ```
 
-`--limit` (`-l`) defaults to `20`.
+`--limit` (`-l`) defaults to `20`. `--archived` lists the archived executions of the workspace instead, and does not go with `--agent-id`.
 
 ---
 
@@ -904,10 +913,11 @@ workflow name, and the long view resolves the associated workflow metadata when 
 aegis workflow executions list
 aegis workflow executions list --workflow a1b2c3d4-0000-0000-0000-000000000001
 aegis workflow executions list --limit 50 --long
+aegis workflow executions list --archived
 aegis workflow executions list --output json
 ```
 
-`--limit` defaults to `20`.
+`--limit` defaults to `20`. `--archived` lists the archived executions of the workspace instead, and does not go with `--workflow`.
 
 ### `aegis workflow executions get <EXECUTION_ID>`
 
@@ -916,6 +926,22 @@ Shows the current status, blackboard, and execution metadata for a single workfl
 ```bash
 aegis workflow executions get a1b2c3d4-2222-0000-0000-000000000001
 aegis workflow executions get a1b2c3d4-2222-0000-0000-000000000001 --output json
+```
+
+### `aegis workflow executions archive <EXECUTION_ID>`
+
+Archives a workflow execution that has ended. It leaves the lists, and its record and log stay readable by its id. Nothing is deleted. Cancel a running execution first.
+
+```bash
+aegis workflow executions archive a1b2c3d4-2222-0000-0000-000000000001
+```
+
+### `aegis workflow executions unarchive <EXECUTION_ID>`
+
+Brings an archived workflow execution back into the lists.
+
+```bash
+aegis workflow executions unarchive a1b2c3d4-2222-0000-0000-000000000001
 ```
 
 ### `aegis workflow status <EXECUTION_ID>`
@@ -944,14 +970,6 @@ Cancels a running workflow execution.
 
 ```bash
 aegis workflow cancel a1b2c3d4-2222-0000-0000-000000000001
-```
-
-### `aegis workflow remove <EXECUTION_ID>`
-
-Removes a workflow execution record.
-
-```bash
-aegis workflow remove a1b2c3d4-2222-0000-0000-000000000001
 ```
 
 ### `aegis workflow describe <name>`

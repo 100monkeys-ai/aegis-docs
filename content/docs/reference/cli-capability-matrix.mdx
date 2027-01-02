@@ -14,8 +14,8 @@ This page reflects the implemented `aegis` command surface and its relationship 
 | `aegis daemon`      | `start`, `stop`, `status`, `install`, `uninstall`, `vault-orphans` |
 | `aegis fuse-daemon` | `start`, `status` |
 | `aegis agent`       | `deploy`, `list`, `show`, `run`, `archive`, `unarchive`, `versions`, `promote`, `demote`, `logs`, `generate --input ...` |
-| `aegis task`        | `execute`, `status`, `logs`, `cancel`, `remove`, `list`                                                                                                                                      |
-| `aegis workflow`    | `validate`, `deploy`, `run`, `list`, `describe`, `status`, `logs`, `signal`, `cancel`, `remove`, `archive`, `unarchive`, `versions`, `promote`, `demote`, `executions list`, `executions get`, `generate --input ...` |
+| `aegis task`        | `execute`, `status`, `logs`, `cancel`, `archive`, `unarchive`, `list`                                                                                                                                      |
+| `aegis workflow`    | `validate`, `deploy`, `run`, `list`, `describe`, `status`, `logs`, `signal`, `cancel`, `archive`, `unarchive`, `versions`, `promote`, `demote`, `executions list`, `executions get`, `executions archive`, `executions unarchive`, `generate --input ...` |
 | `aegis node`        | `init`, `join`, `peers`, `enrol-token` |
 | `aegis auth`        | `login`, `logout`, `status`, `switch`, `token` |
 | `aegis profile`     | `list`, `show`, `use`, `clear` |
@@ -38,8 +38,8 @@ Structured output is available on commands that return a bounded result set. Use
 | ------------------------------------------------------------------------------------------------------------------ | ----------------- | -------------------------------------------------------------------------------------------- |
 | `aegis daemon status`                                                                                              | Yes               | Summary object suitable for JSON/YAML.                                                       |
 | `aegis agent list/show/deploy/archive`                                                                              | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
-| `aegis task execute/status/list/cancel/remove`                                                                     | Yes               | `logs` and `--follow` modes remain stream-oriented.                                          |
-| `aegis workflow validate/deploy/deploy --force/run/run --wait/list/executions list/executions get/describe/archive` | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
+| `aegis task execute/status/list/cancel/archive/unarchive`                                                          | Yes               | `logs` and `--follow` modes remain stream-oriented.                                          |
+| `aegis workflow validate/deploy/deploy --force/run/run --wait/list/executions list/executions get/executions archive/executions unarchive/describe/archive` | Yes               | `logs` and `generate --follow` remain stream-oriented.                                       |
 | `aegis node init/join/peers`                                                                                       | Yes               | Finite bootstrap and inspection results.                                                     |
 | `aegis config show/validate`                                                                                       | Yes               | `config generate` uses `--out <path>` instead of `--output`.                                 |
 | `aegis status`                                                                                                     | Yes               | Local and cluster status both return summaries.                                              |
@@ -83,7 +83,8 @@ Only part of the CLI has a direct MCP management-tool equivalent. Local stack li
 | `aegis workflow logs <execution_id>`                   | `aegis.workflow.logs`                                     | Retrieve workflow execution event log                                    |
 | `aegis workflow cancel <id>`                           | `aegis.workflow.cancel`                                   | Cancel a running workflow execution                                      |
 | `aegis workflow signal <id> --response <text>`         | `aegis.workflow.signal`                                   | Send human input to a paused workflow                                    |
-| `aegis workflow remove <id>`                           | `aegis.workflow.remove`                                   | Remove a workflow execution record                                       |
+| `aegis workflow executions archive <id>`               | `aegis.workflow.executions.archive`                       | Archive an ended workflow execution; nothing is deleted                  |
+| `aegis workflow executions unarchive <id>`             | `aegis.workflow.executions.unarchive`                     | Bring an archived workflow execution back                                |
 | **Task Management**                                    |                                                           |                                                                          |
 | `aegis task execute <agent> [--version <semver>]`      | `aegis.task.execute`                                      | Execute an agent task                                                    |
 | `aegis task status <execution_id>`                     | `aegis.task.status`                                       | Check execution progress and outcome                                     |
@@ -91,7 +92,8 @@ Only part of the CLI has a direct MCP management-tool equivalent. Local stack li
 | `aegis task list`                                      | `aegis.task.list`                                         | List recent task executions                                              |
 | `aegis task logs <execution_id>`                       | `aegis.task.logs`                                         | Retrieve task execution event log                                        |
 | `aegis task cancel <execution_id>`                     | `aegis.task.cancel`                                       | Stop a running execution                                                 |
-| `aegis task remove <execution_id>`                     | `aegis.task.remove`                                       | Delete an execution record                                               |
+| `aegis task archive <execution_id>`                    | `aegis.task.archive`                                      | Archive an ended execution; nothing is deleted                           |
+| `aegis task unarchive <execution_id>`                  | `aegis.task.unarchive`                                    | Bring an archived execution back                                         |
 | **System Management**                                  |                                                           |                                                                          |
 | `aegis daemon status`                                  | `aegis.system.info`                                       | Closest MCP read-only system status equivalent                           |
 | `aegis config show`                                    | `aegis.system.config`                                     | View active node configuration                                           |

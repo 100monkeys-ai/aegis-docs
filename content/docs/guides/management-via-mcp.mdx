@@ -21,8 +21,8 @@ All `aegis.*` tools are built directly into the Orchestrator as first-class buil
 |---|---|
 | **Agent Lifecycle** | `aegis.agent.list`, `aegis.agent.search`, `aegis.agent.create`, `aegis.agent.update`, `aegis.agent.export`, `aegis.agent.versions`, `aegis.agent.archive`, `aegis.agent.unarchive`, `aegis.agent.generate` |
 | **Agent Observability** | `aegis.agent.logs` |
-| **Workflow Lifecycle** | `aegis.workflow.list`, `aegis.workflow.search`, `aegis.workflow.create`, `aegis.workflow.update`, `aegis.workflow.export`, `aegis.workflow.versions`, `aegis.workflow.archive`, `aegis.workflow.unarchive`, `aegis.workflow.run`, `aegis.workflow.status`, `aegis.workflow.executions.list`, `aegis.workflow.executions.get`, `aegis.workflow.generate`, `aegis.workflow.logs`, `aegis.workflow.cancel`, `aegis.workflow.signal`, `aegis.workflow.remove` |
-| **Task Execution** | `aegis.task.execute`, `aegis.task.status`, `aegis.task.wait`, `aegis.task.list`, `aegis.task.logs`, `aegis.task.cancel`, `aegis.task.remove` |
+| **Workflow Lifecycle** | `aegis.workflow.list`, `aegis.workflow.search`, `aegis.workflow.create`, `aegis.workflow.update`, `aegis.workflow.export`, `aegis.workflow.versions`, `aegis.workflow.archive`, `aegis.workflow.unarchive`, `aegis.workflow.run`, `aegis.workflow.status`, `aegis.workflow.executions.list`, `aegis.workflow.executions.get`, `aegis.workflow.executions.archive`, `aegis.workflow.executions.unarchive`, `aegis.workflow.generate`, `aegis.workflow.logs`, `aegis.workflow.cancel`, `aegis.workflow.signal` |
+| **Task Execution** | `aegis.task.execute`, `aegis.task.status`, `aegis.task.wait`, `aegis.task.list`, `aegis.task.logs`, `aegis.task.cancel`, `aegis.task.archive`, `aegis.task.unarchive` |
 | **System Introspection** | `aegis.system.info`, `aegis.system.config` |
 | **Schema & Validation** | `aegis.schema.get`, `aegis.schema.validate` |
 
@@ -140,7 +140,7 @@ For running workflows, the corresponding execution tools expose the read-side li
 
 ## Pattern: Monitor and Manage Running Tasks
 
-Management tools give agents complete control over the task execution lifecycle. This is particularly useful for orchestrator agents that launch, monitor, and clean up child tasks.
+Management tools give agents complete control over the task execution lifecycle. This is particularly useful for orchestrator agents that launch, monitor, and archive child tasks.
 
 ### Step 1: Launch a Task
 
@@ -203,20 +203,22 @@ Use `offset` to paginate through long-running task event histories. If you need 
 { "execution_id": "6ba7b810-..." }
 ```
 
-### Step 5: Clean Up
+### Step 5: Archive
 
-After a task concludes, remove the execution record from the registry:
+After a task concludes, archive its execution, so that it leaves the lists. Nothing is deleted: its record and log stay readable by its id.
 
 ```json
-// Tool Call: aegis.task.remove
+// Tool Call: aegis.task.archive
 { "execution_id": "6ba7b810-..." }
 ```
+
+`aegis.task.list` with `archived: true` lists the archived executions, and `aegis.task.unarchive` brings one back. An agent cannot archive the run it works in, nor one that run is part of.
 
 ---
 
 ## Pattern: Workflow Execution Control
 
-Management tools provide full lifecycle control over workflow executions, including cancellation, human-in-the-loop signaling, and cleanup.
+Management tools provide full lifecycle control over workflow executions, including cancellation, human-in-the-loop signaling, and archiving.
 
 ### Cancel a Stuck Workflow
 
@@ -243,16 +245,16 @@ Workflows using `human_input` states will pause and wait for a signal. Deliver t
 
 Returns `{ "tool": "aegis.workflow.signal", "signalled": true, "execution_id": "6ba7b810-..." }`.
 
-### Clean Up Old Executions
+### Archive Old Executions
 
-After a workflow execution reaches a terminal state, remove the record from the registry:
+After a workflow execution has ended, archive it, so that it leaves the lists. Its record and log stay readable by its id:
 
 ```json
-// Tool Call: aegis.workflow.remove
+// Tool Call: aegis.workflow.executions.archive
 { "execution_id": "6ba7b810-9dad-11d1-80b4-00c04fd430c8" }
 ```
 
-Returns `{ "tool": "aegis.workflow.remove", "removed": true, "execution_id": "6ba7b810-..." }`.
+Returns `{ "tool": "aegis.workflow.executions.archive", "execution_id": "6ba7b810-...", "archived": true, "changed": true }`. `aegis.workflow.executions.unarchive` brings it back.
 
 ---
 
