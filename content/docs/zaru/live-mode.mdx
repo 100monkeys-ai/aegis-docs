@@ -1,47 +1,25 @@
 ---
 title: Live Mode
-description: Write and execute TypeScript with access to the AEGIS SDK directly in chat.
+description: Write and run TypeScript in your browser, directly in chat.
 ---
 
 # Live Mode
 
-Live Mode lets Zaru write and execute TypeScript programs during your conversation. Code runs
-in a secure QuickJS WASM sandbox with access to the AEGIS TypeScript SDK — no containers, no
-server overhead, instant results.
+Live Mode lets Zaru write TypeScript programs and run them during your conversation. Code runs
+in a QuickJS WASM sandbox in your browser — no containers, no server.
 
 ---
 
 ## How It Works
 
 1. Choose **Live** in the Mode section of the [conversation panel](/docs/zaru/chat#the-conversation-panel) above the chat input.
-2. Describe what you want — Zaru writes TypeScript using the AEGIS SDK.
-3. Code executes instantly in a sandboxed environment.
-4. Results return to the conversation — Zaru can iterate based on output or errors.
+2. Describe what you want — Zaru writes a TypeScript program for it.
+3. The program runs in the sandbox in your browser.
+4. Its result returns to the conversation — Zaru can iterate based on output or errors.
 
-The execution sandbox has access to the AEGIS SDK but no filesystem, raw network, or Node.js
-APIs. All platform operations go through the SDK's authenticated API calls.
-
-SDK bindings are prefixed with `external_` (e.g. `external_listAgents`) and every call takes
-an object argument — use `{}` when no parameters are needed. Zaru handles this automatically
-when writing programs.
-
----
-
-## SDK Bindings
-
-All SDK bindings are available inside the QuickJS sandbox as `external_*` functions. Every
-call takes an object argument, even when no parameters are required.
-
-| Binding                                             | Description                           |
-| --------------------------------------------------- | ------------------------------------- |
-| `external_listAgents({})`                           | List all registered agents            |
-| `external_searchAgents({ query })`                  | Search agents by name or description  |
-| `external_executeTask({ agent_id, input })`         | Execute an agent with input           |
-| `external_waitForTask({ execution_id })`            | Wait for an execution to complete     |
-| `external_getTaskStatus({ execution_id })`          | Check execution status                |
-| `external_getExecutionFile({ execution_id, path })` | Retrieve a file from execution output |
-| `external_listTools({})`                            | List available SEAL tools             |
-| `external_searchTools({ query })`                   | Search tools by keyword               |
+The program has the language itself and `console`. It has no network, files, storage, page or
+Node.js APIs, and it cannot reach AEGIS, your account or your workspaces. For work with agents
+or workflows, use the Agentic or Workflow mode.
 
 ---
 
@@ -49,23 +27,24 @@ call takes an object argument, even when no parameters are required.
 
 A simple conversation showing Live Mode in action:
 
-> **You:** List all my agents and find the one best suited for text summarization
+> **You:** How many weekdays are there in 2027?
 
 Zaru writes and executes:
 
 ```typescript
-const agents = await external_listAgents({});
-const match = agents.find((a) =>
-  a.description?.toLowerCase().includes("summar"),
-);
-return {
-  total: agents.length,
-  match: match ? { name: match.name, id: match.id } : null,
-};
+let weekdays = 0;
+for (
+  let day = new Date(Date.UTC(2027, 0, 1));
+  day.getUTCFullYear() === 2027;
+  day.setUTCDate(day.getUTCDate() + 1)
+) {
+  const weekday = day.getUTCDay();
+  if (weekday !== 0 && weekday !== 6) weekdays += 1;
+}
+return { weekdays };
 ```
 
-Zaru then presents the result inline and can refine the query or act on the matched agent
-in follow-up messages.
+Zaru then presents the result inline and can refine the program in follow-up messages.
 
 ---
 
@@ -79,8 +58,7 @@ From the Scripts tab you can:
 
 - **Search and filter** by name, description, or tag.
 - **Preview** the source with syntax highlighting by clicking a script.
-- **Run** a script — the source executes immediately in the QuickJS sandbox and the result
-  appears in the chat.
+- **Run** a script — asks Zaru in the chat to run it; the result appears there.
 - **Insert** the source into the chat input as a TypeScript code block so Zaru can review,
   modify, or extend it before running.
 - **Fork** a script — makes a copy under your ownership with `(copy)` appended to the name.
@@ -95,10 +73,10 @@ monotonically increasing version number; each update appends to the version hist
 
 ## Limitations
 
-- No direct filesystem access in Live Mode — switch to **Code Mode** for workspace file
-  operations, or use SDK methods for platform-managed files like execution artefacts.
-- No raw network requests — all API calls go through the SDK
-- Execution timeout: 30 seconds per program
+- No file access, no network requests and no calls to AEGIS
+- A program is stopped after 10 seconds on Free, 30 on Pro, 60 on Business and 120 on Enterprise,
+  or when it needs more than 128 MB of memory
+- The page must stay open while a program runs
 - No Node.js built-in modules (`fs`, `path`, `http`, etc.)
 - Available only in Zaru Client (not Claude Code, Cursor, or other MCP clients)
 
