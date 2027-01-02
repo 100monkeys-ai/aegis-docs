@@ -89,7 +89,7 @@ aegis edge enroll <token> [flags]
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `--state-dir <path>`         | The local edge state directory (default `~/.aegis/edge`). The key, the token and `aegis-config.yaml` are written there. |
 | `--non-interactive`          | Accepted; the command never prompts. An existing key or configuration file stops it unless `--force` or `--keep-existing` is given. |
-| `--force`                    | Assume **Overwrite** for every conflict.                                                                    |
+| `--force`                    | Enroll again: writes a new configuration file, and keeps the node id and a valid key.                       |
 | `--keep-existing`            | Assume **Reuse** for every conflict. Fails if a Reuse decision would be unsafe (e.g. mismatched `node_id`). |
 | `--dry-run`                  | Print the bootstrap plan without writing files or contacting the server.                                    |
 | `--minimal`                  | Use the minimal config template instead of the annotated one.                                               |
@@ -379,7 +379,7 @@ aegis edge token refresh [--state-dir <path>]
 
 ### `aegis edge keys revoke-remote`
 
-Operator-side revocation through the `aegis.edge.host.revoke` tool over SEAL. Marks the daemon `Revoked`, blacklists the active `NodeSecurityToken`, drops the stream.
+Operator-side revocation through the `aegis.edge.host.revoke` tool over SEAL. Marks the daemon `Revoked`, blacklists the active `NodeSecurityToken`, drops the stream. A revoked host enrolls with a new key, after `aegis edge logout`.
 
 ```bash
 aegis edge keys revoke-remote <node-id> --workspace <ws>
@@ -394,7 +394,7 @@ For CI, config-management, and headless flows, `aegis edge enroll` (and any othe
 | Flag                | Behavior                                               |
 | ------------------- | ------------------------------------------------------ |
 | `--non-interactive` | Stop on a conflict instead of asking.                  |
-| `--force`           | Assume **Overwrite** for every conflict.               |
+| `--force`           | Do not stop on a conflict. Each command says what it replaces; `aegis edge enroll` keeps the node id and a valid key. |
 | `--keep-existing`   | Assume **Reuse**; fail if Reuse would be unsafe.       |
 | `--dry-run`         | Print the planned actions without executing.           |
 | `--output json`     | Structured output (where the command produces a plan). |

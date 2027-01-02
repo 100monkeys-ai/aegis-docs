@@ -151,7 +151,7 @@ aegis edge logout --workspace <ws>   # revokes the host, removes the service uni
 aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
-The CLI calls the `aegis.edge.host.revoke` tool over SEAL. The server marks the daemon `Revoked`, blacklists its `NodeSecurityToken`, and drops the stream. The daemon's next reconnect attempt fails attestation. The host owner must obtain a fresh enrollment token and re-enroll if they want to rebind.
+The CLI calls the `aegis.edge.host.revoke` tool over SEAL. The server marks the daemon `Revoked`, blacklists its `NodeSecurityToken`, and drops the stream. The daemon's next reconnect attempt fails attestation. A revoked host enrolls with a new key: to rebind it, the host owner runs `aegis edge logout` on the host and then enrolls it with a fresh enrollment token.
 
 ### Tenant-deletion cascade
 
@@ -168,9 +168,16 @@ When a tenant is deleted, every edge daemon bound to that tenant is automaticall
 aegis edge keys rotate                   # run on the host, or:
 aegis edge keys revoke-remote <node-id> --workspace <ws>  # if you can't reach the host
 
+# If the rotation succeeded, restart the daemon:
+aegis edge service restart
+# If it was refused or not confirmed, revoke the host now:
+aegis edge keys revoke-remote <node-id> --workspace <ws>
+
 # 2. Check command history in Zaru for any unexpected dispatches in the suspected window.
 # 3. Audit logs from the host.
 ```
+
+Do not wait for a rotation that was not confirmed: until it is finished, the leaked key can go on working. To bring a revoked host back, run `aegis edge logout` on it and enroll it again with a new enrollment token.
 
 ### Suspected key leak (blast radius)
 
@@ -180,12 +187,13 @@ aegis edge ls --tag prod
 
 # On each host you still trust:
 aegis edge keys rotate
+aegis edge service restart               # after a rotation that succeeded
 
-# For each host you do not trust, or cannot reach:
+# For each host you do not trust or cannot reach, or whose rotation was refused or not confirmed:
 aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
-If the blast radius is unclear, revoke every host you cannot vouch for. A revoked host needs a new enrollment token to come back.
+If the blast radius is unclear, revoke every host you cannot vouch for. A revoked host enrolls with a new key, after `aegis edge logout`, and needs a new enrollment token.
 
 ### Daemon won't reconnect
 
@@ -195,7 +203,7 @@ Walk through:
 2. Daemon logs — what's the last error?
 3. Outbound network to `relay.example.com:443` (or your controller endpoint)?
 4. JWT validation errors? Check host clock skew.
-5. `EdgeDaemon.status = Revoked` server-side? Re-enroll.
+5. `EdgeDaemon.status = Revoked` server-side? Run `aegis edge logout` on the host, then enroll it again.
 
 ### Stream churn (frequent disconnects/reconnects)
 
@@ -211,7 +219,7 @@ Most likely network instability. Check:
 
 Edge daemons are tenant-bound at enrollment and immutable post-enrollment. To move a daemon from one tenant to another:
 
-1. Revoke the daemon under the old tenant (`aegis edge keys revoke-remote` or `aegis edge logout`).
+1. Run `aegis edge logout --workspace <ws>` on the host, with the old tenant as the workspace. It revokes the daemon there and removes its key. If the daemon was already revoked with `aegis edge keys revoke-remote`, run it all the same.
 2. Issue a fresh enrollment token under the new tenant.
 3. Run `aegis edge enroll <new-token>` on the host.
 

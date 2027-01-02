@@ -42,7 +42,11 @@ If you suspect a key has been leaked — a host was lost, a backup leaked, a cre
 aegis edge keys rotate
 ```
 
-When you cannot reach a host, or do not trust it, revoke it from any machine:
+After a rotation that succeeded, restart the daemon with `aegis edge service restart`, so that it connects with the new key.
+
+**If the rotation was refused or not confirmed, revoke the host now.** Do not wait for the daemon to finish it: until then the leaked key can go on working. Then run `aegis edge logout` on the host and enroll it again with a new enrollment token.
+
+When you cannot reach a host, or do not trust it, revoke it as well. You can do that from any machine:
 
 ```bash
 aegis edge keys revoke-remote <node-id> --workspace <ws>
@@ -54,7 +58,7 @@ aegis edge keys revoke-remote <node-id> --workspace <ws>
 
 The CLI orchestrates a five-step atomic rotation:
 
-1. **Generate** a fresh Ed25519 keypair on the host. The new key is written to a temporary path, mode `0600`.
+1. **Generate** a fresh Ed25519 keypair on the host. The new key is written to `~/.aegis/edge/node.key.next`, mode `0600`, and stays there until the rotation is confirmed.
 2. **Sign** a `RotateEdgeKeyRequest` with **both** the old key (proof of authority) and the new key (proof of possession).
 3. **Submit** the request via the `RotateEdgeKey` RPC on `NodeClusterService`.
 4. **Server-side atomic transaction** in PostgreSQL:
@@ -63,7 +67,15 @@ The CLI orchestrates a five-step atomic rotation:
    - A new `NodeSecurityToken` bound to the new key is issued.
 5. **Atomic local swap**: the new key replaces `~/.aegis/edge/node.key`; the new token replaces `~/.aegis/edge/node.token`; the old key is moved to `~/.aegis/edge/archive/<UTC time>.key` and kept for at least `--keep-old` (default 24h).
 
-If any step fails, the local swap is aborted and the daemon continues using the old key. The server does not commit the rotation unless every check succeeds.
+If the server refuses the rotation, nothing changes there and the daemon continues using the old key. The server does not commit the rotation unless every check succeeds.
+
+### If the rotation is not confirmed
+
+When no confirmation arrives, for example because the connection broke, the command says so and the host keeps both keys: the server may know it by either one. Do not delete `node.key.next`. The daemon finds the right key when it renews its token, which can take about an hour. To finish it at once, run `aegis edge enroll --force` with a new enrollment token: the host keeps its node id.
+
+The host may end with the key it had before. If you still want a new one, run `aegis edge keys rotate` again afterwards: a rotation that succeeds always ends with a new key.
+
+If you rotated because of a leak, do not wait and do not enroll with `--force`: revoke the host now, as [Suspected compromise](#suspected-compromise) says.
 
 ### Dual-signature: why both?
 
@@ -72,12 +84,12 @@ The `RotateEdgeKeyRequest` carries two signatures:
 - **Old-key signature** (in the outer `SealNodeEnvelope`) proves authority — the request comes from someone holding the currently-trusted key.
 - **New-key signature** proves possession — the entity asking for the rotation actually holds the new private key, not just an attacker-supplied pubkey.
 
-| Attack                                                             | Defended by                                                                                   |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Attacker steals the old key, rotates to a key only _they_ hold     | New-key signature requirement — the attacker can't sign with a key they don't have.           |
-| Attacker injects a pubkey without holding the matching private key | Old-key signature requirement — the attacker needs the current key to authorize the rotation. |
+| Attack                                                          | Defended by                                                                                   |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Attacker without the current key registers a key of their own   | Old-key signature requirement — the attacker needs the current key to authorize the rotation. |
+| Someone registers a public key without holding its private half  | New-key signature requirement — the request must be signed with the new private key too.      |
 
-A single-signature rotation defeats one of those checks; dual-signature defeats neither.
+Two signatures do not stop someone who has stolen the current key: they can make a new key and sign with both. After a leak, rotate at once, and revoke the host if the rotation does not succeed.
 
 ### The open stream
 
@@ -113,7 +125,7 @@ Three things happen server-side:
 2. The active `NodeSecurityToken` is added to the blacklist.
 3. The active gRPC stream is dropped.
 
-The daemon's next reconnect attempt fails attestation (its key is no longer trusted on the server). To re-bind, the host owner must obtain a fresh enrollment token and run `aegis edge enroll` again. The local key file remains on the host until manually removed via `aegis edge logout`.
+The daemon's next reconnect attempt fails attestation (its key is no longer trusted on the server). A revoked host enrolls with a new key: the host owner runs `aegis edge logout` on the host, which removes the revoked key, and then `aegis edge enroll` with a fresh enrollment token. The host gets a new node id.
 
 <Callout type="warn">
   `revoke-remote` is the right tool when you can't get to the host (lost laptop,
@@ -132,9 +144,9 @@ aegis edge ls --tag prod
 aegis edge keys revoke-remote <node-id> --workspace <ws>   # for each host you cannot trust
 ```
 
-A revoked host needs a new enrollment token and `aegis edge enroll` to come back.
+A revoked host enrolls with a new key, after `aegis edge logout`. It needs a new enrollment token, and it gets a new node id. Nothing enrolls under the revoked node id again.
 
-A rotation that is refused does not change the host's local key: `aegis edge keys rotate` replaces the files only after the server has accepted the new key. Run it again on that host.
+`aegis edge keys rotate` replaces `node.key` only after the server has confirmed the new key. If a host reports that the rotation was not confirmed, the server may have taken the new key all the same: see [If the rotation is not confirmed](#if-the-rotation-is-not-confirmed).
 
 ---
 
@@ -146,10 +158,10 @@ The archive directory holds rotated keys for the configured retention window:
 
 ```bash
 ls ~/.aegis/edge/archive/
-20260428T143211Z.key
+20260428T143211.482913Z.key
 ```
 
-The next rotation deletes the archived keys older than its `--keep-old`. Nothing deletes them before that; to purge one now, `rm` it.
+An archived key is deleted once it has been there longer than the `--keep-old` of the last rotation. A running daemon does this when it renews its token, and so do `aegis edge keys rotate`, `aegis edge token refresh` and `aegis edge enroll`. To purge one now, `rm` it.
 
 ---
 

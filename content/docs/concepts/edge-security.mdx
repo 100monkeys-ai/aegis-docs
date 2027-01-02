@@ -148,7 +148,7 @@ Generates a new Ed25519 keypair on the daemon, re-attests with the existing `Nod
 aegis edge keys rotate [--keep-old <duration>] [--force]
 ```
 
-- `--keep-old` (default `24h`) — retains the old key file under `~/.aegis/edge/archive/<rfc3339>.key` for the configured duration before deletion.
+- `--keep-old` (default `24h`) — retains the old key file under `~/.aegis/edge/archive/<UTC time>.key` for the configured duration before deletion.
 - `--force` — skip the "are you sure?" prompt.
 
 The atomic swap happens server-side in a single PostgreSQL transaction:
@@ -163,12 +163,12 @@ The active gRPC stream is **not** dropped — the server records both pubkeys fo
 
 Requiring both the old key (proof of authority) and the new key (proof of possession) defends against two distinct attack classes:
 
-| Attack                                                          | Defended by                                                                                      |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Attacker steals the old key and rotates to a key only they hold | Old-key signature alone is insufficient — the server validates the new-key signature also exists |
-| Attacker injects a key without holding the old one              | The server validates the old-key signature also exists                                           |
+| Attack                                                         | Defended by                                                               |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Attacker without the current key registers a key of their own  | The server validates the old-key signature                                |
+| Someone registers a public key without holding its private half | The server validates the new-key signature, made with the new private key |
 
-A single-signature rotation would defeat one of those two checks. The cost of dual-signature is negligible — a few hundred extra bytes on the wire and one additional Ed25519 verify on the server.
+Two signatures do not stop someone who has stolen the current key: they can make a new key and sign with both. After a leak, rotate at once, and [revoke the host](/docs/guides/edge-key-rotation#suspected-compromise) if the rotation does not succeed. The cost of dual-signature is negligible — a few hundred extra bytes on the wire and one additional Ed25519 verify on the server.
 
 ### `aegis edge token refresh`
 
@@ -204,7 +204,7 @@ Three things happen when a daemon is revoked:
 2. The active `NodeSecurityToken` is added to the blacklist.
 3. The active gRPC stream is closed.
 
-The daemon, on its next reconnect attempt, will fail attestation (its key is no longer trusted) and will not be able to bind to the same tenant without a fresh enrollment token. The local key file remains on the host until the operator removes it manually with `aegis edge logout` or by deleting `~/.aegis/edge/`.
+The daemon, on its next reconnect attempt, will fail attestation (its key is no longer trusted) and nothing can enroll under its node id again. The local key file remains on the host until the operator removes it with `aegis edge logout`. After that, the host enrolls with a new key, a new node id and a fresh enrollment token.
 
 ### Tenant deletion cascade
 

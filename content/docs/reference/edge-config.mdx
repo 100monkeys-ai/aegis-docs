@@ -119,7 +119,7 @@ cluster:
 | --- | --- | --- | --- |
 | Config directory | `~/.aegis/edge/` | Created, mode `0700` | Set to mode `0700` |
 | `aegis-config.yaml` | `~/.aegis/edge/aegis-config.yaml` | Written from a template with the detected OS, architecture, tools and mount points, mode `0600` | Refused, unless `--force` writes it again (the node id is kept) or `--keep-existing` keeps it. `--keep-existing` fails when the file names another controller than the token |
-| Ed25519 keypair | `~/.aegis/edge/node.key` (+ `.pub`) | Generated, mode `0600` | Refused, unless `--force` makes a new key or `--keep-existing` keeps it. `--keep-existing` fails when the file is not a valid key |
+| Ed25519 keypair | `~/.aegis/edge/node.key` (+ `.pub`) | Generated, mode `0600` | Refused, unless `--force` or `--keep-existing` is given. Both keep a valid key. When the file is not a valid key, `--force` makes a new one and `--keep-existing` fails |
 | Enrollment token | `~/.aegis/edge/enrollment.jwt` | Written, mode `0600` | Replaced by the token you passed |
 | `node.token` (`NodeSecurityToken`) | `~/.aegis/edge/node.token` | Written once the controller has accepted the host | Replaced. With `--keep-existing` it is kept, and the command contacts no server |
 | Service unit | `~/.config/systemd/user/aegis-edge.service` (Linux), launchd plist (macOS), NSSM service (Windows) | Installed and started; on Linux, lingering is turned on when the host allows it | Kept. When it differs from the template, `aegis edge service install --force` replaces it |
@@ -129,7 +129,7 @@ cluster:
 | Flag                | Effect on a file that is already there                                                          |
 | ------------------- | ------------------------------------------------------------------------------ |
 | `--non-interactive` | Stops with an error, as without a flag. |
-| `--force`           | Writes the key and the configuration again. |
+| `--force`           | Writes the configuration again, and keeps the node id and a valid key. |
 | `--keep-existing`   | Keeps both; fails when keeping them would be unsafe (an invalid key, another controller). |
 | `--dry-run`         | Prints the plan without writing files or contacting the server.                |
 

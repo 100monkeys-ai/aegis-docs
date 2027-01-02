@@ -124,7 +124,7 @@ The CLI runs a **bootstrap plan** before contacting the server — it inspects y
 | --- | --- | --- | --- |
 | Config directory | `~/.aegis/edge/` | Created, mode `0700` | Set to mode `0700` |
 | `aegis-config.yaml` | `~/.aegis/edge/aegis-config.yaml` | Written from a template with the detected OS, architecture, tools and mount points, mode `0600` | Refused, unless `--force` writes it again (the node id is kept) or `--keep-existing` keeps it. `--keep-existing` fails when the file names another controller than the token |
-| Ed25519 keypair | `~/.aegis/edge/node.key` (+ `.pub`) | Generated, mode `0600` | Refused, unless `--force` makes a new key or `--keep-existing` keeps it. `--keep-existing` fails when the file is not a valid key |
+| Ed25519 keypair | `~/.aegis/edge/node.key` (+ `.pub`) | Generated, mode `0600` | Refused, unless `--force` or `--keep-existing` is given. Both keep a valid key. When the file is not a valid key, `--force` makes a new one and `--keep-existing` fails |
 | Enrollment token | `~/.aegis/edge/enrollment.jwt` | Written, mode `0600` | Replaced by the token you passed |
 | `node.token` (`NodeSecurityToken`) | `~/.aegis/edge/node.token` | Written once the controller has accepted the host | Replaced. With `--keep-existing` it is kept, and the command contacts no server |
 | Service unit | `~/.config/systemd/user/aegis-edge.service` (Linux), launchd plist (macOS), NSSM service (Windows) | Installed and started; on Linux, lingering is turned on when the host allows it | Kept. When it differs from the template, `aegis edge service install --force` replaces it |
@@ -136,7 +136,7 @@ For automation (CI, config management, headless installs):
 | Flag                | Behavior                                                                                                    |
 | ------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `--non-interactive` | Accepted; the command never prompts. |
-| `--force`           | Assume **Overwrite** for every conflict.                                                                    |
+| `--force`           | Enroll again: writes a new configuration file, and keeps the node id and a valid key.                       |
 | `--keep-existing`   | Assume **Reuse** for every conflict. Fails if a Reuse decision would be unsafe (e.g. mismatched `node_id`). |
 | `--dry-run`         | Print the bootstrap plan without writing or contacting the server.                                          |
 | `--output json`     | Structured plan output — useful for the Zaru "this command will create N files" preview.                    |
@@ -197,6 +197,14 @@ The daemon renews its own node security token every 20 minutes, so a host left r
 
 Pick the team in **Tenant** when you issue the token. The host then belongs to the team: every member sees it, and fleet runs from the team reach it. A token issued for a team you are not an active member of is refused, never issued in your personal workspace instead. The Edge Hosts page always names the workspace it is showing.
 
+## Machines that run builds
+
+A machine whose token was issued with **Runs builds** takes the pipeline steps of its workspace that name it.
+
+- **To enroll it again,** for new labels for example, run `aegis edge enroll --force` with a new token. The machine keeps its node id and its key, and `aegis-config.yaml` is written anew.
+- **A revoked machine** enrolls with a new key, after `aegis edge logout`. It then has a new node id, so change the steps that name it.
+- **A step that names `node:`** means the machine that is enrolled under that id. No other machine gets the id of a machine you revoked, so change the id in the pipeline.
+
 ## Confirm connectivity
 
 ### From the host
@@ -220,7 +228,7 @@ Open **Vault → Edge Hosts**. Within one heartbeat interval (default 30s) the n
 
 - **Rename** — click the host name in the header to edit it inline; press **Save** to persist.
 - **Edit tags** — add or remove operator-managed classifiers used by selectors and groups.
-- **Revoke** — click the **Revoke** button. After confirmation, Zaru deletes the host's row, blacklists its `NodeSecurityToken`, and drops the live `ConnectEdge` stream. The daemon can be re-enrolled later under a fresh token.
+- **Revoke** — click the **Revoke** button. After confirmation, Zaru marks the host `Revoked` and keeps its record, blacklists its `NodeSecurityToken`, and drops the live `ConnectEdge` stream. Nothing enrolls under its node id again. The host can be enrolled again later with a new key and a new node id: run `aegis edge logout` on it, then enroll it with a fresh token.
 
 ---
 
@@ -240,7 +248,7 @@ Walk these in order:
 3. **Token expired.** Tokens default to 15 minutes. Issue a fresh one in Zaru.
 4. **Token already redeemed.** One-time use. Issue a fresh one.
 5. **Clock skew.** JWT validation has a small leeway (a few minutes). If your host clock is wildly off, validation fails. Fix with `chronyd` / `timesyncd` / Windows Time service.
-6. **Mismatched `node_id`.** If you previously enrolled and partially cleaned up, you may have a `node.key` that doesn't match the `node.token`. Delete `~/.aegis/edge/node.key*` and `~/.aegis/edge/node.token` and re-run `aegis edge enroll <fresh-token>`.
+6. **Mismatched `node_id`.** If you previously enrolled and partially cleaned up, you may have a `node.key` that doesn't match the `node.token`. Run `aegis edge logout --workspace <ws>` on the host, then `aegis edge enroll` with a fresh token. Do not delete single files from `~/.aegis/edge`.
 
 ---
 
@@ -287,7 +295,7 @@ aegis edge service logs --lines 500     # tail more history
 
 `install` accepts `--force` to overwrite an existing unit whose contents differ from the rendered template, and `--keep-existing` to keep the existing unit unchanged. Without either, an existing-but-different unit is reported as a conflict so you can decide.
 
-All three paths mark the daemon `Revoked`, blacklist its `NodeSecurityToken`, and drop the stream. The host can be re-enrolled later under a fresh enrollment token if you wish.
+All three paths mark the daemon `Revoked`, blacklist its `NodeSecurityToken`, and drop the stream. A revoked host enrolls with a new key, after `aegis edge logout`, and needs a fresh enrollment token.
 
 ---
 
