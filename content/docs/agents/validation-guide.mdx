@@ -28,7 +28,7 @@ Tool-call judging uses the same gradient vocabulary, but it runs inside the inne
 
 Checks the container's process exit code. Deterministic; `ValidationScore` is always 1.0 (pass) or 0.0 (fail).
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 validation:
   - type: exit_code
     expected: 0          # any non-zero exit code fails this validator
@@ -40,7 +40,7 @@ Use this as the first validator to catch hard failures (e.g., uncaught exception
 
 Validates the agent's output against a JSON Schema document. Deterministic.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 validation:
   - type: json_schema
     schema:                  # the JSON Schema, written inline
@@ -55,7 +55,7 @@ The schema is written inline under `schema`; the validator reads the agent's out
 
 Validates that stdout matches a regular expression. Deterministic.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 validation:
   - type: regex
     pattern: "^\\{.*\"status\":\\s*\"success\".*\\}$"
@@ -67,7 +67,7 @@ validation:
 
 A single LLM-as-Judge agent evaluates the output and produces a gradient score.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 validation:
   - type: semantic
     judge_agent: code-quality-judge    # must be a deployed agent
@@ -91,7 +91,7 @@ The judge agent receives the iteration's output and the `criteria` text, then re
 
 Runs multiple judge agents and aggregates their scores via consensus. Useful for high-stakes validation where a single judge's bias could skew results.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 validation:
   - type: multi_judge
     judges:
@@ -129,7 +129,7 @@ Unlike outer validators, the inner `tool_validation` acts synchronously and pre-
 
 Operators can explicitly bypass this semantic gate with `skip_judge` for approved tools. That removes only the judge step; the call still remains subject to the normal policy and authorization path. For the complete gate semantics and bypass rules, see [Tool-Call Judging](/docs/agents/tool-call-judging).
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 execution:
   tool_validation:
     - type: semantic
@@ -178,7 +178,7 @@ Validators run in the declared order. Each must pass for the iteration to succee
 
 A typical chain orders validators cheapest-first:
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 validation:
   # 1. Cheapest: deterministic exit code check
   - type: exit_code
@@ -216,7 +216,7 @@ Judges set `max_retries: 1`, so a judge tries once: judgment is a single decisio
 
 Example judge agent manifest:
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 metadata:
@@ -336,7 +336,7 @@ A judge that is started both ways should declare `tool_audit_history` without a 
 
 Example judge manifest with `input_schema`:
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 metadata:

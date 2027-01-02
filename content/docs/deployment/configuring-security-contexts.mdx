@@ -52,7 +52,7 @@ The orchestrator starts agent containers under the context named `aegis-system-a
 
 An entry under `spec.security_contexts` with the grants above:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 - name: "aegis-system-agent-runtime"
   description: "Execution surface for agent containers. Grants filesystem, shell, and web access scoped to /workspace."
   capabilities:
@@ -111,7 +111,7 @@ Every tool call an agent makes is evaluated against its SecurityContext using th
 
 In `aegis-config.yaml`:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   security_contexts:
     - name: "aegis-system-research-safe"
@@ -190,7 +190,7 @@ Each entry in `capabilities` is one permission grant:
 
 ## Referencing a SecurityContext from an Agent Manifest
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 metadata:
@@ -214,7 +214,7 @@ The context must exist: a manifest that names an unknown one is refused with `40
 
 To allow `npm install` and `npm run` but not `npm publish`:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 capabilities:
   - tool_pattern: "cmd.run"
     command_allowlist:
@@ -235,7 +235,7 @@ An agent attempting `npm publish` would receive a `SubcommandNotAllowed` violati
 
 ## Example: Filesystem Access Scoped to `/workspace`
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 capabilities:
   - tool_pattern: "fs.*"
     path_allowlist:
@@ -250,7 +250,7 @@ Path allowlist matching is prefix-based: `/workspace/src/main.py` is allowed; `/
 
 To allow any web search except social media:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 capabilities:
   - tool_pattern: "web.search"
 deny_list:
@@ -260,7 +260,7 @@ deny_list:
 
 Or to restrict the domains:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 capabilities:
   - tool_pattern: "web.search"
     domain_allowlist:
@@ -288,7 +288,7 @@ The agent's LLM receives the violation error message and may attempt a different
 
 The `aegis-system-operator` SecurityContext grants platform operators access to administrative tools beyond what any consumer tier provides. It is a superset of enterprise-tier capabilities, adding destructive and orchestrator commands.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 - name: "aegis-system-operator"
   description: "Platform operator — all safe tools plus destructive and orchestrator commands"
   capabilities:

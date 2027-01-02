@@ -22,7 +22,7 @@ For an annotated walkthrough of every field, see [Daemon Configuration](/docs/de
 
 ## Annotated Full Example
 
-```yaml
+```yaml example=node-config
 apiVersion: 100monkeys.ai/v1 # required; must be exactly this value
 kind: NodeConfig # required; must be exactly "NodeConfig"
 
@@ -484,7 +484,7 @@ Agent manifests reference **model aliases**, not provider-specific model names. 
 
 **Agent manifest** references an alias:
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 # agent.yaml
 spec:
   task:
@@ -494,7 +494,7 @@ spec:
 
 **Node A** (cloud) maps `default` → GPT-4o:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 llm_providers:
   - name: openai
     type: openai
@@ -510,7 +510,7 @@ llm_providers:
 
 **Node B** (air-gapped) maps `default` → Llama 3.2:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 llm_providers:
   - name: ollama
     type: ollama
@@ -712,7 +712,7 @@ AEGIS's own services talk to the orchestrator over mutual TLS, on a listener at 
 
 **`first_certificates`.** With `volumes` the orchestrator writes `cert.pem`, `key.pem` and `ca.pem` into each service's directory and renews them. Make each directory before the first start, writable by the orchestrator: one that is missing stops the start. Mount it read-only into that one service and into no other, because it holds the service's private key. With `token_review` a service shows its Kubernetes service-account token instead, which works only when the orchestrator runs in Kubernetes.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 platform:
   ca_key:
     source: file
@@ -916,7 +916,7 @@ Optional. The bounds of a goal and the thresholds its judge's verdict is read by
 
 Each threshold must be between 0.0 and 1.0, and an unknown key inside the block refuses the configuration. A sweep every ten minutes closes goals open past `lifetime_seconds`. The judge is the built-in agent `goal-judge`, deployed with the built-in templates (`spec.deploy_builtins`) and run on the `judge` alias. Zaru Web sets goals only for callers whose security context admits the three goal tools; add them to each `zaru-*` context's `capabilities`:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 - tool_pattern: "aegis.goal.create"
 - tool_pattern: "aegis.goal.evaluate"
 - tool_pattern: "aegis.goal.status"
@@ -948,7 +948,7 @@ A trusted issuer's tokens must carry the audience `<api_origin>/tenants/<workspa
 
 **`trusted_proxies` decides which client address the token exchange limits refusals by.** A request whose socket peer is inside one of these blocks is keyed on the address in its `CF-Connecting-IP` header, the one the edge sets; any other request is keyed on its socket peer, whatever headers it carries. A header that is not one well-formed address is ignored. `X-Forwarded-For` is never read, because any client can send one. The default is empty: every request is keyed on its socket peer. List only proxies that set `CF-Connecting-IP` themselves, because a listed peer is believed. An entry that is not an address or a CIDR block refuses the configuration.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   workload_identity:
     api_origin: "https://api.myzaru.com"
@@ -989,7 +989,7 @@ The pool is not configurable beyond these keys. It uses a connection idle for le
 
 **Example:**
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 database:
   url: "env:AEGIS_DATABASE_URL"
   max_connections: 10
@@ -1012,7 +1012,7 @@ Optional. Temporal workflow engine configuration for durable workflow execution.
 
 **Example:**
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 temporal:
   address: "temporal:7233"
   worker_http_endpoint: "http://aegis-runtime:3000"
@@ -1034,7 +1034,7 @@ Optional. Cortex memory and learning service configuration. If omitted or `grpc_
 
 **Example:**
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 cortex:
   grpc_url: "env:CORTEX_GRPC_URL"
   api_key: "env:CORTEX_API_KEY" # Required for Zaru SaaS
@@ -1086,7 +1086,7 @@ Each `remote_servers` entry is either a bare name or an object:
 | `former_names`   | string[] | `[]`    | Names the server was known by before `name`. A tool, contexts key, pattern or binding naming a former name is read as naming this server; nothing lists a former name.            |
 | `display_name`   | string   | null    | The name people read the server by in refusals, such as "You have not connected Carbon Forge". Absent: the `name` itself.                                                         |
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 seal_gateway:
   url: "https://aegis-seal-gateway:50055"
   remote_servers:
@@ -1110,7 +1110,7 @@ When `server` is set, it must name an entry of `seal_gateway.remote_servers`, or
 
 When `server` is not set, the orchestrator uses the one `remote_servers` entry whose `grounding_tool` is `cortex.ground`, the Carbon Forge grounding tool. If no entry or more than one entry is grounded with `cortex.ground`, the node still starts. A run that names a tree is then refused with a message asking you to set `spec.trees.server`; with several candidates, the message lists them. Set `server` explicitly on any node whose runs use trees, so the choice never depends on detection.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 trees:
   server: my-forge
 ```
@@ -1255,7 +1255,7 @@ Three things are not in the file:
 
 ### Minimal (Local Development)
 
-```yaml
+```yaml example=node-config
 apiVersion: 100monkeys.ai/v1
 kind: NodeConfig
 metadata:
@@ -1299,7 +1299,7 @@ spec:
 
 ### Air-Gapped Production
 
-```yaml
+```yaml example=node-config
 apiVersion: 100monkeys.ai/v1
 kind: NodeConfig
 metadata:
@@ -1367,7 +1367,7 @@ spec:
 
 ### Cloud Multi-Provider
 
-```yaml
+```yaml example=node-config
 apiVersion: 100monkeys.ai/v1
 kind: NodeConfig
 metadata:
@@ -1461,7 +1461,7 @@ spec:
 
 The paths are those inside the orchestrator's container. Mount a volume at `/app/data`, the Temporal worker's certificate volume at `/app/platform/temporal-worker`, and the host's `/run/aegis/nal` at the same path. `allow_insecure_bind` is right here only while the container's ports are published on `127.0.0.1` of the host, or behind a proxy that terminates TLS.
 
-```yaml
+```yaml example=node-config
 apiVersion: 100monkeys.ai/v1
 kind: NodeConfig
 metadata:
@@ -1561,7 +1561,7 @@ Existing roles (`controller`, `worker`, `hybrid`) accept edge enrollments alongs
 
 ### `cluster.edge` (required when `cluster.role: edge`)
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 cluster:
   enabled: true
   role: edge
@@ -1582,7 +1582,7 @@ cluster:
 
 ### `cluster.ingress` (required when `cluster.role: relay-coordinator`)
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 cluster:
   enabled: true
   role: relay-coordinator

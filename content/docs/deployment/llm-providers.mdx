@@ -48,7 +48,7 @@ All provider configuration lives under `spec.llm_providers` in `aegis-config.yam
 
 Ollama runs a local inference server. No API key is required. This is ideal for air-gapped environments or cost-sensitive workloads.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   llm_providers:
     - name: "local"
@@ -82,7 +82,7 @@ ollama serve
 
 ### OpenAI
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   llm_providers:
     - name: "openai"
@@ -116,7 +116,7 @@ A provider has no `base_url` or `api_version` field: `endpoint` is the base URL 
 
 ### Anthropic
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   llm_providers:
     - name: "anthropic"
@@ -145,7 +145,7 @@ spec:
 
 Any provider that exposes an OpenAI-compatible API (e.g., vLLM, LM Studio, Together AI) can be used with `type: "openai"` and its own `endpoint`. `type: "openai-compatible"` uses the same adapter and counts as a local provider for the [selection strategy](#selection-strategy):
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
     - name: "together"
       type: "openai"
       endpoint: "https://api.together.xyz/v1"
@@ -166,7 +166,7 @@ Some models write a tool call into the message text instead of returning it as `
 
 A provider of type `openai` or `openai-compatible` can carry `headers`, a map of header name to value. The orchestrator sends each header on every request to that provider, chat and health check alike, beside `Authorization`. Use it for a value the provider's API needs on each call, such as the AI Gateway a Cloudflare Workers AI request is routed through:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   llm_providers:
     - name: "workers-ai"
@@ -192,7 +192,7 @@ A header value is configuration, not a secret: keep keys in `api_key`. The node 
 
 The `spec.llm_selection` block controls how the orchestrator resolves aliases when multiple providers define the same alias:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   llm_selection:
     strategy: "prefer-local"     # Prefer local providers, fall back to cloud
@@ -222,7 +222,7 @@ A model answer with no text and no tool call is not returned to the agent as its
 
 A model entry can name another alias of the node as its `fallback_alias`:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
       models:
         - alias: "smart"
           model: "<larger-model>"
@@ -253,7 +253,7 @@ A fallback is one level. The node refuses to start when a `fallback_alias`:
 
 Set `spec.runtime.model` in your agent manifest to select a model alias:
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 metadata:
@@ -291,7 +291,7 @@ A judge (an agent labelled `role: judge`) declares its verdict's shape in a `jso
 
 List `structured_output` only for a model you have measured to honour it. A call that offers tools never asks for it, because a model constrained to the schema may answer without calling the tool it needed. A node-wide `fallback_provider` is never sent the schema.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 - alias: "judge"
   model: "@cf/google/gemma-4-26b-a4b-it"
   attempt_timeout_secs: 480
@@ -306,7 +306,7 @@ List `structured_output` only for a model you have measured to honour it. A call
 
 An alias whose `capabilities` carry `image_generation` is an image generation model. When the provider registry is built, it is bound to the provider's image generation endpoint, never to a language model; only the `openai` and `openai-compatible` types have one, and an alias of another type is not built, and the log's warning ends "provider type '&lt;type&gt;' has no image generation adapter". The tool [`aegis.image.generate`](/docs/reference/mcp-tool-reference#aegisimagegenerate) names one by its alias, and takes the first such alias in the configuration when it names none; a node with none answers it "this node has no image generation model".
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 models:
   - alias: image
     model: gpt-image-1
@@ -316,7 +316,7 @@ models:
 
 **On Cloudflare Workers AI.** An `openai-compatible` image generation alias whose `endpoint` is a Workers AI `/ai/v1` base (`https://api.cloudflare.com/client/v4/accounts/<account-id>/ai/v1`) runs its model at `<account>/ai/run/<model>` and reads the image Workers AI answers in `result.image`. The request is a JSON body `{prompt, width?, height?}` for every model but `@cf/black-forest-labs/flux-2-dev`, which takes a multipart form; `@cf/black-forest-labs/flux-1-schnell` takes no size, so a size asked of it is accepted and not sent, and the image comes at the model's own size. The provider's `headers` are sent but for the AI Gateway's `cf-aig-` headers. A capacity refusal (HTTP 429) answers that the model is unavailable, as any other provider failure does.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   llm_providers:
     - name: "workers-ai"
@@ -339,7 +339,7 @@ To change which model backs a given alias:
 
 1. Update `aegis-config.yaml`:
 
-   ```yaml
+   ```yaml example=excerpt reason="part of a node configuration"
    spec:
      llm_providers:
        - name: "openai"

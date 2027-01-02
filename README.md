@@ -15,6 +15,17 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000) to view the site. Content lives in `content/docs/` as `.mdx` files.
 
+### YAML examples
+
+Every YAML example says what it is on its fence, so that a check can hand it to the parser that will read it. A reader never sees the mark:
+
+````md
+```yaml example=workflow
+```yaml example=excerpt reason="part of an agent manifest"
+````
+
+The marks are listed at the top of `scripts/examples.mjs`. After `npm ci`, `npm run examples:check` names every example with no mark, or with one that is not true.
+
 ---
 
 ## Building

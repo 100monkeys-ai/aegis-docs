@@ -166,7 +166,7 @@ One JSON object per line, for log aggregators:
 
 Set it in the node configuration:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   observability:
     logging:
@@ -185,7 +185,7 @@ The values are `json` and `text`. The daemon warns about any other value when it
 
 The daemon always logs to stdout. With `spec.observability.logging.file` it also adds each line to a file, in the same format and without colors:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   observability:
     logging:
@@ -321,7 +321,7 @@ This feature is **additive**: stdout logging is always active. OTLP export is an
 
 The minimum change to enable OTLP is adding `otlp_endpoint` to your node config:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   observability:
     logging:
@@ -345,7 +345,7 @@ Two OTLP transports are supported, controlled by `otlp_protocol` (or `AEGIS_OTLP
 | gRPC          | `grpc` (default) | `4317`       | Preferred for self-hosted collectors                      |
 | HTTP/Protobuf | `http`           | `4318`       | Required for some SaaS endpoints (Grafana Cloud, Datadog) |
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "https://otlp-gateway.grafana.net/v1/logs"
   otlp_protocol: http
@@ -355,7 +355,7 @@ logging:
 
 Use `otlp_headers` to pass API keys or other authentication metadata. Values support the standard `env:` and `secret:` credential prefixes:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "https://otlp-gateway.grafana.net/v1/logs"
   otlp_protocol: http
@@ -380,7 +380,7 @@ AEGIS_OTLP_HEADERS="Authorization=Bearer my-token,x-scope-orgid=12345"
 
 #### Grafana Cloud Logs
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "https://otlp-gateway-prod-us-central-0.grafana.net/v1/logs"
   otlp_protocol: http
@@ -391,7 +391,7 @@ logging:
 
 #### Datadog
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "https://otlp.datadoghq.com/v1/logs"
   otlp_protocol: http
@@ -402,7 +402,7 @@ logging:
 
 #### Self-Hosted OpenTelemetry Collector
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "http://otel-collector:4317" # gRPC default
   service_name: "aegis-orchestrator"
@@ -414,7 +414,7 @@ Your `otel-collector-config.yaml` can then fan out to Loki, Jaeger, Prometheus, 
 
 For SREs running a self-hosted observability stack, the following OTel Collector configuration demonstrates how to receive OTLP logs from AEGIS and fan them out to Grafana Loki while preserving structured attributes:
 
-```yaml
+```yaml example=other reason="an OpenTelemetry Collector configuration"
 # otel-collector-config.yaml
 receivers:
   otlp:
@@ -458,7 +458,7 @@ service:
 
 Set `min_level` to filter how verbose the OTLP stream is, independently of stdout:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   level: debug # verbose on stdout (useful during development)
   min_level: info # only ship info+ to the backend (default)
@@ -480,7 +480,7 @@ Every exported log record automatically includes the following OpenTelemetry res
 
 Log records are buffered and exported in batches. The defaults are suitable for most workloads; tune only when you observe dropped records or high-memory usage:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "http://otel-collector:4317"
   batch:
@@ -501,7 +501,7 @@ logging:
 
 For self-signed certificates or private CA chains:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 logging:
   otlp_endpoint: "https://otel-collector.internal:4317"
   tls:
@@ -535,7 +535,7 @@ The metrics endpoint is served over a dedicated HTTP listener, separate from the
 
 By default, Prometheus metrics are enabled on port `9091` and bound to `127.0.0.1` (loopback) so the endpoint is not reachable from the network until you opt in. You can configure this in your node configuration:
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 spec:
   observability:
     metrics:
@@ -556,7 +556,7 @@ export AEGIS_METRICS_PORT=9091
 
 Add the AEGIS node to your `prometheus.yml` scrape configuration:
 
-```yaml
+```yaml example=other reason="part of a Prometheus configuration"
 scrape_configs:
   - job_name: "aegis-orchestrator"
     static_configs:
@@ -596,7 +596,7 @@ The metrics endpoint is **unauthenticated** by design, following standard Promet
 
 Edge daemons participate in the platform's OpenTelemetry pipeline. When the daemon's config file includes an OTLP exporter pointing at your collector (`otel.example.com:4317` in SaaS), it ships its logs there.
 
-```yaml
+```yaml example=excerpt reason="part of a node configuration"
 # In ~/.aegis/edge/aegis-config.yaml
 spec:
   observability:

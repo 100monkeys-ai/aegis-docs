@@ -13,7 +13,7 @@ A **Workflow Manifest** is a declarative YAML document defining a finite state m
 
 ## Annotated Full Example
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1      # required; must be exactly this value
 kind: Workflow                     # required; must be exactly "Workflow"
 
@@ -223,7 +223,7 @@ An optional JSON Schema object describing the named inputs this workflow accepts
 
 **Example:**
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: data-pipeline
   version: "1.0.0"
@@ -260,7 +260,7 @@ The validated payload is stored as `WorkflowExecution.input` and is immutable fo
 
 **Richer example with multiple field types:**
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: invoice-pipeline
   description: "Processes and validates invoice documents."
@@ -294,7 +294,7 @@ aegis workflow run invoice-pipeline \
 
 **Attachments example.** Workflows that consume uploaded files declare an `attachments` array in `metadata.input_schema`. The validated array is exposed to every state via `{{input.attachments}}` and can be propagated to states that dispatch agents capable of reading attachments.
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: document-pipeline
   input_schema:
@@ -342,7 +342,7 @@ These keywords are checked, at every level of the schema:
 
 **Example:**
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: data-extraction
   version: "1.0.0"
@@ -396,7 +396,7 @@ When several states end the run side by side, the one that ended last counts. De
 
 **Example (paired with the `output_schema` above):**
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: data-extraction
   version: "1.0.0"
@@ -530,7 +530,7 @@ The start also puts the run's tree on the Blackboard as `tree`: its `workspace` 
 
 A run gives its verdict on the lane it started on with the existing `tool_call` action on Carbon Forge's `lanes.approve`. There is no separate action for it. The call goes with the run's own execution token, which is minted with `lanes.approve` in its reach because the manifest names that tool. The arguments name the lane at the composition the run checked, from the run's `tree` on the Blackboard:
 
-```yaml
+```yaml example=workflow-states
 APPROVE:
   kind: Action
   action: tool_call
@@ -593,7 +593,7 @@ A run also ends when the state it just ran has transitions but none of them matc
 
 A transition that takes a failure handles it. The run goes on, and ends completed unless the terminal state it reaches says `outcome: failed`. Say so on every state a failure ends in, or the run reads as a success:
 
-```yaml
+```yaml example=workflow-states
 CHECK:
   kind: ContainerRun
   name: check
@@ -625,7 +625,7 @@ A state that has transitions and says `outcome: failed` is refused when the work
 
 A state can name the states it waits for in `needs`. When every state it needs has finished without failing, it starts, together with every other state that became ready at the same moment. This is how a pipeline fans out (lint and test after build) and fans back in (deploy after both):
 
-```yaml
+```yaml example=workflow-states
 spec:
   initial_state: BUILD
   states:
@@ -689,7 +689,7 @@ spec:
 
 A workflow, or one of its states, can name a concurrency group. At most one run (or one state) of your workspace holds a group at a time, so two deploys of the same environment never overlap:
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 spec:
   concurrency:
     group: "deploy-{{input.environment}}"
@@ -703,7 +703,7 @@ spec:
 - **In a team,** the group counts every member's runs. A run you start can make a teammate's run wait or, with `cancel_in_progress: true`, cancel it.
 - **On a state,** the same block holds the group only while that state runs, so the rest of the run is not held back:
 
-```yaml
+```yaml example=workflow-states
     MIGRATE:
       kind: ContainerRun
       name: migrate
@@ -717,7 +717,7 @@ spec:
 
 A `ContainerRun` or `ParallelContainerRun` state can declare services: containers its steps reach, such as the database an integration test needs. A step reaches a service only when its `network.peers` names that service and port:
 
-```yaml
+```yaml example=workflow-states
     TEST:
       kind: ContainerRun
       name: test
@@ -758,7 +758,7 @@ A `ContainerRun` or `ParallelContainerRun` state can declare services: container
 
 A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep a directory between runs, such as a package manager's download cache, so a later step starts with it:
 
-```yaml
+```yaml example=workflow-states
     TEST:
       kind: ContainerRun
       name: test
@@ -792,7 +792,7 @@ A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep a direct
 
 A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep files it writes after the run, such as a test report:
 
-```yaml
+```yaml example=workflow-states
     E2E:
       kind: ContainerRun
       name: e2e
@@ -819,7 +819,7 @@ A `ContainerRun` state, or a step of a `ParallelContainerRun`, can keep files it
 
 A state of any kind may name one of your workspace's deploy environments. It starts once its run has entered that environment.
 
-```yaml
+```yaml example=workflow-states
 MIGRATE:
   kind: ContainerRun
   name: migrate
@@ -856,7 +856,7 @@ Inside a `timeout` you set, the step's own limit still applies, and whichever co
 
 A run as a whole is bounded too. The workflow's `spec.timeout` is the longest a run may take, and a workflow that sets none has six hours. There is no ceiling, and a value under one second is refused at registration: "spec.timeout must be at least 1s".
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 spec:
   initial_state: PLAN
   timeout: 80h        # a run may wait up to three days for its approval
@@ -906,7 +906,7 @@ An `Action` state is one of the workflow's own operations. The state machine run
 | `args` | `map[string]string` | | The operation's arguments. Values support Handlebars and are rendered against the Blackboard when the state runs. |
 | `approval` | string | | `unattended` or `ask` (the default), on an action that touches the world only. See [A run's approvals](#a-runs-approvals-approval-and-specapprovals). |
 
-```yaml
+```yaml example=workflow-states
 COMMIT:
   kind: Action
   action: repository_commit
@@ -951,7 +951,7 @@ A manifest is checked against its actions when it is parsed. An unknown action i
 
 **`update_blackboard`** runs no process. Each `args` value is rendered against the Blackboard and written to the Blackboard under its key, as a string, so later states read it as `{{blackboard.KEY}}`. The state answers `success` with exit code `0` and `updated`, the list of keys written. The keys `input`, `intent`, `tenant_id`, `attachments`, `workflow` and `blackboard`, and the name of any state, are reserved: writing one fails the state before any key is written, with "update_blackboard cannot write the reserved key '&lt;key&gt;'."
 
-```yaml
+```yaml example=workflow-states
 SEED:
   kind: Action
   action: update_blackboard
@@ -975,7 +975,7 @@ A step that does not act fails the state with the orchestrator's sentence, also 
 
 **`agent_create`** registers the agent manifest `manifest`, rendered against the Blackboard, as the call [`aegis.agent.create`](/docs/reference/mcp-tool-reference#aegisagentcreate) does: it is validated, deployed in the run's tenant as the run's person, and waits at the approval gate wherever `aegis.agent.create` requires approval. The state's output is `{result}`, the tool's answer: `deployed`, `agent_id`, `name` and `version`. A manifest that does not parse, a version already deployed, or an approval that is not given fails the state with its reason as `{state_name}.output.sentence`, so its `on_failure` transition takes it, and nothing is registered. A workflow that registers what an agent wrote asks its person first, with a `Human` state before this one, as the built-in [`skill-import`](/docs/agents/importing-skills) does.
 
-```yaml
+```yaml example=workflow-states
 REGISTER:
   kind: Action
   action: agent_create
@@ -990,7 +990,7 @@ REGISTER:
 
 **`image_generate`** generates `count` images (default 1) from the rendered `prompt` with the image generation model `alias` names, or the node's first, and writes each into the run's volume under `path` (default `generated/`), numbered on from the files already there, its extension following its type (`.jpg`, `.png`, `.webp`). In a run with an agent state before it, the volume is the one its latest agent execution mounted, and each image is recorded as a file that execution produced; in a run with none, it is a volume the workflow execution owns, found or made for it. The state's output is `{files: [{volume_id, path, content_type, size_bytes}]}`. An empty `prompt` fails the state with "'prompt' is required: what the image shows" and a `count` outside 1 to 4 with "'count' is 1 to 4", before the model is called. A refusal (one of [`aegis.image.generate`](/docs/reference/mcp-tool-reference#aegisimagegenerate)'s, "'path' must name a directory inside the run's volume" for a `path` with `.` or `..` in it, "this run has ended", "this run has no volume to write into") fails the state with its sentence as `{state_name}.output.sentence`, so its `on_failure` transition takes it.
 
-```yaml
+```yaml example=workflow-states
 DRAW:
   kind: Action
   action: image_generate
@@ -1017,7 +1017,7 @@ DRAW:
 
 The state's output is `ref` (the alert's key, such as `ALERT-4`), `branch` (the outcome: `raised`, `repeated`, `resolved`, or `not_open` when there was nothing to resolve) and `diff` (Carbon Forge's whole answer). `not_open` is an outcome, not a failure. A refusal fails the state with Carbon Forge's sentence as `{state_name}.output.sentence`, so its `on_failure` transition takes it. Arguments that do not read, such as a `details` that is not a JSON object, fail the state with "alert_raise takes source, severity, subject and dedupe_key, and optionally link and details (a JSON object); alert_resolve takes source and dedupe_key; nothing was sent", and nothing is sent.
 
-```yaml
+```yaml example=workflow-states
 DEPLOY_FAILED:
   kind: Action
   action: alert_raise
@@ -1051,7 +1051,7 @@ A run's call of a [gated tool](/docs/concepts/tool-approvals) is decided by the 
 - **`unattended`**: the call runs at once. In a team's workspace, a step that acts as root with something each run fills in still asks in some runs, and so do some calls an agent makes in a run CI started: see [Which runs ask before a root step](/docs/concepts/tool-approvals#which-runs-ask-before-a-root-step). Its request is recorded `auto_allowed`, with `admitted_by: {workflow_id, version}` naming the registered version that allowed it.
 - **`ask`**: the call waits for the run's person, and the run waits with it.
 
-```yaml
+```yaml example=workflow-states
 spec:
   initial_state: PLAN
   approvals:
@@ -1233,7 +1233,7 @@ Transitions on `ContainerRun` states use `exit_code_zero`, `exit_code_non_zero`,
 
 **A step on the run's repository.** A volume named `repository` mounts the working tree of the run's first repository at its `mount_path`, the working tree at the mount's root, through the same storage gateway agent states use, for the step's length; `repository:<label>` names the one of that label. A step naming a repository its run does not hold is refused before any container: "this step names the run's repository and the run holds none", or "this step names the run's repository and the run holds no repository '&lt;label&gt;'". No credential reaches the step's container. The Forge's test step:
 
-```yaml
+```yaml example=workflow-states
 EXECUTE_TESTS:
   kind: ContainerRun
   name: "the-forge-tests"
@@ -1262,7 +1262,7 @@ EXECUTE_TESTS:
 
 A `ContainerRun` with a `matrix` runs once for each combination of its axes' values, for example a test on several versions of a language. Each combination is a cell:
 
-```yaml example=excerpt reason="one state of a workflow manifest"
+```yaml example=workflow-states
 TEST:
   kind: ContainerRun
   name: test
@@ -1342,7 +1342,7 @@ Name the hosts a step needs. A step whose rule its security context does not adm
 
 A value in a step's `env` may name a secret of the workspace the run belongs to as `((secret.PATH#FIELD))`: the field `FIELD` of the secret at `secrets/PATH` in that workspace's own store, the store [`aegis.secret.write`](/docs/reference/builtin-tools) writes with `store: workspace`. The orchestrator reads it when the step starts and puts its value in the variable; the run's record, the Blackboard and the workflow never hold it, and any occurrence of the value in the step's `stdout` and `stderr` is scrubbed before they are kept.
 
-```yaml
+```yaml example=workflow-states
 DEPLOY:
   kind: ContainerRun
   name: deploy
@@ -1386,7 +1386,7 @@ Its optional boolean input `speakers` (default `false`) is for a recording with 
 
 The check holds for any workflow: an `input_schema` property that carries `x-aegis-attachment-name: true` names one of the run's attached files, is filled with the name of the run's only attachment when left out, and is checked against the attached names before the run starts. `transcribe-audio`'s `audio_path` carries it. Its states:
 
-```yaml
+```yaml example=workflow-states
 ROUTE:
   kind: Action
   action: update_blackboard
@@ -1495,7 +1495,7 @@ Invokes another deployed workflow as a child execution. Use `Subworkflow` to com
 
 **Blocking mode example:**
 
-```yaml
+```yaml example=workflow-states
 RUN_PIPELINE:
   kind: Subworkflow
   workflow_id: data-pipeline-v2
@@ -1513,7 +1513,7 @@ RUN_PIPELINE:
 
 **Fire-and-forget example:**
 
-```yaml
+```yaml example=workflow-states
 START_BACKGROUND_JOB:
   kind: Subworkflow
   workflow_id: nightly-cleanup
@@ -1691,7 +1691,7 @@ These two namespaces are distinct: `input` is what the caller provided at invoca
 
 **Example:** A three-state workflow where each state reads from the previous:
 
-```yaml
+```yaml example=workflow-states
 spec:
   context:
     base_currency: "USD"
@@ -1723,7 +1723,7 @@ In this example, `{{input.document_text}}` is the caller-supplied input (immutab
 
 Handlebars conditionals, loops, and built-in helpers are fully supported:
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 input: |
   {{#if blackboard.iteration_number}}
   Attempt {{blackboard.iteration_number}} failed: {{state.feedback}}
@@ -1788,7 +1788,7 @@ For a complete judge agent manifest, see [Agent Manifest Reference — Code Revi
 
 The classic iterative refinement loop: generate code, execute it, validate output with a judge agent, refine on failure.
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 
@@ -1896,7 +1896,7 @@ spec:
 
 The Forge is a built-in workflow, `the-forge` 2.0.2 (labels `builtin: "true"`, `category: development`): it develops one change in one repository of its person's, with requirements and a design each approved by the person, tests written first, the person's test suite run in a container on the clone, a review by three judges, and a commit on the run's work branch. Its manifest uses the repository features above; the states, the agents and how to start it are on [The Forge](/docs/workflows/overview#the-forge). The parts that carry the shape:
 
-```yaml
+```yaml example=workflow-states
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 
@@ -2011,7 +2011,7 @@ Each judge of AUDIT is also given the requirements, the design, `{{{DIFF.output.
 
 Carbon Forge is a built-in workflow, `carbon-forge` 1.2.0 (labels `builtin: "true"`, `category: development`): the Forge's states on one of its person's Carbon Forge trees, named by the dispatch key `trees`, with the tree actions in place of the repository actions and one more state, `DRIFT`. `DIFF` is `tree_diff`, `COMMIT` is `tree_write` onto the run's own lane, `DRIFT` is `drift_report` (the lane's drift report, read with the Carbon Forge tool `symbols.drift` on the run's lane and tree), `LAND` is `tree_land` after the person's approval, and `CUT` is `tree_cut`; `COMPLETE`, `FAILED`, `LAND_REFUSED` and `CUT_REFUSED` are `update_blackboard` actions. The states and the drift report's place at the gate are on [Carbon Forge](/docs/workflows/overview#carbon-forge). The parts that differ from the Forge's:
 
-```yaml
+```yaml example=workflow-states
 metadata:
   name: "carbon-forge"
   version: "1.2.0"
@@ -2084,7 +2084,7 @@ Carbon Tree Check is a built-in workflow, `carbon-tree-check` 1.0.0 (labels `bui
 
 `CHECK` copies the lane's tree to the container's own disk and runs `check_command` there, so nothing it writes changes the tree. Its whole output is its stdout. When it exits zero, `APPROVE` approves the lane with `conclusion: success`. When it exits non-zero, `REPORT_FAILURE` approves it with `conclusion: failure` and a note: the line "the check exited &lt;code&gt;" and the last 900 bytes of the check's output, within the 1,024 characters Carbon Forge keeps. Both are the `tool_call` action on `carbon-forge.lanes.approve`, made with the run's execution token, and both name the lane at the composition the run's start pinned, so Carbon Forge refuses a verdict on a lane that changed after it was checked. A refused verdict ends in `VERDICT_REFUSED` with Carbon Forge's sentence. The run reads no secret.
 
-```yaml
+```yaml example=workflow-states
     APPROVE:
       kind: Action
       action: tool_call
@@ -2104,7 +2104,7 @@ A verdict counts for a Carbon Forge landing rule that names `workflow:<carbon-tr
 
 An agent generates code, a `ContainerRun` compiles it, a `ParallelContainerRun` runs quality checks concurrently, multi-agent review validates the result, and a final `ContainerRun` deploys the artifact.
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 
@@ -2304,7 +2304,7 @@ spec:
 
 All judges must independently approve before promotion to production. A single dissenter blocks the gate.
 
-```yaml
+```yaml example=workflow-states
 SECURITY_GATE:
   kind: ParallelAgents
   agents:

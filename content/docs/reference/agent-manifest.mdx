@@ -15,7 +15,7 @@ The manifest uses Kubernetes-style declarative format (`apiVersion`/`kind`/`meta
 
 ## Annotated Full Example
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1      # required; must be exactly this value
 kind: Agent               # required; must be exactly "Agent"
 
@@ -240,7 +240,7 @@ Four handler types are supported:
 Spawns a named agent and passes the output to it as input. Use this to chain a
 formatter, validator, or delivery agent after execution.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   output_handler:
     type: agent
@@ -259,7 +259,7 @@ spec:
 POSTs the result to an external HTTP endpoint. Supports secret interpolation in
 headers and a Handlebars body template.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   output_handler:
     type: webhook
@@ -287,7 +287,7 @@ spec:
 Invokes an MCP tool after execution — for example, sending a notification or
 writing to an external system.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   output_handler:
     type: mcp_tool
@@ -310,7 +310,7 @@ spec:
 Runs a container to transform or deliver the output. The output is injected into
 the command via `{{output}}` interpolation.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   output_handler:
     type: container
@@ -407,7 +407,7 @@ These are complementary, not alternatives — `intent` steers the LLM with natur
 
 **Example:**
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   input_schema:
     type: object
@@ -437,7 +437,7 @@ aegis agent run document-processor \
 
 **Attachments example.** Agents that process files uploaded via Zaru chat or attached programmatically through the SDK declare an `attachments` field in their input schema and pair it with the `aegis.attachment.read` tool. Such agents must be `type: system` to access `aegis.attachment.read`.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   type: system
   input_schema:
@@ -575,7 +575,7 @@ If a non-`semantic` validator is present in `tool_validation`, it is ignored by 
 
 A list of tool names. Each entry is a string: the full name of a tool the agent may call.
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 tools:
   - fs.read
   - fs.write
@@ -772,7 +772,7 @@ For tool-call judging specifics, including the judge payload and bypass semantic
 
 `outputs` lists files an execution must produce. Each entry has `path`, a file under `/workspace`; `min_bytes`, the fewest bytes it may hold; and `magic`, the text the file must start with (UTF-8, for example `%PDF`).
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   execution:
     outputs:
@@ -831,7 +831,7 @@ A remote tool server's tools are named `<service>.<tool>`, such as `carbon-forge
 
 An agent that works in a person's mailbox and keeps its pages in their Carbon Forge, needing both connections on every run (from the email examples' clerk agent):
 
-```yaml
+```yaml example=excerpt reason="part of an agent manifest"
 spec:
   contexts:
     - service: imap
@@ -905,7 +905,7 @@ Output delivery destinations evaluated after execution completes. Each destinati
 
 ### Minimal Agent (StandardRuntime)
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 
@@ -946,7 +946,7 @@ spec:
 
 ### Minimal Agent (CustomRuntime)
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 
@@ -997,7 +997,7 @@ spec:
 
 ### Agent with JSON Output Validation
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 
@@ -1088,7 +1088,7 @@ Judge agents evaluate the output of other agents and **must** return structured 
 
 Optional fields: `signals`, `suggestions`, `verdict`, and any custom metadata.
 
-```yaml
+```yaml example=agent
 apiVersion: 100monkeys.ai/v1
 kind: Agent
 

@@ -60,7 +60,7 @@ For `ParallelContainerRun`, each step is keyed by its `name`:
 
 The simplest pipeline takes agent-generated code and compiles it. Create `build-pipeline.yaml`:
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 metadata:
@@ -158,7 +158,7 @@ When `BUILD` fails, the exit code triggers the `FIX_ERRORS` state. The agent rec
 
 Running multiple quality checks in parallel reduces total pipeline duration. Use `ParallelContainerRun` to fan out:
 
-```yaml
+```yaml example=workflow-states
 TEST:
   kind: ParallelContainerRun
   steps:
@@ -210,7 +210,7 @@ To run one check on several versions instead, give a single `ContainerRun` a [`m
 
 When any step fails, the agent in `FIX_TEST_ERRORS` can inspect exactly which check failed:
 
-```yaml
+```yaml example=workflow-states
 FIX_TEST_ERRORS:
   kind: Agent
   agent: coder-v2
@@ -237,7 +237,7 @@ FIX_TEST_ERRORS:
 
 Choose `completion` based on how strict you want the gate to be:
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 # All steps must pass (default for CI gates)
 completion: all_succeed
 
@@ -254,7 +254,7 @@ completion: best_effort
 
 A deploy step runs your own tool, here from an image in a private registry. Name the registry's login with `registry_credentials`:
 
-```yaml
+```yaml example=workflow-states
 DEPLOY:
   kind: ContainerRun
   name: "Deploy"
@@ -299,7 +299,7 @@ The `env:<NAME>` form reads the orchestrator's own environment, so only the plat
 
 Putting it all together — a pipeline where an agent generates code, CI/CD steps compile and test it, AI agents review it, and a final step deploys it:
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 metadata:
@@ -515,7 +515,7 @@ spec:
 
 If your CI/CD steps use images from a private registry (e.g. `ghcr.io/myorg/builder:v2`), set `image_pull_policy` and provide `registry_credentials`:
 
-```yaml
+```yaml example=workflow-states
 BUILD:
   kind: ContainerRun
   name: "Custom Build Image"
@@ -542,7 +542,7 @@ Store the registry credential in the secrets vault and reference it with the `se
 
 Container steps support retry configuration independent of the workflow FSM. This is useful for steps like pushing to a remote registry where transient network errors are expected:
 
-```yaml
+```yaml example=workflow-states
 PUSH_ARTIFACT:
   kind: ContainerRun
   name: "Push Artifact"
@@ -619,7 +619,7 @@ Any image accessible from the orchestrator node's Docker daemon (or from a regis
 
 Increase `resources.timeout`, and the state's `timeout` if it sets one shorter: a container stops at whichever comes first. Without either, a step may run for an hour. Long builds may need `30m` or more:
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 resources:
   timeout: "30m"
 ```
@@ -628,7 +628,7 @@ resources:
 
 `stdout` and `stderr` are capped at 1 MB per step. For large outputs, write results to a volume file and read them from a later state:
 
-```yaml
+```yaml example=workflow-states
 BUILD:
   kind: ContainerRun
   name: build

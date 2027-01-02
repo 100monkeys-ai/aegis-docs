@@ -47,7 +47,7 @@ The same three resources are what you put in `spec.resources` when you register 
 
 A registered state names its edges and its resources. This one installs chrony and writes an env file. The password is not in the manifest.
 
-```yaml
+```yaml example=host-state
 apiVersion: 100monkeys.ai/v1
 kind: HostState
 metadata:
@@ -166,7 +166,7 @@ A plan runs the guards, never the command. Write guards that only read.
 
 **Run an installer once.** The installer leaves a marker file:
 
-```yaml
+```yaml example=excerpt reason="part of a host state"
 - id: install-agent
   kind: command
   run: ["sh", "-c", "curl -fsSL https://downloads.example.com/agent/install.sh | sh"]
@@ -177,7 +177,7 @@ A plan runs the guards, never the command. Write guards that only read.
 
 **Act only when something is true.** Reload a firewall only when it is active:
 
-```yaml
+```yaml example=excerpt reason="part of a host state"
 - id: ufw-reload
   kind: command
   run: ["ufw", "reload"]
@@ -194,7 +194,7 @@ What you see when a guard is missing:
 
 A `firewall` resource is one `ufw` rule. AEGIS compares it with `ufw show added`, so write each rule exactly as `ufw` would print it after `ufw `. Install and enable `ufw` in the same state, allowing SSH before the firewall is enabled:
 
-```yaml
+```yaml example=excerpt reason="part of a host state"
 spec:
   target: { Selector: { tags: [ { Has: web } ] } }
   resources:
@@ -215,7 +215,7 @@ Plan it first. A rule that would lock out the edge's own connection to the hub i
 
 One state can carry everything a fresh VM needs from root: the packages it keeps, a tool from a vendor's apt repository, an operator's user and SSH key, rootless Podman's storage, and a data disk. This one targets every edge tagged `vm`:
 
-```yaml
+```yaml example=host-state
 apiVersion: 100monkeys.ai/v1
 kind: HostState
 metadata:

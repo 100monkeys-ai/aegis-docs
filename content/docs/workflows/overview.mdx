@@ -59,7 +59,7 @@ On nodes with the discovery service configured, registered workflows are automat
 
 A workflow manifest declares the FSM states and transitions, along with optional metadata including `input_schema` (what the workflow accepts), `output_schema` (the shape of the workflow's structured output), and `output_template` (Handlebars expressions that extract the final output from the Blackboard at completion).
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 metadata:
@@ -159,7 +159,7 @@ spec:
 
 Executes an AEGIS agent using the 100monkeys iterative loop. The state waits for the agent execution to reach `completed` or `failed` before evaluating transitions.
 
-```yaml
+```yaml example=workflow-states
 ANALYZE:
   kind: Agent
   agent: code-analyzer        # must be a deployed agent name
@@ -179,7 +179,7 @@ The agent's final output is available as `{{ANALYZE.output}}`. Status is availab
 
 One of the workflow's own operations, run by the state machine itself: no agent chooses or calls it, and no shell runs. `update_blackboard` writes each rendered argument onto the Blackboard; the other actions work on the run's repository or Carbon Forge tree, host states and provider states, and are listed in the [manifest reference](/docs/reference/workflow-manifest#kind-action). A command runs in a container, in a `ContainerRun` state (below): the orchestrator runs no shell command of a workflow's.
 
-```yaml
+```yaml example=workflow-states
 RECORD:
   kind: Action
   action: update_blackboard
@@ -195,7 +195,7 @@ RECORD:
 
 Suspends the workflow and waits for an operator to signal a decision. The workflow persists durably in Temporal — it waits until `timeout`, `3600s` when unset.
 
-```yaml
+```yaml example=workflow-states
 APPROVAL_GATE:
   kind: Human
   prompt: |
@@ -226,7 +226,7 @@ Content-Type: application/json
 
 Fans out to multiple agent executions simultaneously. All agents run concurrently; the state waits until all have completed (or `timeout` elapses) before evaluating transitions using the `consensus` configuration.
 
-```yaml
+```yaml example=workflow-states
 PARALLEL_REVIEW:
   kind: ParallelAgents
   agents:
@@ -265,7 +265,7 @@ Individual results are available as `{{STATENAME.agents.N.output}}` (0-indexed).
 
 Executes a deterministic command inside an isolated container — no LLM, no iteration loop. Use `ContainerRun` for CI/CD steps such as building binaries, running test suites, linting, or pushing deployment artifacts. The container is created, the command runs to completion, and the container is destroyed.
 
-```yaml
+```yaml example=workflow-states
 BUILD:
   kind: ContainerRun
   name: "Compile and Build"          # human-readable label for the Synapse UI
@@ -296,7 +296,7 @@ The step's output is stored on the Blackboard under the state name. Access it wi
 
 You can also write multi-line scripts using `shell: true`:
 
-```yaml
+```yaml example=workflow-states
 DEPLOY:
   kind: ContainerRun
   name: "Release"
@@ -328,7 +328,7 @@ DEPLOY:
 
 Runs multiple container commands concurrently within a single workflow state. All steps share the same volume mounts and complete before transitions are evaluated. Use it for running a test matrix, running lint + unit tests + format checks simultaneously, or building multiple build targets.
 
-```yaml
+```yaml example=workflow-states
 TEST:
   kind: ParallelContainerRun
   steps:
@@ -390,7 +390,7 @@ Two execution modes are supported:
 | `blocking` | The parent state waits for the child workflow to complete. The child's result is written to the parent Blackboard under `result_key`. A child that does not complete fails the state, and `on_failure` takes it. |
 | `fire_and_forget` | The parent starts the child workflow and immediately transitions to the next state. The child goes on when the parent ends by itself, and is cancelled when the parent is cancelled. |
 
-```yaml
+```yaml example=workflow-states
 TRIGGER_CHILD:
   kind: Subworkflow
   workflow_id: data-pipeline-v2
@@ -434,7 +434,7 @@ aegis workflow run release-pipeline \
 
 Example `blackboard.yaml`:
 
-```yaml
+```yaml example=other reason="a run's Blackboard file"
 review_threshold: 0.92
 deploy_env: staging
 release:
@@ -453,7 +453,7 @@ Rules:
 
 Use Handlebars template syntax in `input`, `command`, `env`, `prompt`, and transition `expression`/`feedback` fields:
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 # Access a prior state's output
 command: "process-results --input '{{ANALYZE.output}}'"
 
@@ -503,7 +503,7 @@ For full field definitions and type coercion rules, see the [Workflow Manifest R
 
 Each state has a `transitions` list. Rules are evaluated in order; the first matching condition wins.
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 transitions:
   # Score-based routing (Agent states)
   - condition: score_above

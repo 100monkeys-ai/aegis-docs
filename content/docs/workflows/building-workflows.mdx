@@ -38,7 +38,7 @@ The `description` field is a human-readable summary of what the workflow accompl
 primary input to the semantic embedding used by the discovery service — write it to capture intent
 and capability, not implementation steps.
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: my-pipeline
   version: "1.0.0"
@@ -52,7 +52,7 @@ metadata:
 
 If your workflow accepts named runtime inputs, declare them in `metadata.input_schema`. This makes the contract between callers and the workflow explicit, and enables the orchestrator to validate input payloads before the workflow starts.
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: my-pipeline
   version: "1.0.0"
@@ -75,7 +75,7 @@ Input fields are then available in state templates as `{{input.task}}`, `{{input
 
 If your workflow produces a structured result, declare `output_schema` and `output_template` in `metadata`. The schema defines the shape; the template defines how values are extracted from the Blackboard at workflow completion.
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 metadata:
   name: code-pipeline
   version: "1.0.0"
@@ -110,7 +110,7 @@ When the workflow completes, the engine renders each template value against the 
 
 **Extracting stdout from a ContainerRun state:**
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 output_template:
   build_log: "{{BUILD.output.stdout}}"
   exit_code: "{{BUILD.output.exit_code}}"
@@ -118,7 +118,7 @@ output_template:
 
 **Extracting agent output:**
 
-```yaml
+```yaml example=excerpt reason="part of a workflow manifest"
 output_template:
   analysis: "{{ANALYZE.output}}"
   recommendations: "{{REVIEW.output}}"
@@ -132,7 +132,7 @@ For the full type coercion rules and field specification, see the [Workflow Mani
 
 Create `my-pipeline.yaml`:
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 metadata:
@@ -348,7 +348,7 @@ aegis workflow logs wfx-a1b2c3d4-1111-... --follow --verbose
 
 Run multiple judges concurrently and gate on consensus. Add a `AUDIT` state that evaluates the implementation from multiple perspectives simultaneously:
 
-```yaml
+```yaml example=workflow-states
 AUDIT:
   kind: ParallelAgents
   agents:
@@ -399,7 +399,7 @@ Suppose you have a reusable `validation-pipeline` workflow that runs security sc
 
 **Child workflow** (`validation-pipeline.yaml`, deployed separately):
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 metadata:
@@ -474,7 +474,7 @@ Agent states have two distinct template fields: `intent:` carries the natural-la
 
 **Parent workflow** that invokes the child:
 
-```yaml
+```yaml example=workflow
 apiVersion: 100monkeys.ai/v1
 kind: Workflow
 metadata:
@@ -554,7 +554,7 @@ The `VALIDATE` state starts the `validation-pipeline` child workflow in blocking
 
 Use `fire_and_forget` mode when you want to trigger a workflow without waiting for it to finish — for example, kicking off a notification pipeline or a cleanup job:
 
-```yaml
+```yaml example=workflow-states
 NOTIFY:
   kind: Subworkflow
   workflow_id: notification-pipeline
@@ -583,7 +583,7 @@ When a workflow contains backward transitions -- for example, a validation state
 
 Set these values based on the expected retry depth of your workflow. Lower values are appropriate for pipelines where retries are unlikely to succeed after a few attempts; higher values suit workflows with legitimate multi-pass refinement.
 
-```yaml
+```yaml example=workflow-states
 spec:
   initial_state: GENERATE
   max_total_transitions: 30
