@@ -164,7 +164,7 @@ When a tenant is deleted, every edge daemon bound to that tenant is automaticall
 ### Suspected key leak (one host)
 
 ```bash
-# 1. Rotate the suspect host immediately.
+# 1. Rotate the suspect host immediately. If somebody may already have used the key, revoke it instead.
 aegis edge keys rotate                   # run on the host, or:
 aegis edge keys revoke-remote <node-id> --workspace <ws>  # if you can't reach the host
 
@@ -178,6 +178,8 @@ aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
 
 Do not wait for a rotation that was not confirmed: until it is finished, the leaked key can go on working. To bring a revoked host back, run `aegis edge logout` on it and enroll it again with a new enrollment token.
+
+Revoke first, then log out: `aegis edge logout` revokes the host only when you are logged in and name the host's own workspace with `--workspace`. If you have logged out of the host already and it was not revoked, it is still enrolled: find its node id with `aegis edge ls --workspace <ws>` and revoke it.
 
 ### Suspected key leak (blast radius)
 

@@ -36,7 +36,7 @@ This refreshes the token without rotating the underlying key.
 
 ### Suspected compromise
 
-If you suspect a key has been leaked — a host was lost, a backup leaked, a credential was committed — act **immediately** on every potentially-affected host. Rotation runs on the host itself:
+If you suspect a key has been leaked — a host was lost, a backup leaked, a credential was committed — act **immediately** on every potentially-affected host. If somebody may already have used the key, revoke the host instead of rotating. Otherwise rotate. Rotation runs on the host itself:
 
 ```bash
 aegis edge keys rotate
@@ -51,6 +51,8 @@ When you cannot reach a host, or do not trust it, revoke it as well. You can do 
 ```bash
 aegis edge keys revoke-remote <node-id> --workspace <ws>
 ```
+
+Revoke first, then log out: `aegis edge logout` revokes the host only when you are logged in and name the host's own workspace with `--workspace`. If you have logged out of the host already and it was not revoked, it is still enrolled: find its node id with `aegis edge ls --workspace <ws>` and revoke it.
 
 ---
 
@@ -141,7 +143,7 @@ There is no command that rotates the keys of many hosts together. List the affec
 
 ```bash
 aegis edge ls --tag prod
-aegis edge keys revoke-remote <node-id> --workspace <ws>   # for each host you cannot trust
+aegis edge keys revoke-remote <node-id> --workspace <ws>   # for each host you cannot trust, or whose rotation was refused or not confirmed
 ```
 
 A revoked host enrolls with a new key, after `aegis edge logout`. It needs a new enrollment token, and it gets a new node id. Nothing enrolls under the revoked node id again.
