@@ -403,6 +403,21 @@ test('the pages say what changed on 2026-12-08', async ({ page }) => {
   expect(await page.locator('#nd-page').innerText()).toContain('host_edge');
 });
 
+// A provider state keeps the version of its provider it was stored with, and
+// the card of an apply shows what the apply goes through.
+test('the pages say which provider version a state keeps and what its card shows', async ({ page }) => {
+  for (const [slug, phrases] of [
+    ['concepts/provider-state', ['keeps the version of its provider', 'store the state again', 'asks you again on a new card']],
+    ['guides/provider-state', ['store the state again']],
+    ['reference/configuration-api', ['provider_version', 'asked_again']],
+    ['zaru/provider-states', ['keep the version they were saved with', 'a new card']],
+  ] as const) {
+    expect((await page.goto(`/docs/${slug}`))?.status()).toBe(200);
+    const text = await page.locator('#nd-page').innerText();
+    for (const phrase of phrases) expect(text, `${slug}: ${phrase}`).toContain(phrase);
+  }
+});
+
 // Workload identity: the trust a workspace registers, the four changes that
 // wait for a person on every call, the routes that list them, and the node
 // setting an issuer's audience is built from.

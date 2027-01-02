@@ -60,6 +60,12 @@ A **workspace** provider belongs to the workspace that registered it. It cannot 
 
 For a `tools` kind, each object is read by its identity fields. An empty answer means the object is absent, and it is created from the declared fields. An object that exists is compared on the declared fields only. If any differ, the update tool is called, and a kind with no update tool fails that object. `state: absent` deletes the object with the delete tool, and a kind with no delete tool fails that object. A read tool that answers with an error fails the object. That answer is taken to mean the object is absent only where the kind's `shape` names it.
 
+### Versions of a provider
+
+Each change of a provider, a platform provider included, makes its next version. A state keeps the version of its provider that stood when the state was stored, and every plan and apply of it goes through that version: its server, its tools and its mapping. Changing a provider therefore changes nothing for the states already stored.
+
+To move a state to the provider's current version, store the state again, with the same manifest if nothing else changes. Do this for every state of a provider whose mapping you corrected, or whose old server must no longer be used: until then, those states still use the old one. A state's `provider_version` says which version it keeps.
+
 ### A server whose tools serve every kind
 
 Some servers have one set of tools for every kind of object. A `tools` kind gives such a server a `shape`, which is data:
@@ -132,5 +138,13 @@ A resource refers to another resource of the same state by its `id`. A pool name
 ## Plan, apply, and approval
 
 Plan and apply are workflow actions, `provider_state_plan` and `provider_state_apply`, and the MCP tools `aegis.provider_state.plan` and `aegis.provider_state.apply`. The built-in workflow `provider-apply` plans, applies after your approval, then plans again. A plan changes nothing and runs at once. An apply waits for the run's person, unless they have set "always allow" for it.
+
+The approval card of an apply shows what the apply goes through:
+
+- the provider and its version, and the MCP server, with its address when it is your own server
+- the tools the state's kinds use, and their fixed arguments
+- the connection whose credential the calls carry, or that they carry none
+
+Your approval covers exactly that. If the state, the server or the connection changed while the card waited, nothing is applied, and AEGIS asks you again on a new card that shows what stands now. There is no new card when the apply can no longer be made, for example because its connection is gone. The approval does not cover what the provider's own server does with the calls: its program can change without AEGIS seeing it.
 
 Registering the same name again stores the next version. The routes that read a state return the active version. Archiving drops it from the active list. It does not delete the objects already created at the provider.

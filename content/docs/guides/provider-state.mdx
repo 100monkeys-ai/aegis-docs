@@ -21,6 +21,8 @@ Skip this for Cloudflare. For any other provider, first add its MCP server to yo
             "read": "get_label", "create": "create_label", "update": "update_label"}]}
 ```
 
+Putting a provider of the same name again stores its next version. States already stored keep the version they were stored with. To move one to the new version, store the state again. See [Versions of a provider](/docs/concepts/provider-state#versions-of-a-provider).
+
 Over REST, `POST /v1/provider-registrations` takes a SEAL envelope calling that tool; a bearer token alone is refused `401` `seal_envelope_required`.
 
 Three reads sit beside that write. `aegis.provider_state.provider.list` takes no argument and lists the registrations a state may name: the platform's, then the workspace's, each with its MCP server and resource kinds. `aegis.provider_state.provider.get` takes `name` and returns that registration: its MCP server and how each kind maps to the server's tools. `aegis.provider_state.get` takes `name` and returns the state: its active version, its provider and its manifest. The same three reads over HTTP are [`GET /v1/provider-registrations`](/docs/reference/configuration-api#get-v1provider-registrations), [`GET /v1/provider-registrations/{name}`](/docs/reference/configuration-api#get-v1provider-registrationsname) and [`GET /v1/provider-states/{name}`](/docs/reference/configuration-api#get-v1provider-statesname).
@@ -60,7 +62,7 @@ Register it with `POST /v1/provider-states` and `{"manifest_yaml": "<the yaml>"}
 `provider-apply` takes one input, `name`, the registered state.
 
 1. **PLAN.** `provider_state_plan` reads each object and compares it with what you declared. A refusal ends on `PLAN_REFUSED`.
-2. **APPLY.** `provider_state_apply` writes only the difference, after your approval. It stops at the first object that fails. A refusal, a declined approval, or a failed object ends on `APPLY_FAILED`.
+2. **APPLY.** `provider_state_apply` writes only the difference, after your approval. Its card shows [what the apply goes through](/docs/concepts/provider-state#plan-apply-and-approval). If that changed while the card waited, nothing is written and the step waits on a new card. It stops at the first object that fails. A refusal, a declined approval, or a failed object ends on `APPLY_FAILED`.
 3. **VERIFY.** `provider_state_plan` reads again. A converged state reports no change. A refusal ends on `VERIFY_FAILED`.
 4. **COMPLETE.** The run records `planned_changes`, `applied_changes`, and `remaining_changes`.
 

@@ -229,6 +229,7 @@ A provider state uses the same `manifest_yaml` body. The stored answer uses `pro
 | --- | --- |
 | `name`, `version`, `status`, `description` | As for a host state |
 | `provider` | `spec.provider`, the name of a provider registration |
+| `provider_version` | The [version of that registration](/docs/concepts/provider-state#versions-of-a-provider) the state keeps: the one that stood when this version of the state was stored. Null when the registration was already gone when versions were introduced. |
 | `resources` | How many resources the spec lists |
 | `manifest_yaml` | The manifest as registered |
 | `created_by`, `created_at` | Who stored this version, and when |
@@ -269,6 +270,8 @@ Both take a SEAL envelope whose arguments are `name`, as the host-state routes d
 
 Apply waits for your approval. Unless you have set "always allow" for `aegis.provider_state.apply`, the route answers `202` with `{ "status": "approval_pending", "approval_id": "…" }`, and the apply runs once the card is approved. The approval request's `result` then holds the answer: read it with [`GET /v1/tool-approvals/{id}`](/docs/reference/rest-api), using the `approval_id`. The `GET /v1/tool-approvals` list leaves `result` out once a request is settled. Sending the apply again raises a second card.
 
+The card shows [what the apply goes through](/docs/concepts/provider-state#plan-apply-and-approval). If that changed before you approved, nothing is applied: the `result` holds an `error` that says so and, when a new card was raised, its id in `asked_again`.
+
 The answer:
 
 | Field | Meaning |
@@ -304,7 +307,7 @@ A provider registration is what a provider state's `spec.provider` names. See [P
 | `description` | Optional |
 | `kinds` | At least one. A `tools` kind has `identity`, `read`, `create`, and optional `update`, `delete` and [`shape`](/docs/concepts/provider-state#a-server-whose-tools-serve-every-kind). A `code` kind has `tool` and `generator`. Tool names are given without the server's prefix. |
 
-An answer adds `scope` (`platform` or `workspace`), `created_by`, `created_at` and `updated_at`. A write answers `{ "provider": … }`. A registration that is not valid is refused, and the error lists its problems.
+An answer adds `scope` (`platform` or `workspace`), `version` (1 at first, one more at each change), `created_by`, `created_at` and `updated_at`. A write answers `{ "provider": … }`. A registration that is not valid is refused, and the error lists its problems.
 
 ### `GET /v1/provider-registrations`
 
@@ -312,7 +315,7 @@ Lists the platform's registrations, then the workspace's own. The same read as a
 
 ### `POST /v1/provider-registrations`
 
-Stores the workspace's registration of `name`, replacing one of that name. Refused when `name` is a platform provider's.
+Stores the workspace's registration of `name`, or the next version of one it has. States already stored keep the version they were stored with. Refused when `name` is a platform provider's.
 
 ### `GET /v1/provider-registrations/{name}`
 
@@ -320,7 +323,7 @@ The workspace's registration of that name, else the platform's. The same read as
 
 ### `PUT /v1/provider-registrations/{name}`
 
-Replaces the workspace's registration. Refused when the body's `name` is not `{name}`.
+Stores the next version of the workspace's registration. Refused when the body's `name` is not `{name}`.
 
 ### `DELETE /v1/provider-registrations/{name}`
 
